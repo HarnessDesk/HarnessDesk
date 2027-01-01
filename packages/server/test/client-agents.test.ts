@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
-import { approvalId, asSignInRefusal, itemId, localSessionClose, type AgentSession, type Approval, type ConfigOption, type OptionValue } from '@harnessdesk/protocol'
+import { approvalId, asSignInRefusal, itemId, localSessionClose, sessionLabel, type AgentSession, type Approval, type ConfigOption, type OptionValue } from '@harnessdesk/protocol'
 
 import { openClientDoor } from '../src/client-door.js'
 import { refuseAssistantOption, signedInOf, standsWide } from '../src/client-agents.js'
@@ -410,6 +410,16 @@ test('a task from an assistant has its name before its work begins, and one with
   ok(await peer.call('brief/start', { brief: 'Read price.js\nand say what it exports', cwd: work, mode: 'read', title: 'What price.js exports' }))
   ok(await peer.call('brief/start', { brief: 'Read price.js\nand say what it exports', cwd: work, mode: 'read' }))
   assert.deepEqual(named, ['What price.js exports', 'Read price.js'])
+  // A long first line is the task's, not a name somebody chose: the list makes a short one of it. A name given with the task stands.
+  const short = 'Read price.js and say what it exports, who imports it and which of those could take a smaller part of it'
+  const calledBy = async (brief: string, more: { title?: string } = {}) => {
+    const { sessionId } = ok(await peer.call('brief/start', { brief, cwd: work, mode: 'read', ...more }))
+    const row = (await host.call('session/list', { runtime: agent.info.id })).data.find(one => one.id === sessionId)!
+    return sessionLabel({ ...row, preview: brief.slice(0, 120) })
+  }
+  for (const brief of [short, `${short}, then write down for each of them what would be left out and who should be asked about it first`])
+    assert.equal(await calledBy(brief), sessionLabel({ preview: brief.slice(0, 120) }))
+  assert.equal(await calledBy(short, { title: `${short}, for Jane Doe` }), `${short}, for Jane Doe`)
 })
 
 test('a name the agent does not answer holds no task up', { timeout: 20_000 }, async t => {

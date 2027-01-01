@@ -649,6 +649,22 @@ export const readCheckout = <T>({ folder, entry }: Checkout, options: Omit<ReadO
   }))
 }
 
+/** One checkout read through a private view, for a caller that keeps an index and new objects of its own beside it. */
+export interface TreeView {
+  /** The repository's top folder. */
+  readonly root: string
+  readonly gitDir: string
+  /** Where the repository keeps its objects. */
+  readonly objects: string
+  /** `env` is for `GIT_INDEX_FILE` and the object folders: what a command writes goes there, never into the repository. */
+  run(args: readonly string[], input?: string, env?: NodeJS.ProcessEnv): Promise<string>
+}
+export const withTree = <T>(cwd: string, options: Omit<ReadOptions, 'entry' | 'env'>, work: (view: TreeView) => Promise<T>): Promise<T> =>
+  withView(cwd, options, async view => work({
+    root: view.root, gitDir: view.gitDir, objects: join(await commonDirOf(view.gitDir), 'objects'),
+    run: async (args, input, env) => (await view.run(['-C', view.root, ...args], input, env)).stdout,
+  }))
+
 /** Read a NUL-delimited listing one field at a time. Status callers supply explicit submodule handling. */
 export const streamGitFields = async (
   cwd: string, args: readonly string[], onField: (field: string) => void | Promise<void>, options: ReadOptions = {},

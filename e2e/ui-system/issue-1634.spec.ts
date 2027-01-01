@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
+import { pressTool } from './bar-places'
 
 for (const theme of ['light', 'dark'] as const) {
   for (const scene of ['signin', 'editor-details', 'editor-closed', 'overview', 'plans'] as const) {
@@ -39,11 +40,11 @@ for (const theme of ['light', 'dark'] as const) {
         await expect(frame.getByRole('button', { name: 'Sign in', exact: true })).toHaveCount(1)
         await expect(frame.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible()
         await expect(frame.locator('[data-slot="notice-strip"]')).toContainText('Alpha is not signed in.')
-        await frame.locator('[data-work-tool="conversation"]').click()
+        await pressTool(page, 'Conversation')
         await expect(frame.getByRole('button', { name: 'Sign in', exact: true })).toHaveCount(1)
         await expect(frame.getByText('Sign in to Alpha', { exact: true })).toBeVisible()
         await expect(frame.locator('[data-slot="notice-strip"]')).toHaveCount(0)
-        await frame.locator('[data-work-tool="changes"]').click()
+        await pressTool(page, 'Changes')
         await expect(frame.locator('[data-slot="notice-strip"]')).toContainText('Alpha is not signed in.')
       } else if (scene === 'overview') {
         await expect(frame.locator('button[title^="Turns"]')).toHaveCount(0)

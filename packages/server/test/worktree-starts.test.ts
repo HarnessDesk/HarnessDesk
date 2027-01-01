@@ -41,7 +41,7 @@ test('a message that was just sent keeps the worktree before its turn shows', as
   runtime.sessions.get(chat.sessionId)!.sendDelayMs = 1_500
   const sent = host.call('turn/send', { ...chat, input: text('Fix the shelf') })
   const result = await host.call('session/archive', { ...chat, archived: true })
-  assert.deepEqual(result, { running: 'It is still working.', runs: { kind: 'working' }, warning: 'Its worktree stays.' })
+  assert.deepEqual(result, { running: 'It is still working.', runs: { kind: 'working' }, warning: 'Its worktree stays.', worktree: { folder: 'stays', branch: tree.branch, why: 'running' } })
   await sent
   assert.equal(await exists(join(tree.path, 'node_modules')), true)
   const stopped = await host.call('session/archive', { ...chat, archived: true, stop: true })
@@ -132,7 +132,7 @@ test('Stop on an archived conversation that waits for an answer takes the questi
   let answer: unknown
   void session.askApproval('a1' as never).then(given => { answer = given })
   await until('the question', () => host.registry.get(chat.runtime, chat.sessionId)!.approvals.size > 0)
-  assert.deepEqual(await host.call('session/archive', { ...chat, archived: true }), { running: 'It waits for your answer.', runs: { kind: 'waits' }, warning: 'Its worktree stays.' })
+  assert.deepEqual(await host.call('session/archive', { ...chat, archived: true }), { running: 'It waits for your answer.', runs: { kind: 'waits' }, warning: 'Its worktree stays.', worktree: { folder: 'stays', branch: tree.branch, why: 'running' } })
   const [row] = await host.call('session/archivedRunning', {})
   assert.deepEqual([row?.title, row?.runs, row?.detail], ['Clean up', { kind: 'waits' }, undefined])
   const { usedBy } = await host.call('session/keptWorktreeReview', chat)
@@ -161,7 +161,7 @@ test('a message set for later is told as that, with its time, and Stop holds it'
   const { host, open } = await fixture(t), at = Date.now() + 60_000
   const { tree, chat } = await open('Later', PACKAGES)
   await host.call('turn/queue', { ...chat, input: text('Run the tests again'), sendAt: at })
-  assert.deepEqual(await host.call('session/archive', { ...chat, archived: true }), { running: 'It has a message set for later.', runs: { kind: 'later', at }, warning: 'Its worktree stays.' })
+  assert.deepEqual(await host.call('session/archive', { ...chat, archived: true }), { running: 'It has a message set for later.', runs: { kind: 'later', at }, warning: 'Its worktree stays.', worktree: { folder: 'stays', branch: tree.branch, why: 'running' } })
   assert.equal(await exists(join(tree.path, 'node_modules')), true)
   assert.deepEqual((await host.call('session/archivedRunning', {})).map(({ runs }) => runs), [{ kind: 'later', at }])
   assert.deepEqual((await host.call('session/keptWorktreeReview', chat)).usedBy.map(({ runs }) => runs), [{ kind: 'later', at }])

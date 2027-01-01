@@ -1,11 +1,12 @@
 import { mkdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 
 import {
   type Approval,
   type ApprovalDecision,
+  type CeilingLevel,
   AGENT_MESSAGE_NOTICE,
   agentMessageCeilingNotice,
   agentMessageSource,
@@ -32,12 +33,17 @@ import {
   type SeatRecord,
   type SeatCeiling,
   type SessionKey,
+  REVIEW_ANSWERS,
   roomUserIdentity,
+  type CardCommit,
+  type CardHandOn,
+  type CardMember,
   type TeamActor,
   type TeamEntry,
   type TeamInbound,
   type TeamMessage,
   type TeamPeerInfo,
+  type TeamReviewStanding,
   type TeamNotice,
   type TeamNoticeCause,
   type TeamSignalKind,
@@ -52,10 +58,14 @@ import { shownOutcome } from '@harnessdesk/client/views'
 import { blockedByCaller, carryCardWork, changedClaims, checkoutRetirements, checkoutWorkKey, isNewClaim, retainedWorkExpired, RETAINED_WORK_MS, validCheckoutRetirements, type CheckoutRetirements } from './card-claims.js'
 import { compareClaimCheckouts } from './claim-checkouts.js'
 import { errnoOf, NOTHING_YET } from './errno.js'
+import { pathsAddedSince } from './evidence/revision.js'
 import { MemberWaits, type MemberStatus } from './goals/member-waits.js'
 import { memberNames } from './goals/members.js'
 import { canonicalPath, folderGoneAt, sameCanonicalPath, withCanonicalPaths } from './path-identity.js'
 import { commandTitle, scrub } from './phone-redact.js'
+import {
+  fixCard, fixedSince, fixWords, membersOfAsk, REVIEW_FINISH, REVIEW_ROUNDS, reviewCard, reviewCardFor, reviewWords, sameMember, unanswered, workOf,
+} from './team-asks.js'
 
 /**
  * The team plane: one board and one channel per workspace, host-owned.
@@ -336,6 +346,12 @@ export interface TeamPort {
     readonly sentence?: string
     readonly runtimeNames?: Readonly<Record<string, string>>
   } | null
+  /** Whether this Seat is there to review, from what its Agent's file says it leaves behind. Absent, nobody is. */
+  reviews?(seat: SeatRecord): Promise<boolean>
+  /** The commits made in a checkout from `base` to `head`, newest first, by its own record; null when it keeps none. */
+  commitsMade?(cwd: string, base: string | null, head: string): Promise<readonly { readonly commit: string; readonly at: number }[] | null>
+  /** Whether a turn of this conversation ran at that moment; null when the desk cannot say. */
+  workedAt?(member: CardMember, at: number): boolean | null
   /** The live turn state for one of those Seats. */
   memberStatus?(seat: SeatRecord): MemberStatus
   /**
@@ -351,7 +367,11 @@ export interface TeamPort {
     readonly checkoutRoot?: string
     /** Paths already dirty in this checkout the moment a claim reads it — `IntentClaim.dirtyPaths`'s source. Null when that read failed. */
     readonly dirtyPaths?: readonly string[] | null
+    /** Those of `dirtyPaths` with no file by that name any more, which `pathsAddedSince` reads an unstaged rename by. */
+    readonly gonePaths?: readonly string[] | null
   } | null>
+  /** Whether `commit` is `head` or lies under it, as Git in that checkout has them. */
+  contains?(cwd: string, commit: string, head: string): Promise<boolean>
   /**
    * The folder a session works in now, read straight off the registry rather
    * than through any board: where a card's claim just ended looks for its
@@ -443,6 +463,8 @@ export interface TeamFlows {
    * order's turn, so it is the flow engine's to say and nobody else's.
    */
   standDown(room: string, runtime: string, sessionId: string): string | null
+  /** Whether a Flow has ever run on this board. Its own steps say who works next, so the desk asks nobody there. */
+  hasRun?(room: string): boolean
   /** The room was deleted: stop any flow runs in it and release their seats. */
   deleteRoom?(room: string): void
   /**
@@ -536,6 +558,13 @@ interface PendingStop {
   readonly writes: Set<Promise<boolean>>
 }
 
+/** What one member is told of a finished card. */
+interface OwedWords {
+  readonly to: CardMember
+  readonly text: string
+  readonly errand: Errand
+}
+
 interface CheckoutClaim {
   room: string
   cwd: string
@@ -600,6 +629,24 @@ interface PendingDelivery {
    */
   readonly byUser?: boolean
   readonly from?: TeamSender | null
+  /** Set on a message the desk sends about a card: what the turn it starts was for. */
+  readonly errand?: Errand
+}
+
+/**
+ * What a member's running turn was started for, when the desk started it about
+ * a card. `round` is what ends a chain of such turns: new work committed in one
+ * is that much further along.
+ * Null on the person's own press, which starts a chain and is part of none.
+ */
+interface Errand {
+  /** The card it is about, and the reviews whose changes it brings. */
+  readonly about?: TeamMessage['about']
+  readonly round: number | null
+  /** True once the turn would be spent on nothing: the card was taken, given away or finished meanwhile. */
+  readonly moot?: () => boolean
+  /** Called when the message has arrived. */
+  readonly heard?: () => void
 }
 
 const senderOfActor = (actor: TeamActor): TeamSender | null =>
@@ -913,6 +960,34 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
   messageChars: MESSAGE_CHAR_LIMIT,
 }
 
+/** A checkout as a card names it, without saying where it is. */
+const checkoutName = (path: string): string => createHash('sha256').update(canonicalPath(path)).digest('hex').slice(0, 16)
+
+/**
+ * A card's commit with what its claim left uncommitted, which a review of the
+ * commit does not read. `before` is what earlier stops left, one mark a
+ * checkout: each stands until its checkout is found with nothing uncommitted at
+ * all, so that another checkout, or letting the card go and taking it again,
+ * does not lose it. `unread` where the leftovers cannot be told: Git did not answer, or the
+ * claim kept no list to hold them against. A port that says nothing of the
+ * checkout says nothing here.
+ */
+const stoppedWith = (committed: CardCommit, before: CardCommit['left'], atClaim: readonly string[] | null | undefined,
+  read: { readonly dirtyPaths?: readonly string[] | null; readonly gonePaths?: readonly string[] | null; readonly checkoutRoot?: string },
+  cwd: string): CardCommit => {
+  const here = checkoutName(read.checkoutRoot ?? cwd)
+  const dirty = read.dirtyPaths
+  const nothing = dirty?.length === 0
+  const found: NonNullable<CardCommit['left']>[number] | undefined = dirty === null || (!!dirty?.length && !atClaim) ? { in: here, unread: true }
+    : dirty && atClaim && pathsAddedSince(dirty, atClaim, read.gonePaths).length > 0 ? { in: here } : undefined
+  const kept = (before ?? []).filter((mark) => !(nothing && mark.in === here))
+  // One mark for this checkout: leftovers that were seen are not forgotten for ones that could not be read.
+  const mine = kept.find((mark) => mark.in === here)
+  const left = found ? [...kept.filter((mark) => mark.in !== here), mine && !mine.unread ? mine : found] : kept
+  const { left: _left, clean: _clean, ...commit } = committed
+  return { ...commit, ...(left.length > 0 ? { left } : {}), ...(nothing ? { clean: here } : {}) }
+}
+
 /**
  * A card list as a renderer may see it: every claim's `dirtyPaths` gone.
  *
@@ -927,7 +1002,7 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
  */
 export const cardsForWire = (intents: readonly Intent[]): readonly Intent[] =>
   intents.map((intent) => {
-    const { previousClaim: _previousClaim, finishedBeside: _finishedBeside, ...publicIntent } = intent
+    const { previousClaim: _previousClaim, finishedBeside: _finishedBeside, handOn: _handOn, began: _began, holders: _holders, ...publicIntent } = intent
     if (!intent.claim) return publicIntent
     const { dirtyPaths: _dirtyPaths, cwd: _cwd, checkoutMark: _checkoutMark, ...claim } = intent.claim
     return { ...publicIntent, claim }
@@ -989,6 +1064,12 @@ export class Team {
   readonly #lastText = new Map<string, { text: string; at: number }>()
   /** Receivers with a delivery in flight — the second nudge for one turn end waits its turn. */
   readonly #draining = new Set<string>()
+  /** What each member's running turn was started for, when the desk started it. See `Errand`. */
+  readonly #errands = new Map<string, Errand>()
+  /** Messages about finished cards, one at a time for each receiver. */
+  readonly #telling = new Map<string, Promise<void>>()
+  /** Whether each Seat is there to review. A Seat's Agent never changes, so it is read once. */
+  readonly #reviewers = new Map<string, Promise<boolean>>()
   /** Held entries being released right now; a second click is refused, not doubled. */
   readonly #releasing = new Set<string>()
   /**
@@ -1876,38 +1957,58 @@ export class Team {
       this.#commit(board)
       return
     }
-    for (const peer of targets) {
-      const address = {
-        runtime: peer.runtime,
-        sessionId: peer.sessionId,
-        title: peer.title ?? peer.agent,
-        nickname: this.#nameOn(board, peer),
-      }
-      if (peer.busy) {
-        const entry = this.#message(board, {
-          from: author,
-          to: address,
-          text: body,
-          state: 'queued',
-        })
-        this.#enqueue(peer, entry.id, [board.id], body, true, null)
-        continue
-      }
-      try {
-        await this.#port.send(peer.runtime, peer.sessionId, body, undefined, null)
-        this.#message(board, { from: author, to: address, text: body, state: 'delivered' })
-        this.#owe(peer, author, [board.id])
-      } catch (error) {
-        this.#message(board, {
-          from: author,
-          to: address,
-          text: body,
-          state: 'refused',
-          reason: `Sending failed: ${errorText(error)}`,
-        })
-      }
-    }
+    for (const peer of targets) await this.#postTo(board, author, peer, body)
     this.#commit(board)
+  }
+
+  /** The person's words to one member. The caller saves the board. Answers why they did not go, or null. */
+  async #postTo(board: Board, author: TeamActor, peer: TeamPeer, body: string, errand?: Errand): Promise<string | null> {
+    const address = this.#addressee(board, peer)
+    if (peer.busy) {
+      const entry = this.#message(board, {
+        from: author,
+        to: address,
+        text: body,
+        state: 'queued',
+      })
+      this.#enqueue(peer, entry.id, [board.id], body, true, null, errand)
+      return null
+    }
+    try {
+      await this.#sendOn(peer, errand, () => this.#port.send(peer.runtime, peer.sessionId, body, undefined, null))
+      this.#message(board, { from: author, to: address, text: body, state: 'delivered' })
+      errand?.heard?.()
+      this.#owe(peer, author, [board.id])
+      return null
+    } catch (error) {
+      this.#message(board, {
+        from: author,
+        to: address,
+        text: body,
+        state: 'refused',
+        reason: `Sending failed: ${errorText(error)}`,
+      })
+      return errorText(error)
+    }
+  }
+
+  #addressee(board: Board, peer: TeamPeer): NonNullable<TeamMessage['to']> {
+    return { runtime: peer.runtime, sessionId: peer.sessionId, title: peer.title ?? peer.agent, nickname: this.#nameOn(board, peer) }
+  }
+
+  /** Sends, with what the turn is for noted before it can start, and forgotten when it never does. */
+  async #sendOn(peer: Pick<TeamPeer, 'runtime' | 'sessionId'>, errand: Errand | undefined, send: () => Promise<void>): Promise<void> {
+    const key = keyOf(peer.runtime, peer.sessionId)
+    const before = this.#errands.get(key)
+    if (errand) this.#errands.set(key, errand)
+    else this.#errands.delete(key)
+    try {
+      await send()
+    } catch (error) {
+      if (before) this.#errands.set(key, before)
+      else this.#errands.delete(key)
+      throw error
+    }
   }
 
   /**
@@ -2060,26 +2161,34 @@ export class Team {
         })
         return
       }
+      /* A message about a card may have waited longer than the card did. Whose it is now, and whether anything is left to
+         do, are asked as it goes, and once more if it has to wait for a turn. */
+      const errand = entry.about ? this.#errandAbout(board, peer, entry.about) : undefined
+      if (errand?.moot?.()) {
+        this.#updateEntry(roots, entryId, { state: 'refused', reason: `Not sent: card #${entry.about!.card} was taken or finished since, so nothing is left for this member there.` })
+        return
+      }
       const sender = senderOfActor(entry.from)
       if (peer.busy) {
         this.#updateEntry(roots, entryId, { state: 'queued', reason: null })
         // Released by the user, so the pending row carries their authority:
         // a later policy sweep must not re-hold what they explicitly freed.
-        this.#enqueue(peer, entryId, roots, entry.envelope, true, sender)
+        this.#enqueue(peer, entryId, roots, entry.envelope, true, sender, errand)
         return
       }
       try {
         const sender = entry.from.kind === 'agent'
           ? { runtime: entry.from.runtime, sessionId: entry.from.sessionId, name: entry.from.nickname ?? entry.from.title }
           : null
-        await this.#port.send(
+        await this.#sendOn(peer, errand, () => this.#port.send(
           peer.runtime,
           peer.sessionId,
-          entry.envelope,
-          sender ? () => this.#deliveryAllowed(board, sender, peer) : undefined,
+          entry.envelope!,
+          sender ? () => errand?.moot?.() ? { ok: false, reason: 'its card was taken or finished meanwhile' } : this.#deliveryAllowed(board, sender, peer) : undefined,
           sender,
-        )
+        ))
         this.#updateEntry(roots, entryId, { state: 'delivered', reason: null })
+        errand?.heard?.()
       } catch (error) {
         this.#updateEntry(roots, entryId, {
           state: 'refused',
@@ -2671,9 +2780,13 @@ export class Team {
     if (intent.hostStep) return 'Refused: only the host may claim this Flow card.'
     const misaddressed = this.#misaddressed(board, intent, caller)
     if (misaddressed) return misaddressed
+    if (intent.ask?.kind === 'review' && declared.length > 0) {
+      return `Refused: #${intentId} is a review, and a review owns no files. Claim it without \`files\`.`
+    }
 
     // A new claim can retire a released sibling in this same board snapshot.
-    const affected = board.intents.filter(card => card.id === intentId || card.previousClaim)
+    const handedOver = intent.ask?.kind === 'fix' ? board.intents.filter((card) => card.ask?.unheard && intent.dependsOn.includes(card.id)) : []
+    const affected = board.intents.filter(card => card.id === intentId || card.previousClaim || handedOver.includes(card))
     const undo = this.#undoFor(board, affected.map(card => card.id))
     if (intent.state === 'claimed' && intent.claim) {
       if (
@@ -2689,7 +2802,7 @@ export class Team {
         if (added.length === 0) {
           this.#renew(board, caller)
           this.#commit(board)
-          return `You already hold #${intentId}.${this.#ownership(intent.files)}`
+          return `You already hold #${intentId}.${this.#ownership(intent)}`
         }
         const taken = this.#conflictsWith(board, added, caller)
         if (taken.length > 0) {
@@ -2704,7 +2817,7 @@ export class Team {
         undo.mark()
         const failure = await this.#saveCard(board, intent, undo)
         if (failure) return `Refused: #${intentId} could not save the additional paths — ${failure.message}.`
-        return `You already hold #${intentId}, and now own ${added.join(', ')} as well.${this.#ownership(widened)}`
+        return `You already hold #${intentId}, and now own ${added.join(', ')} as well.${this.#ownership({ ...intent, files: widened })}`
       }
       /* A stranded claim is taken over rather than refused. Its holder's lease
          ran out and it is not attached to anything — a crash, a closed laptop,
@@ -2767,6 +2880,8 @@ export class Team {
       blockedBy: null,
       blockedByAgent: null,
     })
+    // The claim's own answer brings what these reviews found, so nobody has to be told of it.
+    for (const card of handedOver) this.#patchIntent(board, card.id, { ask: { ...card.ask!, unheard: undefined } })
     this.#signal(board, this.#actorOf(board, caller), 'claimed', intent, owned.join(', ') || null)
     undo.mark()
     const acquisition = board.intents.find(card => card.id === intentId)!
@@ -2783,7 +2898,7 @@ export class Team {
       kind: 'team/intent',
       decision: 'claimed',
     })
-    const ownership = this.#ownership(owned)
+    const ownership = this.#ownership({ ...intent, files: owned })
     /* What the work this depends on left behind, handed over at the moment the
        job is taken — which is the moment it is needed and the only moment the
        agent is certainly listening.
@@ -2884,6 +2999,7 @@ export class Team {
    * calling model, and nothing here parses an answer back out of text.
    */
   async reviewCandidates(intent: number, scope: TeamCallScope): Promise<readonly ReviewCandidate[]> {
+    this.#notForAsk(intent, scope)
     return (await this.#flows?.reviewCandidates?.(intent, scope)) ?? []
   }
 
@@ -2894,6 +3010,7 @@ export class Team {
    * board's own words wraps this at the tool boundary.
    */
   async recordReview(input: ReviewInput, scope: TeamCallScope): Promise<EvidenceRecord> {
+    this.#notForAsk(input.intent, scope)
     if (!this.#flows?.recordReview) throw new Error('This board has no flow to record a review against.')
     return this.#flows.recordReview(input, scope)
   }
@@ -2906,22 +3023,40 @@ export class Team {
    */
   async raiseFinding(input: RaiseFindingInput, scope: TeamCallScope): Promise<FindingView> {
     this.#caller(scope)
+    this.#notForAsk(input.intent, scope)
     return this.#findingsPlane().raise(input, scope)
   }
 
   async repairFinding(input: RepairFindingInput, scope: TeamCallScope): Promise<FindingView> {
     this.#caller(scope)
+    this.#notForAsk(input.intent, scope)
     return this.#findingsPlane().repair(input, scope)
   }
 
   async decideFinding(input: DecideFindingInput, scope: TeamCallScope): Promise<FindingView> {
     this.#caller(scope)
+    this.#notForAsk(input.intent, scope)
     return this.#findingsPlane().decide(input, scope)
   }
 
   async listFindings(input: FindingReadInput, scope: TeamCallScope): Promise<readonly FindingSeatRow[]> {
     this.#caller(scope)
+    this.#notForAsk(input.intent, scope)
     return this.#findingsPlane().readForSeat(input, scope)
+  }
+
+  /**
+   * The review and finding tools keep a Flow's rounds, which a Team without a
+   * Flow has none of. Said with what to do instead, since "you do not hold
+   * this card" is untrue of a member that does, and leaves its review nowhere.
+   */
+  #notForAsk(id: number, scope: TeamCallScope): void {
+    if (!scope.runtime || !scope.sessionId) return
+    const ask = this.#roomOf(scope.runtime, scope.sessionId)?.intents.find((one) => one.id === id)?.ask
+    if (!ask) return
+    throw new Error(ask.kind === 'review'
+      ? `Card #${id} is a review on a Team without a Flow, where this tool keeps nothing. Read commit ${ask.commit}. ${REVIEW_FINISH}`
+      : `Card #${id} fixes what a review found on a Team without a Flow, where this tool keeps nothing. Commit the fix and finish the card with complete_claim.`)
   }
 
   #findingsPlane(): TeamFindings {
@@ -3026,6 +3161,11 @@ export class Team {
     const outcome = args.outcome?.trim() || null
     const refusal = this.#flows?.refuseOutcome(board.id, first.intent, outcome, 'agent') ?? null
     if (refusal) return refusal
+    if (first.intent.ask?.kind === 'review') {
+      if (!REVIEW_ANSWERS.some((one) => one === outcome)) return `Refused: #${intentId} is a review, so it is finished with outcome ${REVIEW_ANSWERS.join(' or ')}.`
+      if (outcome === 'approve' && first.intent.ask.writers.some((one) => sameMember(one, caller))) return `Refused: #${intentId} reviews your own commit, so you cannot approve it.`
+      if (outcome === 'request-changes' && !args.handoff?.trim()) return `Refused: #${intentId} asks for changes and does not say which. Put what you found in context: it is what the writer reads.`
+    }
     /* A split is checked as it is recorded, so the agent that agreed it hears
        what is wrong while it can still fix it — not the round it was for. */
     const split = args.split === undefined ? null : readSplit(args.split)
@@ -3061,6 +3201,9 @@ export class Team {
       handoff: args.handoff?.trim() || null,
       outcome,
       ...(split ? { split: split.lists } : {}),
+      ...(intent.ask ? { ask: { ...intent.ask, doneBy: { runtime: caller.runtime, sessionId: caller.sessionId } } } : {}),
+      // Saved with the completion itself, so a desk that closes before it is handed on still knows that it was not.
+      ...(this.#goalMembership(board.id) && !this.#flows?.hasRun?.(board.id) ? { handOn: this.#owedBy(caller, intent) } : {}),
     })
     this.#signal(board, this.#actorOf(board, caller), 'completed', intent, args.note?.trim() || null)
     const opened = this.#unblock(board, this.#actorOf(board, caller))
@@ -3095,7 +3238,414 @@ export class Team {
         board.intents.some((entry) => (Array.isArray(entry.dependsOn) ? entry.dependsOn : []).includes(intentId))
         ? ' Consider leaving a context package (`complete_claim` with `context`) next time — something depended on this.'
         : ''
-    return `Completed #${intentId} — ${intent.title}.${unblocked}${handoff}`
+    const next = await this.#handOn(board, intentId).catch((error: unknown) => {
+      // The card is finished and saved whatever happens here; the page still says what was not read.
+      this.#port.log?.('a finished card could not be handed on', { room: board.id, card: intentId, error: errorText(error) })
+      return ''
+    })
+    return `Completed #${intentId} — ${intent.title}.${unblocked}${handoff}${next}`
+  }
+
+  // ------------------------------------------- a Team without a Flow hands on
+
+  #owedBy(by: TeamPeer, card: Intent): CardHandOn {
+    const { claim } = card
+    return {
+      by: { runtime: by.runtime, sessionId: by.sessionId },
+      round: this.#errands.get(keyOf(by.runtime, by.sessionId))?.round ?? null,
+      ...(claim?.head !== undefined ? { from: { head: claim.head, cwd: claim.cwd ?? by.cwd, claimedAt: claim.at, doneAt: Date.now() } } : {}),
+    }
+  }
+
+  /**
+   * A member finished a card: whoever on the Team it concerns hears of it, and
+   * nobody else. Only on a Goal no Flow ran on; a Flow's own rules say who
+   * works next. It wakes on a finished card and nothing else, never on an
+   * answer (`#owe`), and it ends: a commit asks each member that reviews, at
+   * most `REVIEW_ROUNDS` times for one piece of work, and an approval wakes
+   * nobody.
+   *
+   * That the cards are still to be opened is saved with the completion
+   * (`Intent.handOn`), and they are saved in its place in one write. A desk
+   * that closed in between opens them at its next start (`openOwed`), which
+   * sends nothing: a turn is started by a card being finished or by the
+   * person, never by the desk being started. The page says who has not heard.
+   */
+  async #handOn(board: Board, id: number, opening = false): Promise<string> {
+    const owed = board.intents.find((one) => one.id === id)?.handOn
+    if (!owed || this.#flows?.hasRun?.(board.id)) return ''
+    const reviewers = await this.#reviewersOn(board)
+    // Everything from here to the save is one step: read afresh, and nothing else gets between.
+    const card = board.intents.find((one) => one.id === id)
+    if (card?.state !== 'done' || card.handOn !== owed) return ''
+    const words: OwedWords[] = []
+    const said = card.ask?.kind === 'review' ? this.#sendBack(board, card, words) : this.#handWork(board, card, owed, reviewers, words)
+    this.#patchIntent(board, id, { handOn: undefined })
+    if (await this.#commit(board)) return ''
+    const by = this.#memberOr(board, owed.by)
+    if (!opening) for (const { to, text, errand } of words) this.#tell(board, by, to, text, errand)
+    return said
+  }
+
+  /** A finished piece of work: its commit to those that review. */
+  #handWork(board: Board, card: Intent, owed: CardHandOn, reviewers: readonly TeamPeer[], words: OwedWords[]): string {
+    const { committed } = card
+    const round = Math.max((card.ask?.round ?? 0) + 1, (owed.round ?? 0) + 1)
+    const said: string[] = []
+    if (committed && sameMember(committed.by, owed.by) && round <= REVIEW_ROUNDS) {
+      for (const peer of reviewers) {
+        if ([committed.by, ...committed.or ?? []].some((one) => sameMember(one, peer)) || reviewCardFor(board.intents, committed.commit, peer)) continue
+        const review = this.#openReview(board, card, peer, round, this.#actorOf(board, this.#memberOr(board, owed.by)))
+        words.push({ to: peer, text: reviewWords(review), errand: this.#errandAbout(board, peer, { card: review.id }) })
+        said.push(` Card #${review.id} asks ${this.#nameOn(board, peer)} to review commit ${committed.commit}; you need not tell it.`)
+      }
+    }
+    return said.join('')
+  }
+
+  /**
+   * A review that asks for changes puts a card for them in its writer's hands,
+   * while there is a round left. One that comes after the commit was fixed
+   * starts nothing and wakes nobody for that fix: it goes on with whatever is
+   * still open for the same work, a fix or this reviewer's next review.
+   */
+  #sendBack(board: Board, review: Intent, words: OwedWords[]): string {
+    const ask = review.ask!
+    if (review.outcome !== 'request-changes') return ''
+    const cards = board.intents
+    const read = cards.find((one) => one.id === ask.card)
+    const work = cards.find((one) => one.id === (read ? workOf(read) : ask.card)) ?? review
+    const live = (one: Intent): boolean => one.state !== 'done' && one.state !== 'abandoned'
+    const late = fixedSince(cards, ask.commit)
+    // Two reviewers send back one piece of work, not two.
+    let fix = cards.findLast((one) => one.ask?.kind === 'fix' && live(one) && (one.ask.commit === ask.commit || (late && one.ask.card === work.id)))
+    if (fix) this.#patchIntent(board, fix.id, { dependsOn: [...new Set([...fix.dependsOn, ...unanswered(cards, [review.id, ...review.dependsOn])])] })
+    else if (late) {
+      const next = cards.findLast((one) => one.ask?.kind === 'review' && live(one) && one.ask.round > ask.round && one.ask.for.some((member) => ask.for.some((mine) => sameMember(member, mine))) &&
+        workOf(cards.find((card) => card.id === one.ask!.card) ?? one) === work.id)
+      if (!next) return ' That commit has been fixed since, so nobody is woken for it. What you found stays on this card for the person.'
+      this.#patchIntent(board, next.id, { dependsOn: [...new Set([...next.dependsOn, review.id])] })
+      return ` That commit has been fixed since, so nobody is woken for it. Card #${next.id} asks for a review of ${next.ask!.commit}: see there whether what you found still stands, and say it again if it does.`
+    }
+    const members = this.#membersOf(board, this.#port.peers())
+    const writers = ask.writers.filter((one) => members.some((peer) => sameMember(peer, one)))
+    if (!fix) {
+      if (writers.length === 0) return ' The member that made the commit has left the Team, so what you found waits for the person.'
+      if (ask.round >= REVIEW_ROUNDS) return ` That was review ${ask.round} of this work, the last the desk asks for by itself. The person decides what happens now.`
+      const { doneBy, ...asked } = ask
+      const fixAsk = { ...asked, kind: 'fix' as const, card: work.id, for: writers }
+      fix = this.#addIntent(board, { ...fixCard(work, fixAsk), files: read?.files ?? [], dependsOn: unanswered(cards, [review.id, ...review.dependsOn]), ask: fixAsk },
+        this.#actorOf(board, this.#memberOr(board, doneBy ?? ask.for[0]!)))
+    }
+    const to = membersOfAsk(fix).filter((one) => members.some((peer) => sameMember(peer, one)))
+    this.#patchIntent(board, review.id, { ask: { ...ask, unheard: { fix: fix.id, members: to.map(({ runtime, sessionId }) => ({ runtime, sessionId })) } } })
+    for (const one of to) words.push({ to: one, text: fixWords([review], fix), errand: this.#errandAbout(board, one, { card: fix.id, reviews: [review.id] }) })
+    return ` Card #${fix.id} gives it to ${to.map((one) => this.#nameOn(board, this.#memberOr(board, one))).join(' and ')}.`
+  }
+
+  #openReview(board: Board, card: Intent, reviewer: TeamPeer, round: number, by: TeamActor): Intent {
+    const { commit, branch, by: writer, or } = card.committed!
+    const before = board.intents.filter((one) => one.ask?.kind === 'review' && one.ask.for.some((member) => sameMember(member, reviewer)) &&
+      workOf(board.intents.find((read) => read.id === one.ask!.card) ?? one) === workOf(card)).map((one) => one.id)
+    return this.#addIntent(board, {
+      ...reviewCard(board.intents, card, round),
+      // What it found and nobody has answered comes back to it with the newer commit.
+      dependsOn: unanswered(board.intents, before),
+      ask: { kind: 'review', card: card.id, commit, branch, round, writers: [writer, ...or ?? []], for: [{ runtime: reviewer.runtime, sessionId: reviewer.sessionId }] },
+    }, by)
+  }
+
+  /** A member as the board knows it, or enough of one to name it by once it has left. */
+  #memberOr(board: Board, member: CardMember): TeamPeer {
+    return this.#membersOf(board, this.#port.peers()).find((one) => sameMember(one, member)) ??
+      { runtime: member.runtime, sessionId: member.sessionId, title: null, cwd: board.root, agent: board.nicknames[keyOf(member.runtime, member.sessionId)] ?? 'A member that left', busy: false, canSteer: false, queuedByUser: 0, here: false }
+  }
+
+  /** What a member may do, from its conversation, or from its Seat while nobody has opened it. */
+  #levelOf(board: Board, member: CardMember): CeilingLevel | null {
+    const peer = this.#port.peers().find((one) => sameMember(one, member))
+    return peer?.ceiling?.level ?? this.#seatForSession(board.id, member.runtime, member.sessionId)?.ceiling?.level ?? null
+  }
+
+  /**
+   * What a message about a card is for, read from the Board each time it is
+   * asked: a review while it is open and this member's, a fix while it is this
+   * member's and it has not heard of these changes.
+   */
+  #errandAbout(board: Board, to: CardMember, about: NonNullable<TeamMessage['about']>): Errand {
+    const now = (id: number): Intent | undefined => this.#boards.get(board.id)?.intents.find((one) => one.id === id)
+    const { card, reviews } = about
+    if (!reviews) {
+      return { about, round: now(card)?.ask?.round ?? null, moot: () => { const one = now(card); return one?.state !== 'open' || !one.ask?.for.some((member) => sameMember(member, to)) } }
+    }
+    const unheard = (id: number): boolean => this.#unheardOf(this.#boards.get(board.id)?.intents ?? [], now(id)).some((one) => sameMember(one, to))
+    return {
+      about,
+      round: now(card)?.ask?.round ?? null,
+      moot: () => !reviews.some(unheard),
+      heard: () => {
+        const current = this.#boards.get(board.id)
+        if (!current || this.#port.canMutateBoard?.(board.id).ok === false) return
+        for (const id of reviews.filter(unheard)) {
+          const ask = now(id)!.ask!
+          const members = ask.unheard!.members.filter((one) => !sameMember(one, to))
+          this.#patchIntent(current, id, { ask: { ...ask, unheard: members.length > 0 ? { ...ask.unheard!, members } : undefined } })
+        }
+        void this.#commit(current, false)
+      },
+    }
+  }
+
+  /** Who has still to hear what a review found: not once the fix is made, set aside, or somebody else's. */
+  #unheardOf(cards: readonly Intent[], review: Intent | undefined): readonly CardMember[] {
+    const unheard = review?.ask?.unheard
+    const fix = unheard && cards.find((one) => one.id === unheard.fix)
+    if (!fix || fix.state === 'done' || fix.state === 'abandoned') return []
+    return unheard.members.filter((one) => membersOfAsk(fix).some((member) => sameMember(member, one)))
+  }
+
+  /** After a start: opens the cards a finished one asks for, where the last desk closed before it did. Nobody is told. */
+  async openOwed(): Promise<void> {
+    for (const board of [...this.#boards.values()]) {
+      if (!this.#goalMembership(board.id) || this.#flows?.hasRun?.(board.id) || this.#port.canMutateBoard?.(board.id).ok === false) continue
+      for (const card of board.intents.filter((one) => one.state === 'done' && one.handOn)) {
+        await this.#readLateCommit(board, card)
+        await this.#handOn(board, card.id, true)
+      }
+    }
+  }
+
+  /** The commit of a card whose desk closed before it had looked: the newest made there by the time the card was finished. */
+  async #readLateCommit(board: Board, card: Intent): Promise<void> {
+    const from = card.handOn?.from
+    if (!from || card.until != null || !this.#port.startOf) return
+    const read = await this.#port.startOf(from.cwd).catch(() => null)
+    if (!read?.head) return
+    const made = await this.#port.commitsMade?.(from.cwd, from.head, read.head).catch(() => null)
+    // What was committed there since is not this card's. Without a record of when, only the place it stands is known.
+    const head = made ? made.find((one) => one.at <= from.doneAt + 999)?.commit : read.head
+    if (!head) return
+    const holder = { ...card.handOn!.by, cwd: from.cwd, head: from.head, at: from.claimedAt }
+    const found = await this.#committedBy(board, card.id, holder, head, read.branch ?? null)
+    if (!found.committed) return
+    // The checkout was not read as the card finished, so what is uncommitted there now cannot be told from its work.
+    const unread = read.dirtyPaths === null || !!read.dirtyPaths?.length
+    this.#patchIntent(board, card.id, { committed: { ...found.committed, ...(unread ? { left: [{ in: checkoutName(read.checkoutRoot ?? from.cwd), unread: true }] } : {}) } })
+  }
+
+  /** The members of this Team that are there to review. */
+  async #reviewersOn(board: Board): Promise<TeamPeer[]> {
+    const seats = this.#goalMembership(board.id)?.seats ?? []
+    const judged = await Promise.all(seats.map(async (seat) => {
+      const id = String(seat.id)
+      let known = this.#reviewers.get(id)
+      if (!known) {
+        known = (this.#port.reviews?.(seat) ?? Promise.resolve(false)).catch(() => {
+          // Not read is not known: asked again next time.
+          this.#reviewers.delete(id)
+          return false
+        })
+        this.#reviewers.set(id, known)
+      }
+      return await known ? keyOf(seat.session.runtime, seat.session.sessionId) : null
+    }))
+    return this.#membersOf(board, this.#port.peers()).filter((peer) => judged.includes(keyOf(peer.runtime, peer.sessionId)))
+  }
+
+  /**
+   * A member's finished card, told to one other member under the rules its own
+   * message would meet: board-only, a member that holds or refuses messages, a
+   * sender denied an approval this turn. In the background, one at a time for
+   * each receiver, so the member that finished waits for nobody's reopening.
+   */
+  #tell(board: Board, by: TeamPeer, to: CardMember, text: string, errand: Errand): void {
+    const key = keyOf(to.runtime, to.sessionId)
+    const told = (this.#telling.get(key) ?? Promise.resolve())
+      .then(() => this.#tellNow(board, by, to, text, errand))
+      .catch((error: unknown) => this.#port.log?.('a member could not be told of a finished card', { room: board.id, error: errorText(error) }))
+      .then(() => {
+        if (this.#telling.get(key) === told) this.#telling.delete(key)
+        // Saved here, once nothing is on its way any more: whether it went or not, the page can say who has not heard.
+        if (this.#boards.get(board.id) === board && this.#port.canMutateBoard?.(board.id).ok !== false) void this.#commit(board, false)
+      })
+    this.#telling.set(key, told)
+  }
+
+  async #tellNow(board: Board, by: TeamPeer, to: CardMember, text: string, errand: Errand): Promise<void> {
+    const receiver = (): TeamPeer | undefined => this.#membersOf(board, this.#port.peers()).find((one) => sameMember(one, to))
+    const peer = receiver()
+    // A sender that has left sends nothing; its card stands, and the page says it was not read.
+    if (!board.messaging || errand.moot?.() || !peer || !this.#membersOf(board, this.#port.peers()).some((one) => sameMember(one, by))) return
+    const ceiling = this.#levelOf(board, by)
+    const asked = ceiling ? agentMessageCeilingNotice(ceiling) : null
+    const envelope = wrapContext(this.#messageSource(board, by), `${text}\n\n${AGENT_MESSAGE_NOTICE}${asked ? ` ${asked}` : ''}`)
+    const from: TeamSender = { runtime: by.runtime, sessionId: by.sessionId, name: this.#nameOn(board, by) }
+    const record = (state: TeamMessage['state'], reason: string | null = null): TeamMessage => {
+      const entry = this.#message(board, { from: this.#actorOf(board, by), to: this.#addressee(board, peer), text, state, reason, envelope, ...(errand.about ? { about: errand.about } : {}) })
+      this.#port.audit({ runtime: by.runtime, sessionId: by.sessionId, cwd: by.cwd, kind: 'team/message', decision: `card-${state}` })
+      return entry
+    }
+    const queue = (): void => {
+      if ((this.#pending.get(keyOf(peer.runtime, peer.sessionId))?.length ?? 0) >= PENDING_LIMIT) {
+        record('refused', `${PENDING_LIMIT} messages are already waiting on that conversation.`)
+        return
+      }
+      this.#enqueue(peer, record('queued').id, [board.id], envelope, false, from, errand)
+    }
+    const inbound = this.#inbound.get(keyOf(peer.runtime, peer.sessionId)) ??
+      (this.#port.unattendedInbound?.(board.id) ? 'accept' : this.#settings.inboundDefault)
+    const denied = this.#deniedInTurn.has(keyOf(by.runtime, by.sessionId))
+    if (denied || inbound !== 'accept') {
+      if (denied) record('held', 'Held automatically: the sender was denied an approval this turn. Release it if relaying is fine.')
+      else if (inbound === 'refuse') record('refused', 'That conversation refuses inter-agent messages.')
+      else record('held', 'The user releases held messages from the Team panel.')
+    } else if (peer.busy || peer.queuedByUser > 0) queue()
+    else {
+      try {
+        await this.#sendOn(peer, errand, () => this.#port.send(peer.runtime, peer.sessionId, envelope,
+          () => errand.moot?.() ? { ok: false, reason: 'The card was taken meanwhile.' } : this.#deliveryAllowed(board, by, peer), from))
+        record('delivered')
+        errand.heard?.()
+        this.#owe(peer, this.#actorOf(board, by), [board.id])
+      } catch (error) {
+        if (errand.moot?.()) return
+        // Another turn began while this one was on its way: it is told when that ends.
+        if (receiver()?.busy) queue()
+        else record('refused', `Sending failed: ${errorText(error)}`)
+      }
+    }
+  }
+
+  /**
+   * What each reviewer of a Team without a Flow has not read: its open card, or
+   * the newest commit of each writer when it was never given one, as when it
+   * joined later. A card the person set aside or marked done counts as read.
+   */
+  async #unread(board: Board, cards: readonly Intent[]): Promise<{ readonly peer: TeamPeer; readonly card: Intent; readonly review: Intent | null }[]> {
+    if (!this.#goalMembership(board.id)) return []
+    const work = new Map<string, Intent>()
+    for (const card of cards) {
+      if (card.state !== 'done' || !card.committed || card.ask?.kind === 'review') continue
+      const line = JSON.stringify([card.committed.by.runtime, card.committed.by.sessionId, card.committed.branch])
+      if ((work.get(line)?.committed?.at ?? -1) < card.committed.at) work.set(line, card)
+    }
+    if ((work.size === 0 && !cards.some((one) => one.ask)) || this.#flows?.hasRun?.(board.id)) return []
+    const reviewers = await this.#reviewersOn(board)
+    // An open review is whoever has it now, who need not be the member it was opened for, nor one that reviews by its Agent.
+    const members = this.#membersOf(board, this.#port.peers())
+    const given = cards.flatMap((review) => {
+      if (review.ask?.kind !== 'review' || review.state === 'done' || review.state === 'abandoned') return []
+      const peer = members.find((one) => membersOfAsk(review).some((member) => sameMember(member, one)))
+      return peer ? [{ peer, review, card: cards.find((one) => one.id === review.ask!.card) ?? review }] : []
+    })
+    return [...given, ...reviewers.flatMap((peer) => {
+      return [...work.values()].filter((card) => ![card.committed!.by, ...card.committed!.or ?? []].some((one) => sameMember(one, peer)) &&
+        !reviewCardFor(cards, card.committed!.commit, peer)).map((card) => ({ peer, review: null, card }))
+    })]
+  }
+
+  /** Whether this member is on this review now, or hears of it when its turn ends. */
+  #onReview(peer: TeamPeer, review: Intent | null): boolean {
+    if (!review) return false
+    const key = keyOf(peer.runtime, peer.sessionId)
+    return (peer.busy && review.state === 'claimed') || this.#onItsWay(peer, (about) => about.card === review.id && !about.reviews) ||
+      (peer.busy && this.#errands.get(key)?.about?.card === review.id)
+  }
+
+  /** Whether a message about this is being sent to a member, or goes when its turn ends. */
+  #onItsWay(member: CardMember, which: (about: NonNullable<TeamMessage['about']>) => boolean): boolean {
+    const key = keyOf(member.runtime, member.sessionId)
+    return this.#telling.has(key) || (this.#pending.get(key)?.some((one) => one.errand?.about !== undefined && which(one.errand.about)) ?? false)
+  }
+
+  /** One fix whose changes somebody has not heard of, with nothing on its way to tell them: each such member once, and the reviews it is about. */
+  #unheard(cards: readonly Intent[], card?: number): { readonly fix: Intent; readonly members: readonly { readonly to: CardMember; readonly reviews: readonly Intent[] }[] } | null {
+    const rows = cards.flatMap((review) => this.#unheardOf(cards, review)
+      .filter((to) => !this.#onItsWay(to, (about) => about.reviews?.includes(review.id) ?? false))
+      .map((to) => ({ review, to })))
+    const id = card ?? rows[0]?.review.ask?.unheard?.fix
+    const members = new Map<string, { readonly to: CardMember; readonly reviews: Intent[] }>()
+    for (const { review, to } of rows.filter((one) => one.review.ask?.unheard?.fix === id)) {
+      const key = keyOf(to.runtime, to.sessionId)
+      members.set(key, { to, reviews: [...members.get(key)?.reviews ?? [], review] })
+    }
+    const fix = cards.find((one) => one.id === id)
+    return fix && members.size > 0 ? { fix, members: [...members.values()] } : null
+  }
+
+  /** Where the review of this Team's commits stands, for its page. Null when none is owed. */
+  async reviewStanding(room: string, cards: readonly Intent[] = this.#board(room)?.intents ?? []): Promise<TeamReviewStanding | null> {
+    const board = this.#board(room)
+    if (!board) return null
+    const unread = await this.#unread(board, cards)
+    const first = unread.find((one) => !this.#onReview(one.peer, one.review))
+    const unheard = first || this.#flows?.hasRun?.(room) ? null : this.#unheard(cards)
+    if (unheard) {
+      return { state: 'unheard', card: unheard.fix.id, by: unheard.members.map(({ to }) => this.#nameOn(board, this.#memberOr(board, to))).join(' and ') }
+    }
+    if (first ?? unread[0]) {
+      const { peer, card } = (first ?? unread[0])!
+      return { state: first ? 'waiting' : 'reading', card: card.id, by: this.#nameOn(board, peer) }
+    }
+    if (!cards.some((one) => one.ask) || this.#flows?.hasRun?.(room)) return null
+    const last = new Map<string, Intent>()
+    for (const card of cards) {
+      const reader = card.ask?.kind === 'review' && card.state === 'done' ? card.ask.for[0] : undefined
+      if (reader) last.set(keyOf(reader.runtime, reader.sessionId), card)
+    }
+    for (const card of last.values()) {
+      const peer = this.#membersOf(board, this.#port.peers()).find((one) => membersOfAsk(card).some((member) => sameMember(member, one)))
+      // A fix still open is work under way; one the person set aside is their answer; a newer commit has a review of its own.
+      if (peer && card.outcome === 'request-changes' && !fixedSince(cards, card.ask!.commit) &&
+        !cards.some((one) => one.ask?.kind === 'fix' && one.dependsOn.includes(card.id) && one.state !== 'done')) {
+        return { state: 'sent-back', card: card.id, by: this.#nameOn(board, peer) }
+      }
+    }
+    return null
+  }
+
+  /** The person's press: every reviewer that has not read the newest commit is given its card and asked, in their name. */
+  async askReview(room: string): Promise<void> {
+    const board = this.#mutableBoardById(room)
+    const unread = await this.#unread(board, board.intents)
+    if (unread.length === 0) throw new Error('There is nothing waiting for a review on this Team.')
+    this.#assertMutable(board)
+    const author = this.#userActor()
+    const failed: string[] = []
+    const asked = new Set<string>()
+    for (const { peer, card, review: given } of unread) {
+      if (this.#onReview(peer, given)) continue
+      // The person's word starts the count again.
+      const review = given ?? this.#openReview(board, card, peer, 1, author)
+      const key = keyOf(peer.runtime, peer.sessionId)
+      const now = this.#memberOr(board, peer)
+      // Its turn has begun with the first of these, so the next waits for that turn. One that was not reached is tried afresh.
+      const why = await this.#postTo(board, author, asked.has(key) ? { ...now, busy: true } : now, reviewWords(review, review.state === 'claimed'), { about: { card: review.id }, round: null, moot: () => {
+        const one = this.#boards.get(room)?.intents.find((card) => card.id === review.id)
+        return !one || one.state === 'done' || one.state === 'abandoned' || !membersOfAsk(one).some((member) => sameMember(member, peer))
+      } })
+      if (why) failed.push(`${this.#nameOn(board, peer)} could not be asked: ${why}`)
+      else asked.add(key)
+    }
+    await this.#commit(board)
+    if (failed.length > 0) throw new Error(failed.join(' '))
+  }
+
+  /** The person's other press: those that have not heard of the changes this card is to fix are told, each once, in their name. */
+  async tellFix(room: string, card: number): Promise<void> {
+    const board = this.#mutableBoardById(room)
+    const unheard = this.#unheard(board.intents, card)
+    if (!unheard) throw new Error(`Everybody has heard of card #${card}, or it is finished.`)
+    this.#assertMutable(board)
+    const failed: string[] = []
+    for (const { to, reviews } of unheard.members) {
+      const peer = this.#memberOr(board, to)
+      const errand = this.#errandAbout(board, to, { card, reviews: reviews.map((one) => one.id) })
+      const why = await this.#postTo(board, this.#userActor(), peer, fixWords(reviews, unheard.fix), { ...errand, round: null })
+      if (why) failed.push(`${this.#nameOn(board, peer)} could not be told: ${why}`)
+    }
+    await this.#commit(board)
+    if (failed.length > 0) throw new Error(failed.join(' '))
   }
 
   async release(
@@ -3441,15 +3991,18 @@ export class Team {
       return recorded('Held: that conversation holds inter-agent messages for the user to release. It is visible in their Team panel now.', 'Held in memory for the user to release.', entry)
     }
 
+    // A message written in a turn the desk started belongs to the same chain, so passing work on by hand does not restart it.
+    const chain = this.#errands.get(keyOf(caller.runtime, caller.sessionId))?.round ?? null
+    const onward: Errand | undefined = chain === null ? undefined : { round: chain }
     if (!peer.busy) {
       try {
-        await this.#port.send(
+        await this.#sendOn(peer, onward, () => this.#port.send(
           peer.runtime,
           peer.sessionId,
           envelope,
           () => this.#deliveryAllowed(board, caller, peer),
           from,
-        )
+        ))
       } catch (error) {
         audit('send-failed')
         record('refused', `Sending failed: ${errorText(error)}`)
@@ -3499,7 +4052,7 @@ export class Team {
     accept()
     audit('queued')
     const entry = record('queued', null)
-    this.#enqueue(peer, entry.id, [board.id], envelope, false, from)
+    this.#enqueue(peer, entry.id, [board.id], envelope, false, from, onward)
     const why = args.wake
       ? `${peer.agent} cannot take input mid-turn, so it is queued instead`
       : 'it is queued'
@@ -3696,7 +4249,15 @@ export class Team {
         if (this.#renew(board, holder)) this.#commit(board)
       }
     }
-    if (completed) this.#show(runtime, sessionId, completed.answer, completed.failure)
+    if (completed) {
+      this.#show(runtime, sessionId, completed.answer, completed.failure)
+      this.#errands.delete(key)
+      // A review left unread by this turn is waiting again, and the Team's page has to be told: nothing else changed.
+      for (const board of this.#boards.values()) {
+        if (board.intents.some((one) => one.ask?.kind === 'review' && (one.state === 'open' || one.state === 'claimed') &&
+          membersOfAsk(one).some((member) => member.runtime === runtime && member.sessionId === sessionId))) void this.#commit(board, false)
+      }
+    }
     // The turn is over; its denials no longer gate the sender's mail.
     this.#deniedInTurn.delete(key)
     await this.#drainMail(runtime, sessionId, key)
@@ -3718,6 +4279,15 @@ export class Team {
       if (!initial || initial.busy || initial.queuedByUser > 0) return
       const next = waiting[0]
       if (!next) return
+      /* The card was taken while this waited, so a turn for it would be spent on nothing. The row goes with it: the
+         channel already says who took the card. */
+      if (next.errand?.moot?.()) {
+        waiting.shift()
+        if (waiting.length === 0) this.#pending.delete(key)
+        this.#withdraw(next)
+        if (waiting.length > 0) queueMicrotask(() => { void this.#drainMail(runtime, sessionId, key) })
+        return
+      }
       // A send can reach the agent before its receipt comes back. Save that
       // possibility first, leaving the pending entry cancellable during the write.
       const writes = this.#updateEntry(next.roots, next.entryId, { deliveryStarted: true }, true)
@@ -3747,7 +4317,7 @@ export class Team {
       try {
         const original = this.#askerOf(next.roots, next.entryId)
         const board = next.roots.map((root) => this.#boards.get(root)).find(Boolean)
-        await this.#port.send(
+        await this.#sendOn(peer, next.errand, () => this.#port.send(
           runtime,
           sessionId,
           next.envelope,
@@ -3755,8 +4325,9 @@ export class Team {
             ? () => this.#deliveryAllowed(board, original, peer)
             : undefined,
           next.from ?? null,
-        )
+        ))
         this.#updateEntry(next.roots, next.entryId, { state: 'delivered', reason: null })
+        next.errand?.heard?.()
         const asker = this.#askerOf(next.roots, next.entryId)
         if (asker) this.#owe(peer, asker, next.roots)
       } catch (error) {
@@ -3903,6 +4474,7 @@ export class Team {
   /** Refuses everything waiting on one conversation, with the reason why. */
   #settle(key: string, reason: string): void {
     this.#deniedInTurn.delete(key)
+    this.#errands.delete(key)
     this.#owed.delete(key)
     const waiting = this.#pending.get(key)
     if (!waiting) return
@@ -4584,7 +5156,8 @@ export class Team {
         busy: false,
         canSteer: false,
         queuedByUser: 0,
-        ...(seat.seat.model !== undefined ? { model: cleanModel(seat.seat.model) } : {}),
+        // What it last ran on, never what was asked for: unsaid where the desk kept none of its turns.
+        ...(seat.ran?.on.at(-1)?.model ? { model: cleanModel(seat.ran.on.at(-1)!.model) } : {}),
         seatedAs: seat.agent?.name ?? null,
         here: false,
       }
@@ -4769,6 +5342,16 @@ export class Team {
         ? `Refused: #${intent.id} belongs to another Seat of this flow. Take the card you were given.`
         : `Refused: #${intent.id} is waiting for the Seat this flow is opening for it.`
     }
+    /* A card the desk opened for one member is that member's while it is on the Team. Once it has left, anyone may take
+       it but the member whose work a review would read. */
+    if (intent.ask) {
+      const { for: whose, writers, kind } = intent.ask
+      if (whose.some((one) => sameMember(one, caller))) return null
+      const holders = this.#membersOf(board, this.#port.peers()).filter((one) => whose.some((member) => sameMember(member, one)))
+      if (holders.length > 0) return `Refused: #${intent.id} is for ${holders.map((one) => this.#nameOn(board, one)).join(' or ')}. Take other work.`
+      if (kind === 'review' && writers.some((one) => sameMember(one, caller))) return `Refused: #${intent.id} reviews your own commit, so somebody else has to take it.`
+      return null
+    }
     const wanted = intent.role
     if (!wanted) return null
     const key = keyOf(caller.runtime, caller.sessionId)
@@ -4814,7 +5397,9 @@ export class Team {
     return `Refused: #${intent.id} is addressed to ${wanted}, and you are ${held ? `the ${held}` : 'not holding a role here'}.${who}.`
   }
 
-  #ownership(files: readonly string[]): string {
+  #ownership({ files, ask }: Pick<Intent, 'files' | 'ask'>): string {
+    // A review changes nothing, so it is not told to go and claim paths.
+    if (ask?.kind === 'review') return ''
     return files.length > 0
       ? ` You own ${files.join(', ')} until you complete or release it; nobody else in this checkout can claim work that overlaps them.`
       : ' It owns no files yet, so nothing stops another conversation editing the same ones — claim again with `files` once you know which you will touch.'
@@ -4942,6 +5527,8 @@ export class Team {
       /** The host's dispatch key, for a card a flow opened. */
       hostStep?: Intent['hostStep']
       dispatch?: string
+      /** Who on a Team without a Flow the desk opened it for, and why. */
+      ask?: Intent['ask']
     },
     by: TeamActor,
     personAdditions?: string,
@@ -4977,6 +5564,7 @@ export class Team {
       role: args.role?.trim() || null,
       ...(args.dispatch ? { dispatch: args.dispatch } : {}),
       ...(args.hostStep ? { hostStep: args.hostStep } : {}),
+      ...(args.ask ? { ask: args.ask } : {}),
       outcome: null,
       claim: null,
       blockedReason: null,
@@ -5248,6 +5836,8 @@ export class Team {
       // Read HEAD at the moment the claim ends. Only this release's own
       // successful save may attach that revision, even after a later retry.
       if (saved && await saved) return
+      const owner = this.#boards.get(room)
+      const credited = owner ? await this.#committedBy(owner, id, { ...claim, cwd }, read.head, read.branch ?? null) : {}
       const warning = claim.checkoutMark === undefined ? null
         : claim.checkoutMark === null || read.checkoutMark == null
           ? 'Branch history unavailable; review the final revision.'
@@ -5281,8 +5871,11 @@ export class Team {
         if (attempt > 0 && now.until !== priorRevision) return
         priorRevision = now.until
         const undo = this.#undoFor(board, [id])
+        const committed = credited.committed ?? now.committed
+        const stopped = committed && stoppedWith(committed, now.committed?.left, claim.dirtyPaths, read, cwd)
         this.#patchIntent(board, id, { until: read.head,
           ...(read.branch !== undefined ? { untilBranch: read.branch } : {}),
+          ...(stopped ? { committed: stopped } : {}),
           ...(warning ? { note: [warning, now.note].filter(Boolean).join(' ') } : {}),
         })
         undo.mark()
@@ -5310,6 +5903,154 @@ export class Team {
         error: error instanceof Error ? error.message : String(error),
       })
     })
+  }
+
+  /**
+   * The commit a card is read by as its claim ends. For a card's only claim that
+   * is what the claim committed (`#ownCommit`). A card that had another claim is
+   * read from where its first one began, with every holder a writer, whatever can
+   * be shown of what each made: so an amend, a rebase or a switch of branch
+   * between two holders cannot leave work unread or let one approve it. Only
+   * where that start cannot be reached from the commit is it said
+   * (`CardCommit.apart`).
+   */
+  async #committedBy(board: Board, id: number, claim: Pick<IntentClaim, 'runtime' | 'sessionId' | 'cwd' | 'head' | 'at'>, head: string, branch: string | null): Promise<Pick<Intent, 'committed'>> {
+    const card = board.intents.find((one) => one.id === id)
+    const holder: CardMember = { runtime: claim.runtime, sessionId: claim.sessionId }
+    const { cwd } = claim
+    if (!card || !cwd || claim.head === undefined || card.ask?.kind === 'review' || this.#levelOf(board, holder) === 'read') return {}
+    const own = (await this.#ownCommit(board, id, claim, head, branch)).committed
+    const { began, committed: prior } = card
+    if (!began || (began.at === claim.at && sameMember(began, holder))) return own ? { committed: own } : {}
+    // One that made nothing finishes what is on the card: the commit it already says, or the newest since it began.
+    const commit = own?.commit ?? (prior && await this.#contains(cwd, prior.commit, head) ? prior.commit
+      : await this.#newestSince(board, id, cwd, began.head, head))
+    if (!commit) return {}
+    const reached = began.head !== undefined && (began.head === null || await this.#contains(cwd, began.head, commit))
+    const base = reached ? began.head! : own ? own.base : claim.head
+    /* The range can reach back past what this claim saw made: other finished
+       cards' commits, and another member's unfinished ones. Whoever made or may
+       have made any of it is a writer too, or it would review its own commit. */
+    const range = await this.#port.commitsMade?.(cwd, base, commit).catch(() => null) ?? null
+    const inside = new Set(range?.map((one) => one.commit))
+    const within = board.intents.flatMap((one) => one.id !== id && one.state === 'done' && one.committed && one.committed.commit !== commit &&
+      inside.has(one.committed.commit) ? [one.committed] : [])
+    const here = this.#mayHaveMade(board, holder, cwd)
+    const others = here.others.filter((one) => range ? range.some((each) => here.could(one, each.at)) : one.busy || here.claims(one).length > 0)
+    const or = [...card.holders ?? [], ...own?.or ?? [], ...within.flatMap((one) => [one.by, ...one.or ?? []]), ...others]
+      .filter((one, index, all) => !sameMember(one, holder) && all.findIndex((other) => sameMember(other, one)) === index)
+      .map(({ runtime, sessionId }) => ({ runtime, sessionId }))
+    // What came after those cards' commits is read with this one.
+    const over = within.map((one) => one.commit)
+    // Nothing is newer than what the card already says: it stays as it was written, and when.
+    const writers = prior ? [prior.by, ...prior.or ?? []] : []
+    if (!own && prior?.commit === commit && prior.base === base && !!prior.apart === !reached &&
+      writers.length === or.length + 1 && [holder, ...or].every((one) => writers.some((other) => sameMember(other, one)))) return {}
+    return {
+      committed: {
+        commit, base, branch: own?.branch ?? branch, by: holder, at: own?.at ?? Date.now(),
+        ...(or.length > 0 ? { or } : {}), ...(reached ? {} : { apart: true as const }), ...(over.length > 0 ? { over } : {}),
+      },
+    }
+  }
+
+  /** The members besides the holder that can commit in its checkout, and whether one's turn may have run at a moment. */
+  #mayHaveMade(board: Board, holder: CardMember, cwd: string): {
+    readonly others: readonly TeamPeer[]
+    readonly claims: (one: CardMember) => readonly IntentClaim[]
+    readonly could: (one: CardMember, when: number) => boolean
+  } {
+    const same = compareClaimCheckouts()
+    const others = this.#membersOf(board, this.#port.peers()).filter((one) => !sameMember(one, holder) && this.#levelOf(board, one) !== 'read' && same(one.cwd, cwd) === true)
+    const claims = (one: CardMember): readonly IntentClaim[] => board.intents.flatMap((other) => other.claim && sameMember(other.claim, one) && other.ask?.kind !== 'review' ? [other.claim] : [])
+    const could = (one: CardMember, when: number): boolean => this.#port.workedAt?.(one, when) ?? (sameMember(one, holder) || claims(one).some((held) => held.at <= when))
+    return { others, claims, could }
+  }
+
+  /** Whether `commit` lies under `head`, or is it. A port that cannot say leaves it taken as so. */
+  async #contains(cwd: string, commit: string, head: string): Promise<boolean> {
+    return commit === head || (await this.#port.contains?.(cwd, commit, head).catch(() => false) ?? true)
+  }
+
+  /** The newest commit made in this checkout since a card began that no other finished card answers for. */
+  async #newestSince(board: Board, id: number, cwd: string, from: string | null | undefined, head: string): Promise<string | null> {
+    if (from === undefined || from === head) return null
+    const since = async (base: string | null, to: string) => await this.#port.commitsMade?.(cwd, base, to).catch(() => null) ?? null
+    const made = await since(from, head)
+    if (!made) return head
+    const answered = new Set<string>()
+    for (const other of board.intents) {
+      if (other.id === id || other.state !== 'done' || !other.committed || !made.some((one) => one.commit === other.committed!.commit)) continue
+      for (const one of await since(other.committed.base, other.committed.commit) ?? [other.committed]) answered.add(one.commit)
+    }
+    return made.find((one) => !answered.has(one.commit))?.commit ?? null
+  }
+
+  /**
+   * What this claim committed, or nothing.
+   *
+   * The checkout's own record says which commits were made in it and when; the
+   * desk says whose turn was running then. A commit made while the holder's
+   * was not is somebody else's. What another finished card answers for is
+   * taken out, by its range and not by where HEAD stands, so a member that
+   * finishes last still has its own change read. Where the turns of two
+   * members ran, or their commits lie between each other's, the desk cannot
+   * tell them apart and says so (`CardCommit.or`): one range, from the earlier
+   * start. So is it where there is no such record, among those holding work
+   * there. A pull makes no commit. Work begun in an earlier claim of the same
+   * member counts from there.
+   */
+  async #ownCommit(board: Board, id: number, claim: Pick<IntentClaim, 'runtime' | 'sessionId' | 'cwd' | 'head' | 'at'>, head: string, branch: string | null): Promise<Pick<Intent, 'committed'>> {
+    const card = board.intents.find((one) => one.id === id)
+    const holder: CardMember = { runtime: claim.runtime, sessionId: claim.sessionId }
+    const { cwd } = claim
+    // A review and a member that may only read make no commit, wherever HEAD went meanwhile.
+    if (!card || !cwd || claim.head === undefined || card.ask?.kind === 'review' || this.#levelOf(board, holder) === 'read') return {}
+    const before = card.committed && sameMember(card.committed.by, holder) ? card.committed : null
+    if (head === claim.head || before?.commit === head) return {}
+    const start = before ? before.base : claim.head
+    const since = async (base: string | null, to = head) => await this.#port.commitsMade?.(cwd, base, to).catch(() => null) ?? null
+
+    const { others, claims, could } = this.#mayHaveMade(board, holder, cwd)
+    const elsewhere = board.intents.filter((one) => one.id !== id && one.state === 'done' && one.committed).map((one) => one.committed!)
+    const credit = (commit: string, base: string | null, or: readonly TeamPeer[]): Pick<Intent, 'committed'> => ({
+      committed: { commit, base, branch, by: holder, ...(or.length > 0 ? { or: or.map(({ runtime, sessionId }) => ({ runtime, sessionId })) } : {}), at: Date.now() },
+    })
+
+    const made = await since(start)
+    if (!made) {
+      if (elsewhere.some((one) => one.commit === head)) return {}
+      const or = others.filter((one) => one.busy || claims(one).length > 0)
+      const first = or.flatMap(claims).filter((one) => one.head !== undefined && one.at < claim.at).sort((one, two) => one.at - two.at)[0]
+      return credit(head, first?.head !== undefined ? first.head : start, or)
+    }
+    const answered = new Set<string>()
+    for (const other of elsewhere) {
+      if (made.some((one) => one.commit === other.commit)) for (const one of await since(other.base, other.commit) ?? [other]) answered.add(one.commit)
+    }
+    const mine = made.filter((one) => !answered.has(one.commit) && could(holder, one.at))
+    if (mine.length === 0 || mine[0]!.commit === before?.commit) return {}
+    const { commit } = mine[0]!
+    /** Everything unanswered from this commit back to `oldest`, and who else may have made any of it. */
+    const within = (list: typeof made, oldest: string) => {
+      const part = list.slice(list.findIndex((one) => one.commit === commit), list.findIndex((one) => one.commit === oldest) + 1).filter((one) => !answered.has(one.commit))
+      return others.filter((one) => part.some((each) => could(one, each.at)))
+    }
+    const under = (list: typeof made, oldest: string, base: string | null): string | null => list[list.findIndex((one) => one.commit === oldest) + 1]?.commit ?? base
+    const oldest = mine.at(-1)!.commit
+    const or = within(made, oldest)
+    if (or.length === 0) return credit(commit, under(made, oldest, start), [])
+    // Not to be told apart: the range begins where the first of them began, less what is answered for already.
+    let whole = { list: made, base: start }
+    for (const held of or.flatMap(claims)) {
+      const list = held.head === undefined ? null : await since(held.head)
+      if (list && list.length > whole.list.length) {
+        whole = { list, base: held.head! }
+        for (const other of elsewhere) if (list.some((one) => one.commit === other.commit)) for (const one of await since(other.base, other.commit) ?? [other]) answered.add(one.commit)
+      }
+    }
+    const earliest = whole.list.findLast((one) => !answered.has(one.commit))!.commit
+    return credit(commit, under(whole.list, earliest, whole.base), within(whole.list, earliest))
   }
 
   /**
@@ -5463,6 +6204,7 @@ export class Team {
       reason?: string | null
       envelope?: string | null
       batch?: TeamMessage['batch']
+      about?: TeamMessage['about']
     },
   ): TeamMessage {
     this.#assertMutable(board)
@@ -5478,6 +6220,7 @@ export class Team {
       reason: args.reason ?? null,
       envelope: args.envelope ?? null,
       ...(args.batch ? { batch: args.batch } : {}),
+      ...(args.about ? { about: args.about } : {}),
     }
     board.channel.push(entry)
     this.#trim(board)
@@ -5550,6 +6293,7 @@ export class Team {
     envelope: string,
     byUser = false,
     from: TeamSender | null = null,
+    errand?: Errand,
   ): void {
     const key = keyOf(peer.runtime, peer.sessionId)
     const waiting = this.#pending.get(key) ?? []
@@ -5560,8 +6304,19 @@ export class Team {
       receiver: { runtime: peer.runtime, sessionId: peer.sessionId },
       ...(byUser ? { byUser } : {}),
       ...(from ? { from } : {}),
+      ...(errand ? { errand } : {}),
     })
     this.#pending.set(key, waiting)
+  }
+
+  /** Takes back a row for a message that never went and is no longer wanted. */
+  #withdraw({ roots, entryId }: PendingDelivery): void {
+    for (const root of roots) {
+      const board = this.#boards.get(root)
+      if (!board?.channel.some((entry) => entry.id === entryId)) continue
+      board.channel = board.channel.filter((entry) => entry.id !== entryId)
+      this.#commit(board)
+    }
   }
 
   /**

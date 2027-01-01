@@ -1,24 +1,24 @@
 import { parseLeadWorkerCompletion, parseLeadAutonomyRecord, parseLeadAutonomyRules, parseLeadWorkerApprovalRule, leadWorkerRuleInProject, boundLeadApprovalEntries, LEAD_APPROVAL_HISTORY_BYTES, LEAD_LIMITS, type LeadWorkerApprovalRule } from '@harnessdesk/protocol'
 import { parseLeadDecisionMessage, parseLeadWakeLog, parseLeadOrigin, parseLeadHandback, parseLeadFollowPreferences, parseLeadPullRequest, parseLeadMessage, parseLeadThreadSend, parseLeadAcceptanceContract, parseLeadCard, parseLeadPermissionPolicy, parseLeadCaps } from '@harnessdesk/protocol'
 import { parseLeadOwnedPush, parseLeadPublicationOperation, parseLeadJournalRecord, parseLeadRunIdentity, parseLeadRunEvidence } from './journal.js'
-import { LEAD_ACCEPTED_TEAMS, initialLeadState, initialLeadContext, removedWorkerApprovalNotice, retireLeadWorkerApprovals, fenceLeadWorkerDispatch, type LeadState, type LeadAttemptState } from './state.js'
+import { LEAD_ACCEPTED_TEAMS, initialLeadState, initialLeadContext, leadPersonSendOf, removedWorkerApprovalNotice, retireLeadWorkerApprovals, fenceLeadWorkerDispatch, type LeadState, type LeadAttemptState } from './state.js'
 import { parseLeadBudgetLedger } from './budget.js'
 import { initialLeadMemoryCore, parseLeadMemoryCore } from './memory.js'
 import { initialLeadChatHandles, parseLeadChatHandles } from './chat-handles.js'
 
 export interface LeadJournalCheckpoint {
   readonly type: 'checkpoint'; readonly version: 1; readonly seq: number; readonly head: string
-  readonly state: Omit<LeadState, 'attempts' | 'mentionStopOneShot' | 'personStopAfterMention' | 'personStopProcessSeq' | 'managementAt' | 'stoppedAt' | 'held' | 'heldUntil'> & { readonly mentionStopOneShot?: boolean; readonly personStopAfterMention?: boolean; readonly personStopProcessSeq?: number; readonly managementAt?: number; readonly stoppedAt?: number; readonly held?: boolean; readonly heldUntil?: number; readonly attempts: readonly (readonly [string, LeadAttemptState])[] }
+  readonly state: Omit<LeadState, 'attempts' | 'mentionStopOneShot' | 'personStopAfterMention' | 'personStopProcessSeq' | 'managementAt' | 'stoppedAt' | 'held' | 'heldUntil' | 'lastPersonSend'> & { readonly mentionStopOneShot?: boolean; readonly personStopAfterMention?: boolean; readonly personStopProcessSeq?: number; readonly managementAt?: number; readonly currentManagementAt?: number; readonly stoppedAt?: number; readonly held?: boolean; readonly heldUntil?: number; readonly attempts: readonly (readonly [string, LeadAttemptState])[] }
 }
 /** What a checkpoint that does not say is read as: a thread somebody stopped, and no limit did, is still held. */
 const heldUnsaid = (state: Pick<LeadState, 'phase' | 'budget'>): boolean => state.phase === 'stopped' && (state.budget?.stop?.reason ?? 'cancelled') === 'cancelled'
 export const leadCheckpoint = (state: LeadState, head: string): LeadJournalCheckpoint => {
-  const { mentionStopOneShot, personStopAfterMention, personStopProcessSeq, managementAt, stoppedAt, held, heldUntil, ...rest } = state
+  const { mentionStopOneShot, personStopAfterMention, personStopProcessSeq, managementAt, stoppedAt, held, heldUntil, lastPersonSend: _lastPersonSend, ...rest } = state
   return { type: 'checkpoint', version: 1, seq: state.seq, head,
     // A version from before a field refuses a thread that has it, so each is written only when it says something.
     state: { ...rest, ...(held !== heldUnsaid(state) ? { held } : {}), ...(mentionStopOneShot ? { mentionStopOneShot: true } : {}), ...(personStopAfterMention ? { personStopAfterMention: true } : {}), ...(personStopProcessSeq !== null ? { personStopProcessSeq } : {}),
       // Times are written only when known, so a checkpoint with none reads as one from before them.
-      ...(managementAt !== null ? { managementAt } : {}), ...(stoppedAt !== null ? { stoppedAt } : {}), ...(heldUntil !== null ? { heldUntil } : {}), attempts: [...state.attempts] } }
+      ...(managementAt !== null ? { currentManagementAt: managementAt } : {}), ...(stoppedAt !== null ? { stoppedAt } : {}), ...(heldUntil !== null ? { heldUntil } : {}), attempts: [...state.attempts] } }
 }
 const assert = (condition: unknown): void => { if (!condition) throw new Error('lead-journal-checkpoint') }
 /** Checkpoints are host-owned, hash-anchored snapshots, never model-supplied records. */
@@ -26,7 +26,10 @@ export const parseLeadCheckpoint = (value: unknown): { checkpoint: LeadJournalCh
   const checkpoint = value as LeadJournalCheckpoint
   assert(checkpoint && checkpoint.type === 'checkpoint' && checkpoint.version === 1 && /^[a-f0-9]{64}$/.test(checkpoint.head))
   assert(Object.keys(checkpoint).sort().join() === ['type', 'version', 'seq', 'head', 'state'].sort().join())
-  const stored = checkpoint.state
+  assert(checkpoint.state)
+  // An older checkpoint stamped the last management record, which may describe another phase.
+  const { managementAt: legacyManagementAt, currentManagementAt, ...stored } = checkpoint.state
+  assert(legacyManagementAt == null || Number.isSafeInteger(legacyManagementAt) && legacyManagementAt >= 0)
   // Step 9 had no thread records. Add only the complete, absent thread suffix;
   // retain the original checkpoint object for its authenticated-byte checksum.
   const legacy = stored && !['messages', 'olderMessages', 'sends'].some(key => Object.hasOwn(stored, key))
@@ -54,10 +57,11 @@ export const parseLeadCheckpoint = (value: unknown): { checkpoint: LeadJournalCh
     mentionStopOneShot: Object.hasOwn(epoched, 'mentionStopOneShot') ? epoched.mentionStopOneShot : false,
     personStopAfterMention: Object.hasOwn(epoched, 'personStopAfterMention') ? epoched.personStopAfterMention : false,
     personStopProcessSeq: Object.hasOwn(epoched, 'personStopProcessSeq') ? epoched.personStopProcessSeq : null,
-    // Checkpoints before the field carry no time for the current wait: it stays unknown, never guessed.
-    managementAt: Object.hasOwn(epoched, 'managementAt') ? epoched.managementAt : null,
+    managementAt: currentManagementAt ?? null,
     stoppedAt: Object.hasOwn(epoched, 'stoppedAt') ? epoched.stoppedAt : null,
     held: Object.hasOwn(epoched, 'held') ? epoched.held : heldUnsaid(epoched),
+    // Never written: a version from before it would refuse the thread. The messages that are kept say it again.
+    lastPersonSend: null,
     heldUntil: Object.hasOwn(epoched, 'heldUntil') ? epoched.heldUntil : null }
   assert(source && Object.keys(source).sort().join() === Object.keys(initialLeadState()).sort().join())
   assert(Array.isArray(source.workerCompletions))
@@ -106,6 +110,7 @@ export const parseLeadCheckpoint = (value: unknown): { checkpoint: LeadJournalCh
   assert(Array.isArray(source.messages) && source.messages.length <= 256 && Number.isSafeInteger(source.olderMessages) && source.olderMessages >= 0)
   let messages = source.messages.map(message => parseLeadMessage(message))
   assert(new Set(messages.map(message => message.id)).size === messages.length && messages.every(message => message.revision <= source.seq))
+  const lastPersonSend = messages.reduce<LeadState['lastPersonSend']>((last, message) => leadPersonSendOf(message) ?? last, null)
   assert(Array.isArray(source.sends) && source.sends.length <= 4096 && new Set(source.sends.map(send => send.key)).size === source.sends.length)
   for (const send of source.sends) {
     assert(Object.keys(send).sort().join() === ['key', 'messageId', 'revision'].sort().join())
@@ -248,7 +253,7 @@ export const parseLeadCheckpoint = (value: unknown): { checkpoint: LeadJournalCh
     if (consent.renewalCardRevision !== undefined) assert(Number.isSafeInteger(consent.renewalCardRevision) && cards.some(card => card.type === 'plan' && card.contractDigest === consent.contractDigest && card.revision === consent.renewalCardRevision))
     assert(Number.isSafeInteger(consent.expiresAt) && consent.expiresAt > 0)
   }
-  let state: LeadState = structuredClone({ ...source, managementAt: source.managementAt ?? null, stoppedAt: source.stoppedAt ?? null, held: source.held === true, heldUntil: source.heldUntil ?? null, mentionStopOneShot: source.mentionStopOneShot === true, personStopAfterMention: source.personStopAfterMention === true, personStopProcessSeq: source.personStopProcessSeq ?? null, workerApprovals, completedBudgets, policy, contract, budget, cards, runs, steps, attempts, messages })
+  let state: LeadState = structuredClone({ ...source, managementAt: source.managementAt ?? null, stoppedAt: source.stoppedAt ?? null, held: source.held === true, heldUntil: source.heldUntil ?? null, mentionStopOneShot: source.mentionStopOneShot === true, personStopAfterMention: source.personStopAfterMention === true, personStopProcessSeq: source.personStopProcessSeq ?? null, workerApprovals, completedBudgets, policy, contract, budget, cards, runs, steps, attempts, messages, lastPersonSend })
   if (state.phase === 'following') state = retireLeadWorkerApprovals(state)
   state = fenceLeadWorkerDispatch(state)
   return { checkpoint: structuredClone(checkpoint), state }

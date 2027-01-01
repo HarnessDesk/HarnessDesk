@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { openBox } from './composer-box'
 import { WALL_THEMES } from './frame-wall-destinations'
 import { openFrame, expectTrailingChildGaps, expectSubmenuChevrons } from './frame-contract-helpers'
 import { FRAME } from '../../packages/ui/src/design/frame'
@@ -123,6 +124,7 @@ for (const theme of WALL_THEMES) {
     await openFrame(page, 'frame-wall=conversation&frame-composer-values=1', theme, 1280)
     if (await rail.getAttribute('aria-expanded') === 'true') await rail.click()
     await expect.poll(async () => (await page.locator('[data-frame-region="main"]').boundingBox())!.width).toBe(1280 - FRAME.sidebar.width)
+    await openBox(page)
     const mode = page.locator('[data-composer-track="mode"]:visible').last()
     await expect(mode).toContainText('Default')
     const label = mode.locator('[data-slot="composer-fact"] > [data-slot="text"]:not(.sr-only)')

@@ -1,6 +1,10 @@
-import { labelMatches, sessionKey, sessionLabel, sessionOpening, type ConversationLineage, type Session, type SessionKey, type SessionSummary } from '@harnessdesk/protocol'
+import { labelMatches, sessionKey, sessionLabel, sessionOpening, titledAs, type ConversationLineage, type Session, type SessionKey, type SessionSummary, type Titled } from '@harnessdesk/protocol'
 
 export { firstAsk, repeatedLabelNumbers, sessionLabel, sessionOpening } from '@harnessdesk/protocol'
+
+/** What a row in the list is called by, with what is open here behind it. A title comes with whether somebody gave it. */
+const calledBy = (indexed: Titled, live?: Titled): Titled =>
+  titledAs({ preview: indexed.preview || live?.preview }, indexed.title == null ? live ?? {} : indexed)
 
 /**
  * Indexed titles keep the person's name when live runtime metadata is older.
@@ -8,23 +12,23 @@ export { firstAsk, repeatedLabelNumbers, sessionLabel, sessionOpening } from '@h
  * first ask has not reached the index yet.
  */
 export const indexedSessionLabel = (
-  indexed: Pick<Session, 'title' | 'preview'>,
-  live?: Pick<Session, 'title' | 'preview'>,
+  indexed: Titled,
+  live?: Titled,
   fallback?: string,
-): string => sessionLabel(indexed.title ?? live?.title, live?.preview ?? indexed.preview, fallback)
+): string => sessionLabel(calledBy(indexed, live), fallback)
 
 /** The person's whole first line under a short name the desk made of it, for a row's hover. Null where the chat has a name. */
 export const indexedSessionOpening = (
-  indexed: Pick<Session, 'title' | 'preview'>,
-  live?: Pick<Session, 'title' | 'preview'>,
-): string | null => sessionOpening(indexed.title ?? live?.title, live?.preview ?? indexed.preview)
+  indexed: Titled,
+  live?: Titled,
+): string | null => sessionOpening(calledBy(indexed, live))
 
 /** Whether a search finds a row: by the name it shows, or by the words that name was made from. */
 export const indexedSessionMatches = (
-  indexed: Pick<Session, 'title' | 'preview'>,
-  live: Pick<Session, 'title' | 'preview'> | undefined,
+  indexed: Titled,
+  live: Titled | undefined,
   needle: string,
-): boolean => labelMatches(indexed.title ?? live?.title, live?.preview ?? indexed.preview, needle)
+): boolean => labelMatches(calledBy(indexed, live), needle)
 
 /**
  * What this window calls a conversation, open in it or not; undefined for one it does not know, or that has no words

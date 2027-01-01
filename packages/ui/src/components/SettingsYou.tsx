@@ -134,8 +134,6 @@ const RuntimeSignInsRow = () => {
  */
 export const GeneralSection = ({ rows }: { rows: ReactNode }) => (
   <>
-    <PageExplanation>Defaults for new conversations, and what this Mac’s HarnessDesk keeps.</PageExplanation>
-
     <HarnessDeskNameSection />
 
     {desktop()?.platform === 'darwin' && <KeepAgentsRunningRow />}
@@ -230,8 +228,6 @@ export const AppearanceSection = () => {
 
   return (
     <>
-      <PageExplanation>How HarnessDesk looks. Every change shows here as you make it.</PageExplanation>
-
       <Rows><Row title="App icon" face={<AppIcon avatar={snapshot.appIcon} size={32} />} control={<Button variant="outline" onClick={() => setChoosingIcon(true)}>Change…</Button>} /></Rows>
       {choosingIcon && <Dialog title="App icon" size="lg" onClose={() => setChoosingIcon(false)} footer={<>
         <Button onClick={() => setChoosingIcon(false)}>Done</Button>
@@ -411,7 +407,6 @@ export const NotificationsSection = () => {
 
   return (
     <>
-      <PageExplanation>Where HarnessDesk tells you things, and which ones.</PageExplanation>
       <SectionHead level="label" name="On your Mac" />
       <Rows>
         <Row
@@ -530,6 +525,23 @@ export const NotificationsSection = () => {
       })}
       </>}
 
+      {snapshot.features?.mobile && !snapshot.features.problem && <>
+        <SectionHead level="label" name="On your phone" />
+        <Rows>
+          <Row
+            title="Finished chats"
+            desc="When a chat you wrote to from your phone answers."
+            control={
+              <Switch
+                aria-label="Alert your phone when a chat answers"
+                checked={snapshot.systemNotifications['phoneChats'] !== false}
+                onCheckedChange={(next) => store.setSystemNotification('phoneChats', next)}
+              />
+            }
+          />
+        </Rows>
+      </>}
+
       <SectionHead level="label"
         name="Inbox"
         action={
@@ -619,7 +631,6 @@ const shortcutRun = (group: Shortcut['group'], run: (typeof RUNS)[number]) => {
  */
 export const ShortcutsSection = () => (
   <>
-    <PageExplanation>What the window answers to. Keys inside a pane belong to whatever has focus.</PageExplanation>
     {GROUPS.map((group) => {
       const runs = RUNS.map((run) => shortcutRun(group, run))
       const rows = SHORTCUTS.filter(shortcut => shortcut.group === group

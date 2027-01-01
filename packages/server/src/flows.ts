@@ -1092,6 +1092,12 @@ export class Flows implements TeamFlows {
 
   // ------------------------------------------------------------------ the runs
 
+  /** Whether a Flow has ever run here, in either format: such a Team's steps are its Flow's to hand on. */
+  hasRun(room: string): boolean {
+    // Runs that could not be read may be this room's: it is left to them, as every other reader of them leaves it.
+    return this.#unreadable !== null || this.executionsFor(room).length > 0 || this.#runsIn(room).length > 0
+  }
+
   /** Every run this room has had, oldest first. */
   runsFor(room: string): FlowRun[] {
     if (this.#unreadable) throw this.#unreadable

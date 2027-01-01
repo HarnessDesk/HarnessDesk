@@ -1,12 +1,23 @@
 import { useDestinationActive } from '../panels/destination-page'
 import { useEffect, useId, useRef, useState } from 'react'
 
-import { DEFAULT_LANE_PREFERENCES, lanePreferences, type LanePreferences } from '@harnessdesk/protocol'
+import { DEFAULT_LANE_PREFERENCES, lanePreferences, seatRunsWords, type LanePreferences, type LaneUse, type ListedLane } from '@harnessdesk/protocol'
 
 import { Button, Note, Row, RowInput, Rows, Switch } from '../design'
+import { goalName } from '../lib/goals'
+import { compactTeamSeatName, teamSeats } from '../lib/team-seats'
 import { useSnapshot, useStore } from '../state/context'
 
 type Field = keyof LanePreferences
+
+const STILL: Record<LaneUse, string> = {
+  seat: 'a member is still seated there',
+  busy: 'a conversation there is still working',
+  running: 'something still runs in its folder',
+  chat: 'a chat there was given them',
+  listening: 'a server still listens',
+  unanswered: 'its ports could not be checked',
+}
 
 /**
  * Workspaces › Lanes: the machine's port range for lanes, and whether each
@@ -83,6 +94,29 @@ export const LaneSettings = ({ root }: { readonly root?: string }) => {
       inFlight.current -= 1
     }
   }
+  const [refused, setRefused] = useState<string | null>(null)
+  const release = async (lane: ListedLane): Promise<void> => {
+    setRefused(null)
+    try { await store.releaseLane(lane.id) }
+    catch (error) { setRefused(error instanceof Error ? error.message : 'The desk did not release those ports.') }
+  }
+  /* A lane is its member's, so it is called by the member's and the Team's name. Its branch is the desk's own
+     bookkeeping, and names a row only where nothing says whose it was. */
+  const nameOf = (lane: ListedLane): string => {
+    const goal = snapshot.goals.get(lane.goal)
+    if (!goal) return lane.branch
+    const seats = teamSeats(goal, snapshot.teams.get(lane.goal) ?? goal.board, null, 'seat')
+    const seat = seats.find((one) => one.record.id === lane.seat)
+    // One who left before the wrap is not on the receipt, and is still remembered as a past member.
+    const past = goal.pastMembers?.find((one) => one.id === lane.seat)
+    const member = seat ? compactTeamSeatName(seat, seats, goal) : past ? past.agent?.name ?? seatRunsWords(past) : null
+    return member ? `${member} · ${goalName(goal.goal)}` : goalName(goal.goal)
+  }
+  const keptBecause = (lane: ListedLane): string => {
+    const state = snapshot.goals.get(lane.goal)?.goal.state
+    const why = lane.use ? STILL[lane.use] : state === 'open' ? 'the Team is still open' : null
+    return `Ports ${lane.ports.start}–${lane.ports.end}${why ? ` · ${why}` : ''}`
+  }
   const described = (field: Field) => (problems[field] ? { 'aria-describedby': `${noteId}-${field}` } : {})
   const retained = snapshot.lanes.filter((lane) => {
     if (lane.state !== 'retained') return false
@@ -150,13 +184,16 @@ export const LaneSettings = ({ root }: { readonly root?: string }) => {
           {retained.map((lane) => (
             <Row
               key={lane.id}
-              title={lane.branch}
-              desc={lane.cwd} truncateDesc
-              control={<Button variant="outline" size="sm" onClick={() => void store.releaseLane(lane.id)}>Release ports</Button>}
+              kind="record"
+              title={nameOf(lane)}
+              tooltip={lane.cwd}
+              desc={keptBecause(lane)}
+              control={<Button variant="outline" size="sm" onClick={() => void release(lane)}>Release ports</Button>}
             />
           ))}
         </Rows>
       ) : null}
+      {refused !== null && retained.length > 0 ? <Note tone="bad">{refused}</Note> : null}
     </>
   )
 }

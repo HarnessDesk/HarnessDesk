@@ -1186,6 +1186,14 @@ it('puts Stop beside the action of a toast that says something still runs', () =
   expect(stop).toHaveBeenCalledOnce()
 })
 
+it('hands on that a toast may grow', () => {
+  const store = makeStore({})
+  act(() => { root.render(<StoreProvider store={store}><Notices /></StoreProvider>) })
+  const growing = { onGone: () => {} }
+  act(() => (store as unknown as { pushNotice(notice: Omit<StoreNotice, 'id'>): void }).pushNotice({ level: 'info', message: 'Removed from HarnessDesk', at: 1, subject: 'removed:one', growing }))
+  expect(showToast.mock.calls.at(-1)![1]).toMatchObject({ growing })
+})
+
 it('leaves a toast up while something is under way, and lets the next about it take its place', () => {
   const store = makeStore({})
   act(() => { root.render(<StoreProvider store={store}><Notices /></StoreProvider>) })
@@ -1195,6 +1203,25 @@ it('leaves a toast up while something is under way, and lets the next about it t
   push({ level: 'info', message: 'Stopped "One" and "Two".', at: 2, subject: 'stopped:two' })
   expect(showToast.mock.calls.at(-1)![0].id).toBe(showToast.mock.calls.at(-2)![0].id)
   expect(showToast.mock.calls.at(-1)![1]).toEqual({ expiresAt: undefined })
+})
+
+it('a failure whose button has a deadline leaves with it, and one without stays until closed', () => {
+  const store = makeStore({})
+  act(() => {
+    root.render(
+      <StoreProvider store={store}>
+        <Notices />
+      </StoreProvider>,
+    )
+  })
+  const push = (notice: Omit<StoreNotice, 'id'>) => act(() => (store as unknown as { pushNotice(notice: Omit<StoreNotice, 'id'>): void }).pushNotice(notice))
+  push({ level: 'error', message: 'The removal could not be undone.', at: 1, action: { label: 'Try again', expiresAt: 9_000, run: () => {} } })
+  expect(showToast.mock.calls.at(-1)![1]).toEqual({ persist: true, stay: true, expiresAt: 9_000 })
+  // It leaves by itself, so it can still be read afterwards, as every failure that does.
+  expect(store.getSnapshot().inbox.map(entry => entry.title)).toEqual(['The removal could not be undone.'])
+  push({ level: 'error', message: '"one" could not be brought back.', at: 2, action: { label: 'Try again', run: () => {} } })
+  expect(showToast.mock.calls.at(-1)![1]).toEqual({ persist: true, stay: true })
+  expect(store.getSnapshot().inbox).toHaveLength(1)
 })
 
 it('a deliberate retry of the same failing action replaces the toast on screen instead of stacking a second one', () => {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { cpSync, rmSync } from 'node:fs'
+import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
@@ -12,7 +12,7 @@ import { makeRepo } from './fixtures/evidence-desk.js'
 import { FAKE_RUNTIME_ID, FakeRuntime, type FakeSession } from './fixtures/fake-runtime.js'
 import { halt, start, stop, until, type Harness } from './fixtures/harness.js'
 import { REFUSALS, refuseReplies } from './fixtures/unwritten-replies.js'
-import { tempDir } from './scratch.js'
+import { copyOfLiveHome } from './scratch.js'
 
 /**
  * What a person left waiting, over a real end of the desk and a real start on the same home. A quit is `halt`; a crash is
@@ -58,8 +58,7 @@ const again = async (t: TestContext, one: Desk): Promise<Desk> => {
 
 /** The home as a crash leaves it now. The lock names the process that wrote it, and that one would be gone. */
 const crashed = (one: Harness): string => {
-  const home = join(tempDir('hd-crashed-'), 'home')
-  cpSync(one.stateDir, home, { recursive: true })
+  const home = copyOfLiveHome(one.stateDir)
   rmSync(join(home, 'desk-writer.lock'), { recursive: true, force: true })
   return home
 }

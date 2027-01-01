@@ -118,11 +118,12 @@ for (const thanks of [false, true]) test(`a replay that numbers the turns otherw
 })
 
 const TALK = [says('Waiting in the background.', 'm1'), { answer: 'end_turn' }, { wait: 150 }, own('Wait 1 ended'), says('Both passed.', 'm2'), over]
-for (const [what, script, folded, whole] of [
-  ['work', LOOP, ['Waiting in the background.', 'Iteration 2 is logged.', 'command', 'All done.'], WHOLE],
-  ['words alone', TALK, ['Waiting in the background.', 'Both passed.'], [WHOLE[0], ['turn-2', 'completed', 'notice: Wait 1 ended', 'Both passed.']]],
+for (const [what, script, later, turns] of [
+  ['work', LOOP, ['Iteration 2 is logged.', 'command', 'All done.'], 3],
+  ['words alone', TALK, ['Both passed.'], 2],
 ] as const) test(`a conversation kept before such turns were shown reads each answer once (${what})`, async (t) => {
-  // As it was: the turns never shown live, and a replay that ran them all into the turn before.
+  // As it was: the turns never shown live, and a replay that ran them all into the turn before. What the desk
+  // had not seen is added behind it, and stays so once the agent tells it as turns of their own.
   const work = tempDir('hd-own-turns-work-')
   const said = { OWN_TURNS_STORE: join(tempDir('hd-own-turns-store-'), 'said.jsonl'), OWN_TURNS_CWD: work }
   const before = { ...said, OWN_TURNS_UNSAID: '1' }
@@ -138,8 +139,9 @@ for (const [what, script, folded, whole] of [
   const second = await start({}, first.stateDir, peer(before, 60_000))
   const reloaded = await connect(second, work)
   await reloaded.call('session/resume', { runtime: RUNTIME, sessionId: id })
-  assert.deepEqual(shape(await read(reloaded, id)), [['turn-1', 'completed', 'userMessage', ...folded]])
-  await until(() => readStored(second.stateDir, RUNTIME, id)?.turns[0]?.items.length === folded.length + 1, 5_000, 'the transcript')
+  const whole = [['turn-1', 'completed', 'userMessage', 'Waiting in the background.'], ['record-turn-1', 'completed', ...later]]
+  assert.deepEqual(shape(await read(reloaded, id)), whole)
+  await until(() => readStored(second.stateDir, RUNTIME, id)?.turns[1]?.items.length === later.length, 5_000, 'the transcript')
   reloaded.close()
   await halt(second)
 
@@ -150,7 +152,7 @@ for (const [what, script, folded, whole] of [
   assert.deepEqual(shape(await read(now, id)), whole)
   await now.call('turn/send', { runtime: RUNTIME, sessionId: id, input: [{ type: 'text', text: 'thanks' }] })
   const next = await settled(now, id, whole.length + 1)
-  assert.deepEqual(shape(next), [...whole, [`turn-${whole.length + 1}`, 'completed', 'userMessage', 'heard thanks']])
+  assert.deepEqual(shape(next), [...whole, [`turn-${turns + 1}`, 'completed', 'userMessage', 'heard thanks']])
   assert.ok(!next.historyPending)
 })
 

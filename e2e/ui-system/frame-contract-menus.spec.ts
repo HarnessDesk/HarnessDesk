@@ -1,3 +1,4 @@
+import { openBox } from './composer-box'
 import { applyLeftColumnActions } from './left-column-actions'
 import { expect, test } from '@playwright/test'
 import { WALL_THEMES } from './frame-wall-destinations'
@@ -236,6 +237,7 @@ for (const theme of WALL_THEMES) for (const width of [1440, 720]) {
     await expectRefusedMenuRow(worktree)
     await page.keyboard.press('Escape')
     if (width === 720) await page.getByRole('dialog', { name: 'Sidebar', exact: true }).getByRole('button', { name: 'Hide sidebar', exact: true }).click()
+    await openBox(page)
     await page.getByRole('button', { name: 'Add', exact: true }).first().click()
     const images = page.getByRole('menuitem', { name: /^Attach images/ })
     await expect(images).toHaveAttribute('aria-disabled', 'true')
@@ -261,6 +263,7 @@ for (const theme of WALL_THEMES) for (const width of [1440, 1100, 720]) for (con
 for (const theme of WALL_THEMES) {
   test(`C3 actual dynamic model level never mixes icons in ${theme}`, async ({ page }) => {
     await openFrame(page, 'frame-wall=conversation', theme)
+    await openBox(page)
     const trigger = page.getByTitle(/Model and reasoning/).first()
     await trigger.click()
     const surface = page.locator('[data-popup-kind="wide-menu"]:visible').last()

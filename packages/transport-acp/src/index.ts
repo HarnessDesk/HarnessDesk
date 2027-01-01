@@ -386,6 +386,42 @@ export type AcpOwnTurnChanged =
       readonly inputTokensAreUncached?: boolean
     }
 
+/**
+ * The retry extension, client side: the agent's request to its model service
+ * failed and it is sending it again. ACP has nothing that says so, and a turn
+ * that waits minutes on one looks like a turn that is thinking.
+ *
+ * Duplicated in `@harnessdesk/claude-acp`, the agent half, as above.
+ */
+export const ACP_RETRY_NOTIFICATION = '_harnessdesk/turn/retrying'
+
+export interface AcpTurnRetrying {
+  readonly sessionId: string
+  readonly attempt?: number
+  /** How many tries there are. Absent when the agent goes on without an end. */
+  readonly of?: number
+}
+
+/**
+ * A second extension of the same family: an agent went on with a running turn on
+ * another model than it began on, as Claude Code does when its model declines.
+ * ACP's option update is how a person's own pick looks too, and says nothing
+ * where the move is for one turn only.
+ *
+ * Duplicated in `@harnessdesk/claude-acp`, the agent half, as above.
+ */
+export const ACP_MODEL_NOTIFICATION = '_harnessdesk/turn/model'
+
+export interface AcpTurnModel {
+  readonly sessionId: string
+  /** The model by the value its session's model option has. */
+  readonly model: string
+  /** What the model before it wrote of the reply was taken back. */
+  readonly takenBack?: boolean
+  /** The new model takes no effort. */
+  readonly effortless?: boolean
+}
+
 export interface AcpSessionMode {
   readonly id: string
   readonly name: string

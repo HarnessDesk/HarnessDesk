@@ -8,6 +8,7 @@ export {
   FACT_COLUMNS,
   flowRoleOf,
   cardsInPlay,
+  cardReview,
   flowStepOf,
   runOfCard,
   evidenceForCard,

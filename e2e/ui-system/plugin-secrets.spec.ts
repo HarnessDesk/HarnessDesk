@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { ownPageName } from './bar-places'
 import { openFrame } from './frame-contract-helpers'
 
 test.use({ screenshot: 'off', trace: 'off', video: 'off' })
@@ -11,7 +12,7 @@ test.use({ screenshot: 'off', trace: 'off', video: 'off' })
 for (const theme of ['light', 'dark'] as const) test(`plugin secrets page ${theme}`, async ({ page }) => {
   await openFrame(page, 'frame-wall=plugins&frame-plugin-page=secrets', theme)
   const body = page.locator('[data-page-destination="plugins"]:visible')
-  await expect(body.locator('h1')).toHaveText('Store release')
+  await expect(ownPageName(page)).toHaveText('Store release')
   const rows = body.getByRole('region', { name: 'Secrets', exact: true })
   await expect(rows).toContainText('App Store Connect')
   await expect(rows).toContainText('App Store Connect API key · The Lead’s · App Manager')

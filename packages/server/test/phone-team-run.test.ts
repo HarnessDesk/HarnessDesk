@@ -253,7 +253,8 @@ test('an approval counts only from a role the Flow declares independent, and a r
   const run = phoneTeamRun({ ...facts, execution: execution([...facts.execution.rounds], {}, dependent) })!
   assert.equal(run.reviews[0]!.independent, false)
   assert.equal(run.landing, 'not-ready')
-  assert.notEqual(run.state, 'ready')
+  assert.equal(run.state, 'needs-you')
+  assert.equal(phoneTeamRunLight(run).state, 'needs-you')
   // A request for changes on the current commit, with the Run ended.
   const ended = execution([round(1, 'writer', 'closed', ['seat-writer']), round(2, 'verify', 'closed'), round(3, 'reviewer', 'closed', ['seat-reviewer'])],
     { state: 'stopped', end: { kind: 'budget', which: 'rounds', used: 7 }, reason: 'The run used its 7 rounds.', currentEndedAt: 9000 })
@@ -944,7 +945,7 @@ test('for a device with no Run again, why says the rest and leaves out what send
     [stalled('Any earlier work is kept. Check the agent in Settings › Runtimes, then choose Run again.'), 'Any earlier work is kept. Check the agent in Settings › Runtimes.'],
     ['Card #3: its checkout has changes. Commit them. If the Run stays waiting, stop it and choose Run again.', 'Card #3: its checkout has changes. Commit them. If the Run stays waiting, stop it.'],
     ['The Seat would not take your answer. Send it again, or Run again.', 'The Seat would not take your answer. Send it again.'],
-    ['Nothing in Fix follows “blocked”. Run again from the first step, or decide the task yourself on the Board.\nto-verify wants committed', 'Nothing in Fix follows “blocked”. Decide the task yourself on the Board.\nto-verify wants committed'],
+    ['The Fix step answered “blocked”, and the Flow has no next step for that answer.\nRun again from the first step, or decide the task yourself on the Board.', 'The Fix step answered “blocked”, and the Flow has no next step for that answer.\nThis goes on at the computer.'],
     // A sentence with nothing else in it goes, and a line with nothing left on it.
     [stalled('It could not go on. Choose Run again to go on.'), 'It could not go on.'],
     ['You answered Not now. The Run stopped at your answer on Merge. Wrap the Team, or Run again from the first step.', 'You answered Not now. The Run stopped at your answer on Merge.'],
@@ -979,7 +980,7 @@ test('a Run that stands still says why, in the words the window uses', () => {
       'Card #3: your answer could not be handed to its Seat. It is kept on this run.'],
     ['out of rounds', atReviewer({ state: 'stopped', end: { kind: 'budget', which: 'rounds', used: 7 }, reason: 'The run used its 7 rounds.' }, 'closed'), 'The run used its 7 rounds.'],
     ['an answer no rule follows', atReviewer({ state: 'settled', end: { kind: 'unrouted', card: 3, outcome: 'blocked' }, reason: '"reviewer card" (#3) answered blocked; no rule continues from it, so this waits for you — to-person did not apply: it needs approve.' }, 'closed', answered('blocked')),
-      'Nothing in Write, check and review follows “blocked”, so Referee was not reached. Run again from the first step, or decide the task yourself on the Board.\nto-person did not apply: it needs approve.'],
+      'The Reviewer step answered “blocked”, and the Flow has no next step for that answer.\nRun again from the first step, or decide the task yourself on the Board.'],
     ['the person’s own answer ended it', { ...atReferee([]), execution: execution(atReferee([]).execution.rounds.map(one => ({ ...one, state: 'closed' as const })), { state: 'settled', end: { kind: 'unrouted', card: 4, outcome: 'dropped' }, reason: '"referee card" (#4) answered dropped; no rule continues from it.' }),
       cards: [...answered('approve'), card(4, 'referee', 'done', 'dropped')] },
       'You answered dropped. The Run stopped at your answer on Referee. Wrap the Team, or Run again from the first step.'],
@@ -991,6 +992,49 @@ test('a Run that stands still says why, in the words the window uses', () => {
     ['its next step waits for evidence', atReviewer({ reason: 'Rule to-person: Waiting for card #3: its review is of an earlier commit.' }, 'waiting-evidence', answered('approve')), 'Waiting for card #3: its review is of an earlier commit.'],
     ['every trigger is paused', atReviewer(held('Every trigger is paused. Resume triggers to continue.')), 'Every trigger is paused. Resume triggers to continue.'],
   ] as const) assert.equal(phoneTeamRun(facts)!.why, why, what)
+})
+
+/** The Run stopped on its check, which answered `fail`; `over` is what its card holds. */
+const atFailedCheck = (over: { handoff?: string | null; note?: string }): PhoneRunFacts => ({ ...atReferee([]),
+  execution: execution([round(1, 'writer', 'closed', ['seat-writer']), round(2, 'verify', 'closed')],
+    { state: 'settled', end: { kind: 'unrouted', card: 2, outcome: 'fail' }, reason: '"verify card" (#2) answered fail; no rule continues from it, so this waits for you — to-review did not apply: it needs pass.' }),
+  cards: [card(1, 'writer', 'done', 'committed'), { ...card(2, 'verify', 'done', 'fail'), ...over }],
+})
+const NEXT = 'Run again from the first step, or decide the task yourself on the Board.'
+
+test('a phone is sent nothing of what a check printed', () => {
+  const line = '✖ PRINTED-BY-THE-CHECK is reachable'
+  for (const over of [
+    { handoff: `Check output:\n${line}`, note: line },
+    { handoff: `Check output, its end only:\nPRINTED-first\n${line}`, note: line },
+    { handoff: 'Check output:\nIt ran past 5s and was stopped.\nPRINTED' },
+    {},
+  ]) {
+    const run = phoneTeamRun(atFailedCheck(over))!
+    assert.equal(run.why, `The check failed. Its output is on the computer.\n${NEXT}`)
+    for (const sent of [JSON.stringify(run), JSON.stringify(phoneTeamRunLight(run)), withoutRunAgain(run.why!)]) {
+      assert.doesNotMatch(sent, /PRINTED|It ran past/, sent)
+    }
+  }
+  assert.equal(withoutRunAgain(phoneTeamRun(atFailedCheck({}))!.why!), 'The check failed. Its output is on the computer.\nThis goes on at the computer.')
+})
+
+test('a stop no step follows is told by why alone, with no record of the host’s beside it', () => {
+  const run = phoneTeamRun(atFailedCheck({ handoff: 'Check output:\nboom: no route' }))!
+  assert.equal('reason' in run, false, String(run.reason))
+  assert.doesNotMatch(run.why!, /did not apply|#2/)
+})
+
+test('a check that passes with an answer no step follows does not read as ready, and says why', () => {
+  const run = phoneTeamRun({ ...atReferee([check(A, 0), review(A, 'approve')]),
+    execution: execution([round(1, 'writer', 'closed', ['seat-writer']), round(2, 'verify', 'closed'), round(3, 'reviewer', 'closed', ['seat-reviewer']), { ...round(4, 'verify', 'closed'), cards: [5] }],
+      { state: 'settled', end: { kind: 'unrouted', card: 5, outcome: 'no-pr' } }),
+    cards: [card(1, 'writer', 'done', 'committed'), card(2, 'verify', 'done', 'pass'), card(3, 'reviewer', 'done', 'approve'), card(5, 'verify', 'done', 'no-pr')],
+  })!
+  assert.equal(run.landing, 'not-ready')
+  assert.equal(run.state, 'needs-you')
+  assert.equal(phoneTeamRunLight(run).state, 'needs-you')
+  assert.match(run.why ?? '', /no-pr|check failed/i)
 })
 
 test('a Run that moves, waits with words of its own, is done or was stopped by its person gives no reason', () => {

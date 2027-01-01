@@ -732,7 +732,7 @@ export class FakeRuntime implements AgentRuntime {
   /** Whether its conversations offer the host's Approvals control (Ask me / Allow without asking). */
   hostApprovalsOffered = false
 
-  async createSession(options: SessionOptions): Promise<AgentSession> {
+  async createSession(options: SessionOptions, created?: (id: SessionId) => void): Promise<AgentSession> {
     this.lastCreateOptions = options
     this.#counter += 1
     const id = sessionId(`fake-session-${this.#counter}`)
@@ -753,6 +753,7 @@ export class FakeRuntime implements AgentRuntime {
     this.minted.set(String(id), options.cwd)
     if (this.keepsFolders && options.workspaceRoots) this.#folders.set(String(id), [...options.workspaceRoots])
     this.attachmentsGiven.set(String(id), options.attachments)
+    created?.(id)
     this.emit({ type: 'session/started', session: session.snapshot() })
     return session
   }
@@ -956,6 +957,8 @@ export class FakeSession implements AgentSession {
    * wide enough to land a second request in sets it.
    */
   sendDelayMs = 0
+  /** A message is with the agent and has no turn yet: the window that `sendDelayMs` holds open. */
+  taking = false
   /** Thrown by the next `send`, once — a turn the agent never accepted. */
   sendFailure: Error | null = null
 
@@ -965,7 +968,11 @@ export class FakeSession implements AgentSession {
       this.sendFailure = null
       throw failure
     }
-    if (this.sendDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, this.sendDelayMs))
+    if (this.sendDelayMs > 0) {
+      this.taking = true
+      await new Promise((resolve) => setTimeout(resolve, this.sendDelayMs))
+      this.taking = false
+    }
     if (this.host.refusesWhileBusy && this.#activeTurn) {
       throw new Error(`${this.host.info.name} is still working on the last message; wait for the turn to end, or interrupt it.`)
     }
@@ -1107,7 +1114,7 @@ export class FakeSession implements AgentSession {
    * question tool does, and settles when it is answered. Like a real agent
    * adapter, an interrupt ends the turn and leaves the question outstanding.
    */
-  askQuestion(id: ApprovalId, question: string, options: readonly { id: string; label: string }[]): Promise<ApprovalDecision> {
+  askQuestion(id: ApprovalId, question: string, options: readonly { id: string; label: string }[], canDecline = false, typed = false): Promise<ApprovalDecision> {
     const approval: Approval = {
       id,
       sessionId: this.id,
@@ -1115,7 +1122,8 @@ export class FakeSession implements AgentSession {
       requestedAt: Date.now(),
       type: 'userInput',
       tool: 'AskUserQuestion',
-      questions: [{ id: 'q', question, multiSelect: false, options: [...options] }],
+      ...(canDecline ? { canDecline: true as const } : {}),
+      questions: [{ id: 'q', question, multiSelect: false, options: [...options], ...(typed ? { text: true } : {}) }],
     }
     return new Promise((resolve) => {
       this.#pendingApproval = { id, resolve }

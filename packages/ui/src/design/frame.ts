@@ -10,7 +10,7 @@
  * CSS pixels at the default interface (Desk).
  */
 export const FRAME = {
-  bar: { height: 40, pad: 12, gap: 6, iconButton: 28, toolGap: 4, titleMin: 180, titleMax: 320, dividerHeight: 14, stateDot: 8, tabsAfterTitle: 16, tabHeight: 26, tabPad: 8, tabRadius: 6 },
+  bar: { height: 44, pad: 12, gap: 6, iconButton: 28, toolGap: 4, titleMin: 180, titleMax: 460, narrow: 700, dividerHeight: 14, stateDot: 8, viewsAfterName: 20, viewMin: 72, viewArrow: 24, actGap: 8 },
   sidebar: { width: 256, min: 200, max: 360, footerHeight: 48 },
   rightPanel: { width: 400, min: 320 },
   bottomPanel: { height: 240, min: 120 },

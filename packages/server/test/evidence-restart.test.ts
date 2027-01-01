@@ -5,7 +5,7 @@ import { test } from 'node:test'
 
 import { runtimeId, type SeatRecord, type Session } from '@harnessdesk/protocol'
 
-import { evidenceDesk, writeAgent } from './fixtures/evidence-desk.js'
+import { evidenceDesk, writeAgent, until, type EvidenceDesk } from './fixtures/evidence-desk.js'
 import { EvidencePlane } from '../src/evidence/plane.js'
 import { tempDir } from './scratch.js'
 
@@ -16,10 +16,20 @@ import { tempDir } from './scratch.js'
  * process, and the durable one takes its place.
  */
 
+/** The turn seating it started ends, so that the record a restart reads back is one nothing is still running in. */
+const seatingTurnOver = async (desk: EvidenceDesk, session: Session): Promise<void> => {
+  desk.runtime.sessions.get(session.id)!.finish()
+  await until(async () => {
+    const record = (await desk.host.call('evidence/seat', { runtime: 'fake', sessionId: String(session.id) })) as SeatRecord
+    return record.ran && record.ran.runningSince === undefined ? true : null
+  }, 'the seating turn to be kept')
+}
+
 test('after a restart, a closed conversation still has its Seat record, and still wears its Agent', async (t) => {
   const first = await evidenceDesk(t)
   await writeAgent(first.stateDir)
   const session = (await first.host.call('agent/seat', { id: 'scout', cwd: first.repo.dir })) as Session
+  await seatingTurnOver(first, session)
   const before = (await first.host.call('evidence/seat', { runtime: 'fake', sessionId: String(session.id) })) as SeatRecord
   // Closing a pane is window management: the Seat is not closed by it.
   await first.host.call('session/close', { runtime: runtimeId('fake'), sessionId: session.id })
@@ -40,6 +50,7 @@ test('a deleted conversation’s Seat record is still there after a restart, and
   const first = await evidenceDesk(t)
   await writeAgent(first.stateDir)
   const session = (await first.host.call('agent/seat', { id: 'scout', cwd: first.repo.dir })) as Session
+  await seatingTurnOver(first, session)
   await first.host.call('session/delete', { runtime: runtimeId('fake'), sessionId: session.id })
   const before = (await first.host.call('evidence/seat', { runtime: 'fake', sessionId: String(session.id) })) as SeatRecord
   assert.equal(before.closed?.why, 'deleted')

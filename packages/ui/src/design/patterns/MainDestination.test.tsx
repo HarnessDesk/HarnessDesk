@@ -37,19 +37,23 @@ it('retained native work keeps its layout box while hidden outside the clipped d
   expect(css).toMatch(/\.work\[data-hidden\]\s*\{[^}]*transform:\s*translateX\(-101%\)/)
 })
 
-it('reserves a stable scrollbar gutter only when a destination requests it', () => {
-  act(() => root.render(<>
-    <DestinationBody active id="settings" stableGutter><input aria-label="Settings input" /></DestinationBody>
-    <DestinationBody active={false} id="library"><input aria-label="Library input" /></DestinationBody>
-  </>))
-  const settings = host.querySelector<HTMLElement>('[data-page-destination="settings"]')!
-  const library = host.querySelector<HTMLElement>('[data-page-destination="library"]')!
-  expect(settings.hasAttribute('data-stable-gutter')).toBe(true)
-  expect(library.hasAttribute('data-stable-gutter')).toBe(false)
-  expect(library.hidden).toBe(true)
-  expect(library.hasAttribute('inert')).toBe(true)
-  expect(css).toMatch(/\.body\[data-stable-gutter\]\s*\{[^}]*scrollbar-gutter:\s*stable\s*;/)
-  expect(css).not.toMatch(/\.body\s*\{[^}]*scrollbar-gutter:/)
+it('keeps the strip of its scrollbar on every page, whether or not the page scrolls', () => {
+  expect(css).toMatch(/\.body\s*\{[^}]*--page-scrollbar:\s*var\(--hd-scrollbar-width, 8px\);[^}]*scrollbar-gutter:\s*stable\s*;/)
+})
+
+it('gives an arriving page the keyboard on its name, though the bar draws it after the page', async () => {
+  const Shell = ({ page, named }: { page: string | null; named: boolean }) => <div data-slot="fixed-shell">
+    <div data-frame-region="top"><div data-slot="top-bar"><div data-topbar="name">{named && page && <h1>{page}</h1>}</div></div></div>
+    <button>Opener</button>
+    {['teams', 'agents'].map(id => <DestinationBody key={id} active={page === id} id={id}><p>{id} body</p></DestinationBody>)}
+  </div>
+  for (const page of ['teams', 'agents', 'teams']) {
+    host.querySelector('button')?.focus()
+    await act(async () => root.render(<Shell page={page} named={false} />))
+    await act(async () => root.render(<Shell page={page} named />))
+    expect(document.activeElement?.tagName, page).toBe('H1')
+    expect(document.activeElement?.textContent).toBe(page)
+  }
 })
 
 it('dismisses an anchored recipient picker when its retained work becomes inactive', async () => {

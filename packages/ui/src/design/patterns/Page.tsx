@@ -1,4 +1,4 @@
-import type { HTMLAttributes, ReactNode } from 'react'
+import { createContext, type HTMLAttributes, type ReactNode } from 'react'
 
 import { PaneColumn } from './PaneColumn'
 import styles from './Page.module.css'
@@ -6,10 +6,13 @@ import styles from './Page.module.css'
 /** What a page holds decides its measure: words, a table, or a surface of its own. */
 export type PageWidth = 'reading' | 'settings' | 'wide' | 'canvas'
 
+/** The measure of the page around a part, for the bar that heads it (`PageName`). */
+export const PageMeasure = createContext<PageWidth | undefined>(undefined)
+
 /**
  * A page's column — the one way a page sets its width and its margins.
- * The content column anchors a standalone page's title at every measure;
- * the title and its chooser or verb scroll together under the fixed bar.
+ * It tells the bar over it which measure it took, so the page's name stands
+ * over the page's first words at every measure (`PageName`).
  *
  * A screen says what kind of page it is and passes its blocks; it does not
  * write a max-width, a padding or an outer margin of its own. `reading` is the
@@ -22,23 +25,22 @@ export type PageWidth = 'reading' | 'settings' | 'wide' | 'canvas'
  * chosen centred page measure. A dense canvas with topInset="page" replaces
  * its smaller top inset with the page's top content inset while keeping the
  * same full-width canvas frame.
- * Reading and wide pages keep the reading inset (`--hd-page-gutter`) on all
- * four edges — except above a page that opens with its title. That page
- * starts at the body's top, and its title row is one bar tall, so the title
- * stands in the same band as the sidebar's brand row and reads on the
- * wordmark's line (docs/decisions.md, "A page title stands on the
- * wordmark's line"). A surface that brings its own geometry — a terminal, a diff,
- * a graph — bleeds instead of taking a page.
+ * Reading and wide pages keep the reading inset (`--hd-page-gutter`) at their
+ * sides and foot, and start 16px under the bar that names them (`--page-top`):
+ * no page draws a head of its own. A surface that brings its own geometry — a
+ * terminal, a diff, a graph — bleeds instead of taking a page.
  *
  * Blocks inside sit one stack gap (`--hd-page-stack`) apart; a `Section` brings
  * its own larger step. A Team's Findings drew its
  * facts against the sidebar, a button across the window and a switch in the
  * middle of it because nothing told the page what width it was.
  */
-export const Page = ({ width, measure, gutter = 'page', fill = false, scroll = false, topInset, children, ...props }: Omit<HTMLAttributes<HTMLDivElement>, 'className' | 'style'> & {
+export const Page = ({ width, measure, align = 'center', gutter = 'page', fill = false, scroll = false, topInset, children, ...props }: Omit<HTMLAttributes<HTMLDivElement>, 'className' | 'style'> & {
   readonly width: PageWidth
   /** A centred block measure inside a full-width canvas page. */
   readonly measure?: 'reading' | 'wide'
+  /** `start` keeps the page's first words at the gutter in a window wider than its measure: one of several views under a name that stands still. */
+  readonly align?: 'center' | 'start'
   /** `none` lets an enclosing frame own the inset while this pattern owns its stack and measure. */
   readonly gutter?: 'page' | 'none'
   /** Fill the destination body's height so a page empty state can centre in its remaining space. */
@@ -49,11 +51,11 @@ export const Page = ({ width, measure, gutter = 'page', fill = false, scroll = f
   readonly topInset?: 'page' | 'compact'
   readonly children: ReactNode
 }) => {
-  const attributes = { 'data-slot': 'page', 'data-width': width, 'data-gutter': gutter, ...(measure ? { 'data-measure': measure } : {}), ...(fill ? { 'data-fill': '' } : {}), ...(topInset ? { 'data-top-inset': topInset } : {}), className: styles.page, ...props }
+  const attributes = { 'data-slot': 'page', 'data-width': width, 'data-gutter': gutter, ...(align === 'start' ? { 'data-align': 'start' } : {}), ...(measure ? { 'data-measure': measure } : {}), ...(fill ? { 'data-fill': '' } : {}), ...(topInset ? { 'data-top-inset': topInset } : {}), className: styles.page, ...props }
   const content = measure ? <div data-page-measure={measure} className={styles.measure}>{children}</div> : children
   const page = gutter === 'none' ? <div {...attributes}>{content}</div> : <PaneColumn {...(width === 'canvas' ? { inset: 'canvas' as const } : { inset: 'reading' as const, page: true })}
-    style={topInset === 'page' ? { paddingTop: 'var(--page-top, calc(var(--hd-page-gutter) - var(--hd-space-2) + var(--hd-space-px)))' } : topInset === 'compact' ? { paddingTop: 'var(--page-top, var(--hd-space-4))' } : undefined} {...attributes}>{content}</PaneColumn>
-  return scroll ? <div data-slot="page-scroll" className={styles.scroll}>{page}</div> : page
+    style={{ paddingInlineEnd: `calc(${width === 'canvas' ? 'var(--hd-space-2)' : 'var(--hd-page-gutter)'} - var(--page-scrollbar, 0px))`, ...(topInset ? { paddingTop: 'var(--hd-space-4)' } : {}) }} {...attributes}>{content}</PaneColumn>
+  return <PageMeasure.Provider value={measure ?? width}>{scroll ? <div data-slot="page-scroll" className={styles.scroll}>{page}</div> : page}</PageMeasure.Provider>
 }
 
 

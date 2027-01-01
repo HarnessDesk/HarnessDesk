@@ -100,6 +100,7 @@ const mount = (overrides: Partial<AppSnapshot> = {}, activeDestination: 'teams' 
     askCommit,
     setWindowMode,
     loadWorktrees: vi.fn(async () => {}),
+    countArchivedIn: vi.fn(async () => 0),
     loadAgents: vi.fn(async () => {}),
     returnToWork: vi.fn(),
     flowCatalog: vi.fn(async () => []), agentsIn: vi.fn(async () => []), openFrontDoor: vi.fn(), closeFrontDoor: vi.fn(),
@@ -185,13 +186,14 @@ describe('Sidebar readiness with active runtime (#382)', () => {
     expect(askCommit).toHaveBeenCalledWith('/workspace/repo')
   })
 
-  it.each([false, true])('has no global empty text with a project: %s (#1720)', project => {
+  it.each([false, true])('has no global empty text with a project: %s (#1720)', async project => {
     mount({ workspace: project ? { path: '/workspace/repo', name: 'repo', lastOpenedAt: 1 } : null,
       workspaces: project ? [{ path: '/workspace/repo', name: 'repo', lastOpenedAt: 1 }] : [] })
     expect(container.textContent).not.toContain('No sessions yet')
     expect(container.textContent).not.toContain('show up too')
     expect(container.querySelector('[data-left-projects-head]')).not.toBeNull()
     expect(container.textContent).toContain('Projects')
+    await act(async () => {})
     if (project) expect(container.textContent).toContain('No conversations yet — ⌘N starts one here.')
   })
 

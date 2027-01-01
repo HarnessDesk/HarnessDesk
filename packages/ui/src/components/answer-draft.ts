@@ -57,6 +57,10 @@ export const useAnswerDraft = (request?: PendingApproval) => {
   return [draft, useSyncExternalStore(draft.subscribe, draft.getSnapshot)] as const
 }
 
+/** Whether a question has an answer: a choice, or words where it takes them. */
+export const questionAnswered = (question: QuestionApproval['questions'][number], { answers, typed }: Pick<QuestionDraft, 'answers' | 'typed'>): boolean =>
+  Boolean(answers[question.id]?.length) || question.text === true && Boolean(typed[question.id]?.trim())
+
 /** Only typed answers the question accepts, with blank fields left out. */
 const typedToSend = (approval: QuestionApproval, typed: QuestionDraft['typed']) => {
   const out: Record<string, string> = {}
@@ -70,9 +74,9 @@ const typedToSend = (approval: QuestionApproval, typed: QuestionDraft['typed']) 
 export const answerSendBlocked = (approval: QuestionApproval, draft: QuestionDraft, imageInput: boolean): boolean => {
   if (draft.submitting || draft.reading > 0) return true
   if (!imageInput && draft.attachments.some(entry => entry.kind === 'image')) return true
-  // Keep answer-only submissions as before. Sending attachments requires a choice or some text.
-  return draft.attachments.length > 0 && !Object.values(draft.answers).some(value => value.length > 0)
-    && !typedToSend(approval, draft.typed)
+  // A question card needs an answer. A card with several prompts can still
+  // send a partial answer, as the runtime's normal answer format allows.
+  return !approval.questions.some(question => questionAnswered(question, draft))
 }
 
 const followUpText = (approval: QuestionApproval): string => {
@@ -98,7 +102,7 @@ export const submitQuestionAnswer = async (
   const { answers, typed, attachments } = pending
   const text = typedToSend(approval, typed)
   const result = await store.respondToApproval(key, approval.id, cancel
-    ? { type: 'cancel' }
+    ? approval.canDecline ? { type: 'answers', answers: {} } : { type: 'cancel' }
     : { type: 'answers', answers, ...(text ? { text } : {}) })
   if (result?.ok !== true) {
     draft.update({ submitting: false })

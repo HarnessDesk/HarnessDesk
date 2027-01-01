@@ -99,8 +99,8 @@ export const AgentsRosterSection = ({
   if (opened) {
     if (retainedCatalogue) return <>
       <DestinationBar place={agentName(opened)} />
-      <Toolbar><SettingsBack onClick={() => setOpen(null)}>Back to Agents</SettingsBack></Toolbar>
       <PageOptions title={agentName(opened)} />
+      <Toolbar><SettingsBack onClick={() => setOpen(null)}>Back to Agents</SettingsBack></Toolbar>
       {status}
       {opened.definition?.description && <PageExplanation>{opened.definition.description}</PageExplanation>}
       <SummaryList>
@@ -122,21 +122,19 @@ export const AgentsRosterSection = ({
   return (
     <>
       <DestinationBar place="Agents" />
-      <PageOptions title="Agents" action={{ label: 'New Agent…', run: () => setCreating({ workspace: snapshot.workspace }) }}
+      <PageOptions title="Agents" about="Reusable roles for your Teams. Each runs on the first runtime in its own order that is ready here, so adding one can move them." action={{ label: 'New Agent…', run: () => setCreating({ workspace: snapshot.workspace }) }}
         choices={[{ id: 'origin', label: 'Agent origin', value: scopedOrigin,
           items: [{ value: 'all', label: 'All origins' }, ...(snapshot.workspace ? [{ value: 'project', label: 'Project' }] : []),
             { value: 'user', label: 'Yours' }, { value: 'builtin', label: 'Built in' }], change: setOriginFilter }]}
         search={{ label: 'Search Agents', value: query, change: setQuery }} />
-      <PageExplanation>
-        Reusable roles for your Teams. Each runs on the first runtime in its own order that is ready here, so adding one can move them.{' '}
-        <Button variant="link" size="inline-link" onClick={shell.openRuntimes}>Manage runtimes</Button>
-      </PageExplanation>
       <AuthoringPendingSection />
       {status}
+      {/* What the Agents run on is one press away: at the first heading, or on its own when the list is empty. */}
+      {(!hasCatalogue || visible.length === 0) && <Toolbar><Button variant="outline" size="sm" onClick={shell.openRuntimes}>Manage runtimes</Button></Toolbar>}
       {hasCatalogue && (visible.length === 0 && (needle || scopedOrigin !== 'all')
         ? <EmptyState title={showEmpty ? 'No matching Agents' : 'No matches in the last loaded Agents'} description="Try another search or origin." />
-        : origins.filter(origin => sections[origin].length > 0).map(origin => (
-            <Section level="heading" key={origin} title={SOURCE_LABEL[origin]}>
+        : origins.filter(origin => sections[origin].length > 0).map((origin, index) => (
+            <Section level="heading" key={origin} title={SOURCE_LABEL[origin]} action={index === 0 && <Button variant="outline" size="sm" onClick={shell.openRuntimes}>Manage runtimes</Button>}>
               <AgentCatalogue>{sections[origin].map(entry => <RosterCard key={entry.id} entry={entry} onOpen={() => setOpen(entry.id)} />)}</AgentCatalogue>
             </Section>
           )))}

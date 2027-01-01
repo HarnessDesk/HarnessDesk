@@ -5,6 +5,7 @@ import { isBusy, type HostResult, type Worktree, type WorktreeChanges } from '@h
 import { ConfirmDialog } from '../design'
 import { isPathInside } from '../lib/paths'
 import { useRuntime, useSnapshot, useStore } from '../state/context'
+import { worktreeReviewNotice } from '../state/store'
 import { HomeIcon } from './Icons'
 import { IgnoredEntries, LOSES_THAT_PART, PartlyInGitFiles, UncommittedFiles, WorktreeProblem, describeUncommitted } from './WorktreeAlerts'
 
@@ -78,6 +79,9 @@ export const BringHome = ({ worktree, onClose }: { worktree: Worktree; onClose: 
       cancelled = true
     }
   }, [store, worktree.path, review])
+
+  // Asking for another look is about this question: once the dialog is gone, by any way, there is nothing to review.
+  useEffect(() => () => store.withdrawNotice?.(worktreeReviewNotice(worktree.path)), [store, worktree.path])
 
   // The main checkout's own uncommitted work comes along: `git checkout`
   // carries edits the two branches do not disagree about. Read so the dialog

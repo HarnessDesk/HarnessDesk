@@ -84,7 +84,7 @@ export class LeadPersonActions {
         try { await this.assertPublic([raw, details ?? '']) } catch { safe = false }
         request = safe ? request : 'Request details are hidden; the full request is on the desk.'
         const options = 'options' in approval ? approval.options : []
-        const yes = safe ? options.find(option => option.intent === 'approve' && option.once !== false && !option.grant) : undefined
+        const yes = safe ? options.find(option => option.intent === 'approve' && option.once !== false && !option.grant && !option.lasts) : undefined
         const no = options.find(option => option.intent === 'deny') ?? options.find(option => option.intent === 'cancel')
         const action: Extract<LeadAction, { kind: 'worker-approval' }> = { kind: 'worker-approval', id: `worker-${identity([record.runtime, record.session.id, approval])}`,
           runId: owned.runId, role: roleOf(seat!.role), request, ...(safe && details ? { details } : {}), choices: [...(yes ? ['yes-once' as const] : []), ...(yes && key && state.workerApprovals.length < 128 ? ['yes-goal' as const] : []), ...(no ? ['no' as const] : [])],

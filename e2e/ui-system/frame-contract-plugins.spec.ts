@@ -1,6 +1,7 @@
 import { measureDestination, expectPageJourney, expectDestinationTab } from './frame-page-contract'
 import { expect, test, type Page } from '@playwright/test'
 import { selectFrameTab } from './frame-actions'
+import { ownPageName, selectBarView } from './bar-places'
 import { openFrame } from './frame-contract-helpers'
 
 // Contract runs measure the preview; the final wall owns images and recordings.
@@ -9,14 +10,14 @@ test.use({ screenshot: 'off', trace: 'off', video: 'off' })
 // E7 measures the real App through the assembled shared preview.
 const openPlugins = async (page: Page): Promise<void> => {
   await page.locator('[data-left-column]:visible').getByRole('button', { name: 'Customize', exact: true }).click()
-  await page.getByRole('radiogroup', { name: 'Customize sections', exact: true }).getByRole('radio', { name: 'Plugins', exact: true }).click()
+  await selectBarView(page.locator('body'), 'plugins')
 }
 
 for (const width of [1440, 720]) test(`E7 Customize Plugins section preserves normal history and retained work ${width}`, async ({ page }) => {
   await expectPageJourney(page, 'Customize', 'library', width)
   const sidebar = page.getByRole('dialog', { name: 'Sidebar', exact: true })
   if (await sidebar.isVisible()) await sidebar.getByRole('button', { name: 'Hide sidebar', exact: true }).click()
-  await page.getByRole('radiogroup', { name: 'Customize sections', exact: true }).getByRole('radio', { name: 'Plugins', exact: true }).click()
+  await selectBarView(page.locator('body'), 'plugins')
   await expect(page.locator('[data-page-destination="plugins"]:visible')).toHaveCount(1)
   await page.keyboard.press('Meta+[')
   await expect(page.locator('[data-page-destination="library"]:visible')).toHaveCount(1)
@@ -73,11 +74,11 @@ test('E7 Plugins capabilities and named detail share destination history', async
   const plugin = page.locator('[data-plugin-id]:visible').first()
   const name = await plugin.getAttribute('data-plugin-name')
   await plugin.click()
-  await expect(page.locator('[data-page-destination="plugins"]:visible h1')).toHaveText(name!)
+  await expect(ownPageName(page)).toHaveText(name!)
   await page.keyboard.press('Meta+[')
   await expect(page.getByRole('searchbox', { name: 'Search plugins', exact: true })).toBeVisible()
   await page.keyboard.press('Meta+[')
-  await expect(page.locator('[data-page-destination="plugins"]:visible h1')).toHaveText('Customize')
+  await expect(page.locator('[data-slot="top-bar"]:visible').getByRole('heading', { level: 1 })).toHaveText('Customize')
   await expectDestinationTab(page, 'capabilities')
   await expect(page.getByRole('searchbox', { name: 'Search capabilities', exact: true })).toBeVisible()
   await page.keyboard.press('Meta+]')
@@ -86,7 +87,7 @@ test('E7 Plugins capabilities and named detail share destination history', async
 test('E7 install flow uses Dialog header body and right ordered footer actions', async ({ page }) => {
 
   await openFrame(page, 'frame-wall=plugins', 'light')
-  await page.locator('[data-page-destination="plugins"]:visible').getByRole('button', { name: 'Add plugin', exact: true }).click()
+  await page.locator('[data-slot="top-bar"]:visible').getByRole('button', { name: 'Add plugin', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Install a plugin' })
   await expect(dialog.locator('[data-slot="dialog-head"] > span > svg')).toHaveCount(0)
   await expect(dialog.locator('[data-slot="dialog-head"]').getByRole('button', { name: 'Close', exact: true })).toBeVisible()

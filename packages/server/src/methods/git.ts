@@ -3,6 +3,7 @@ import * as gitOps from '../git-ops.js'
 import * as gitHistory from '../git-history.js'
 import * as gitActions from '../git-actions.js'
 import * as gitWorktree from '../git-worktree.js'
+import { diffWithout } from '../merge-back.js'
 import { canonicalPath } from '../path-identity.js'
 import { confineWorkspaceAction } from '../workspace.js'
 import type { MethodsUnder } from './context.js'
@@ -58,12 +59,13 @@ export const gitMethods = {
     return { branch: params.branch }
   },
 
-  'git/diff': async (ctx, params) => ({
-    diff: await gitService.diff(await ctx.workspaces.confineGitRoot(params.root), {
+  'git/diff': async (ctx, params) => {
+    const root = await ctx.workspaces.confineGitRoot(params.root)
+    return { diff: await gitService.diff(root, {
       ...(params.path ? { path: params.path } : {}),
-      ...(params.staged ? { staged: params.staged } : {}),
-    }),
-  }),
+      ...(params.staged ? { staged: params.staged } : params.uncommitted ? { from: await gitHistory.lastCommit(root) } : {}),
+    }) }
+  },
 
   'git/log': async (ctx, params) =>
     gitHistory.log(await ctx.workspaces.confineGitRoot(params.root), {
@@ -82,6 +84,10 @@ export const gitMethods = {
 
   'git/commitDiff': async (ctx, params) => ({
     diff: await gitHistory.commitDiff(await ctx.workspaces.confineGitRoot(params.root), params.sha, params.path),
+  }),
+
+  'git/commitPatches': async (ctx, params) => ({
+    commits: await gitHistory.commitPatches(await ctx.workspaces.confineGitRoot(params.root), params.shas, params.merges),
   }),
 
   'git/createBranch': async (ctx, params) => {
@@ -114,8 +120,10 @@ export const gitMethods = {
 
   'git/pull': async (ctx, params) => gitActions.pull(await ctx.workspaces.confineGitRoot(params.root)),
 
-  'git/push': async (ctx, params) =>
-    gitActions.push(await ctx.workspaces.confineGitRoot(params.root), params.branch === undefined ? {} : { branch: params.branch }),
+  'git/push': async (ctx, params) => {
+    const root = await ctx.workspaces.confineGitRoot(params.root)
+    return ctx.personPushes(root, () => gitActions.push(root, params.branch === undefined ? {} : { branch: params.branch }))
+  },
 
   'git/fetch': async (ctx, params) => gitActions.fetch(await ctx.workspaces.confineGitRoot(params.root)),
 
@@ -188,7 +196,9 @@ export const gitMethods = {
   }),
 
   'git/diffRange': async (ctx, params) => ({
-    diff: await gitActions.diffRange(await ctx.workspaces.confineGitRoot(params.root), params.from, params.to, false, params.fromMergeBase),
+    diff: params.without === undefined
+      ? await gitActions.diffRange(await ctx.workspaces.confineGitRoot(params.root), params.from, params.to, false, params.fromMergeBase)
+      : await diffWithout(await ctx.workspaces.confineGitRoot(params.root), params.from, params.to, params.without),
   }),
 
   'git/pullRequestUrl': async (ctx, params) => ({

@@ -229,7 +229,7 @@ it('an agent that refuses the server is not told the tools are lost', () => {
   openCapabilities()
   expect(container.textContent).toContain('Own config only')
   expect(container.textContent).not.toContain('no reach')
-  expect(container.textContent).toContain('does not take them in the session request')
+  expect(container.textContent).toContain('does not take plugin tools in the session request')
   expect(container.textContent).not.toContain('cannot receive plugin tools')
 })
 
@@ -360,17 +360,17 @@ it('keeps mixed and superseded plugin glyphs when search matches only an outside
   expect(outsideRow.querySelector('[data-slot="row-mark"] .lucide-puzzle')).toBeTruthy()
   const superseded = [...container.querySelectorAll('[data-slot="row"]')].find(row => row.textContent?.includes('Superseded by'))!
   expect(superseded.querySelector('[data-slot="row-mark"] svg')).toBeTruthy()
-  setValue(container.querySelector('input')!, 'Outside helper')
+  setValue(container.querySelector('input[aria-label="Search plugins"]')!, 'Outside helper')
   expect(container.querySelectorAll('[data-slot="row-mark"] svg')).toHaveLength(1)
   expect(container.querySelector('[data-slot="row-mark"] .lucide-puzzle')).toBeTruthy()
 })
 
-it('E7 restored capabilities renders the controlled section in the first body row', () => {
+it('E7 restored capabilities renders the controlled section and its search in the bar', () => {
   mount(makeStore(runtime('fixture', 'Fixture agent', true)), 'capabilities')
   expect(container.querySelector('[data-topbar-title]')).toBeNull()
   expect(container.querySelector('[aria-label="Search capabilities"]')).toBeTruthy()
-  expect(container.querySelector('[data-slot="top-bar"] [role="tab"]')).toBeNull()
-  expect(container.querySelector('[data-slot="page-options"] [title="Plugin sections"]')?.textContent).toContain('Capabilities')
+  expect(container.querySelector('[data-slot="top-bar"] [role="tab"][aria-selected="true"]')?.textContent).toBe('Plugins')
+  expect(container.querySelector('[data-bar-fields] [title="Plugin sections"]')?.textContent).toContain('Capabilities')
 })
 
 it('E7 inactive Plugins suspends host scope reads', async () => {
@@ -389,7 +389,7 @@ it('E7 inactive Plugins suspends host scope reads', async () => {
 it('E7 leaving Plugins dismisses its install dialog instead of retaining a portal', () => {
   const store = makeStore(runtime('fixture', 'Fixture agent', true))
   mount(store)
-  act(() => [...container.querySelectorAll<HTMLButtonElement>('[data-slot="page-options"] button')].find(node => node.textContent === 'Add plugin')!.click())
+  act(() => [...container.querySelectorAll<HTMLButtonElement>('[data-bar-act] button')].find(node => node.textContent === 'Add plugin')!.click())
   expect(document.querySelector('[role="dialog"]')).toBeTruthy()
   mount(store, 'installed', false)
   expect(document.querySelector('[role="dialog"]')).toBeNull()

@@ -1,6 +1,8 @@
 import { isBusy, subagentsOutlastTurn, type AgentItem, type Session, type SubagentItem, type TokenUsage } from '@harnessdesk/protocol'
 
+import { formatTokens, formatTokensWithFloor } from './context-usage'
 import { sanitizeText } from './sanitize'
+import { formatElapsed } from './turn-view'
 
 /**
  * The sub-agents a conversation started, as one list of children.
@@ -351,3 +353,68 @@ export const openWait = (items: readonly AgentItem[], working = 1): number | nul
 /** Whether any of these calls started a child — the card says "Started" only then. */
 export const spawnedIn = (items: readonly AgentItem[]): boolean =>
   items.some(item => isSubagent(item) && actionOf(item.action) === 'spawn')
+
+/** How long a child ran, or has run. */
+export const childElapsed = (row: ChildRow, now: number): string | null => {
+  if (row.startedAt === null) return null
+  const end = row.endedAt ?? (row.phase === 'working' ? now : row.lastSeenAt)
+  return end === null ? null : formatElapsed(end - row.startedAt)
+}
+
+/** Model, time and tokens: the three facts that make a child more than a tool row. */
+export const childFacts = (row: ChildRow, now: number): string =>
+  [row.model, childElapsed(row, now), row.usage && row.usage.totalTokens > 0 ? `${formatTokensWithFloor(row.usage)} tokens` : null]
+    .filter(Boolean)
+    .join(' · ')
+
+export const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? '' : 's'}`
+
+/**
+ * The children one stretch of calls addressed, each with the conversation's
+ * latest word on it. A card drawn outside its own conversation (a read-only
+ * copy) has only the calls it was handed.
+ */
+export const delegationRows = (items: readonly AgentItem[], session: Session | null, everyone: readonly ChildRow[]): readonly ChildRow[] => {
+  const own = session !== null && items[0] !== undefined && subagentItemIdsOf(session).has(String(items[0].id))
+  const source = own ? everyone : childrenOf(items, { settled: true, isOpen: () => false })
+  return addressedIn(items).map(id => source.find(row => row.id === id)).filter((row): row is ChildRow => row !== undefined)
+}
+
+/** What the transcript's card for one stretch of sub-agent calls says, and what a find reads of it. */
+export interface DelegationCard {
+  readonly title: string
+  readonly summary: readonly string[]
+  readonly facts: string
+  readonly working: boolean
+  readonly trouble: boolean
+  readonly waiting: string | null
+  readonly children: readonly { readonly row: ChildRow; readonly facts: string; readonly phaseWord: string }[]
+}
+
+export const delegationCard = (items: readonly AgentItem[], rows: readonly ChildRow[], now: number): DelegationCard | null => {
+  if (rows.length === 0) return null
+  const rollup = rollupOf(rows)
+  const span = rollup.startedAt === null ? null : formatElapsed((rollup.endedAt ?? now) - rollup.startedAt)
+  const waiting = openWait(items, rollup.working)
+  return {
+    title: spawnedIn(items)
+      ? rows.length === 1 ? 'Started a sub-agent' : `Started ${rows.length} sub-agents`
+      : rows.length === 1 ? 'Worked with a sub-agent' : `Worked with ${rows.length} sub-agents`,
+    summary: rollupWords(rollup),
+    facts: [span, rollup.totalTokens !== null ? `${formatTokens(rollup.totalTokens)} tokens` : null].filter(Boolean).join(' · '),
+    working: rollup.working > 0,
+    trouble: rollup.failed > 0,
+    waiting: waiting === null ? null : `Waiting for ${plural(waiting, 'agent')}`,
+    children: rows.map(row => ({ row, facts: childFacts(row, now), phaseWord: PHASE_WORDS[row.phase] })),
+  }
+}
+
+export const OPEN_CHILD = 'Open'
+
+export const delegationWords = (card: DelegationCard | null, readOnly: boolean): string[] => card === null ? [] : [
+  card.title, ...card.summary.map(part => `· ${part}`), card.facts,
+  ...card.children.flatMap(({ row, facts, phaseWord }) => [
+    row.name, row.role, row.phase === 'working' ? null : phaseWord, facts, row.openable && !readOnly ? OPEN_CHILD : null, row.prompt,
+  ]),
+  card.waiting,
+].filter((text): text is string => Boolean(text))

@@ -8,20 +8,25 @@ import { emptySideBySide, fromStored, toStored, type SideBySideState } from '../
 import { AppStore } from '../state/store'
 import { SideBySide } from './SideBySide'
 import sheet from './SideBySide.module.css?raw'
+import split from '../design/patterns/Split.module.css?raw'
 
 const undrawable = vi.hoisted(() => ({ key: '' }))
-vi.mock('./Conversation', () => ({
-  Conversation: ({ header, composer }: { header?: boolean; composer?: boolean }) => {
-    const pane = usePane()
-    if (undrawable.key && String(pane?.sessionKey) === undrawable.key) throw new TypeError('no')
-    const here = useContext(KeyboardHereContext)
-    return <div data-testid="conversation-body" data-pane-id={pane?.paneId} data-session-key={pane?.sessionKey} data-header={String(header ?? true)} data-keyboard-here={String(here)} data-composer={String(composer ?? true)}>
-      <textarea aria-label="Message" />
-    </div>
-  },
-}))
+vi.mock('./Conversation', async () => {
+  const { Approvals } = await import('./Approvals')
+  return {
+    Conversation: ({ header, composer }: { header?: boolean; composer?: boolean }) => {
+      const pane = usePane()
+      if (undrawable.key && String(pane?.sessionKey) === undrawable.key) throw new TypeError('no')
+      const here = useContext(KeyboardHereContext)
+      return <div data-testid="conversation-body" data-pane-id={pane?.paneId} data-session-key={pane?.sessionKey} data-header={String(header ?? true)} data-keyboard-here={String(here)} data-composer={String(composer ?? true)}>
+        <textarea aria-label="Message" />
+        <Approvals />
+      </div>
+    },
+  }
+})
 
-vi.mock('./Approvals', () => ({ Approvals: () => <div data-testid="approvals" /> }))
+vi.mock('./Approvals', () => ({ Approvals: () => <div data-testid="approvals" data-session-key={usePane()?.sessionKey} /> }))
 vi.mock('../state/context', async (load) => {
   const actual = await load<typeof import('../state/context')>()
   return { ...actual, useIsFocusedPane: () => paneFocused }
@@ -33,11 +38,13 @@ let saved: SideBySideState
 
 let measuredWidth = 1200
 let measuredHeight = 700
+let headHeight = 0
 const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
   if (this.getAttribute('data-slot') === 'side-by-side-grid') {
     return { x: 0, y: 0, top: 0, left: 0, right: measuredWidth, bottom: measuredHeight, width: measuredWidth, height: measuredHeight, toJSON: () => ({}) } as DOMRect
   }
-  return { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) } as DOMRect
+  const height = this.tagName === 'HEADER' ? headHeight : 0
+  return { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: height, width: 0, height, toJSON: () => ({}) } as DOMRect
 })
 let container: HTMLDivElement
 let root: Root | null
@@ -187,7 +194,8 @@ it('keeps a tile’s request, and every other tile, when one conversation cannot
   try {
     const { container } = mount()
     expect([...container.querySelectorAll('[data-slot="fault"]')].map(one => one.textContent)).toEqual(['This part couldn’t be shown.Try again'])
-    expect(container.querySelectorAll('[data-testid="approvals"]').length).toBeGreaterThanOrEqual(2)
+    expect([...container.querySelectorAll('[data-testid="approvals"]')].map(card => card.getAttribute('data-session-key'))).toEqual(keys.slice(0, 2))
+    expect(container.querySelector('[data-slot="conversation-dock"] [data-testid="approvals"]')?.getAttribute('data-session-key')).toBe(keys[0])
     expect([...container.querySelectorAll('[data-testid="conversation-body"]')].map(one => one.getAttribute('data-session-key'))).toEqual([String(keys[1])])
   } finally { undrawable.key = '' }
 })
@@ -197,7 +205,7 @@ it('mounts the existing conversation and approvals in each tile scope', () => {
   const bodies = [...document.querySelectorAll<HTMLElement>('[data-testid="conversation-body"]')]
   expect(bodies.map((body) => body.dataset.paneId)).toEqual(keys.slice(0, 2).map((key) => `room-pane:${key}`))
   expect(bodies.map((body) => body.dataset.sessionKey)).toEqual(keys.slice(0, 2))
-  expect(document.querySelectorAll('[data-testid="approvals"]')).toHaveLength(2)
+  expect([...document.querySelectorAll('[data-testid="approvals"]')].map(card => card.getAttribute('data-session-key'))).toEqual(keys.slice(0, 2))
   // The tile's bar is its one header; the conversation's own is left out.
   expect(bodies.map((body) => body.dataset.header)).toEqual(['false', 'false'])
 })
@@ -543,6 +551,33 @@ it('uses member tabs when Browser chrome and the dock cannot fit two rows, witho
   }
 })
 
+it('gives way to the names once and stays: the heads that go with the grid are not what it waited for', async () => {
+  const offset = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.hasAttribute('data-shared-composer') && !this.hidden ? 120 : 0
+  })
+  const drawn: string[] = []
+  headHeight = 36
+  try {
+    // Heights from one where the grid fits to one where it does not, with everything between.
+    for (let height = 380; height <= 620; height += 20) {
+      mount({ ...baseState(fourKeys), modes: { [fourKeys[0]!]: 'browser' } }, { composer: () => <textarea aria-label="Shared message" /> })
+      measuredHeight = height
+      const pane = document.createElement('div'), bar = document.createElement('div')
+      pane.dataset.slot = 'tool-pane'; pane.append(bar)
+      bar.getBoundingClientRect = () => ({ height: 76 } as DOMRect)
+      let turns = 0
+      const grid = container.querySelector('[data-slot="side-by-side-grid"]')!
+      const watch = new MutationObserver(all => { turns += all.filter(one => [...one.addedNodes].some(node => node instanceof HTMLElement && node.tagName === 'HEADER')).length })
+      watch.observe(grid, { childList: true, subtree: true })
+      await act(async () => { grid.querySelector('[data-mode="browser"]')!.append(pane) })
+      for (let step = 0; step < 12; step++) await act(async () => { await Promise.resolve() })
+      drawn.push(`${height}:${turns}`)
+      watch.disconnect(); act(() => root!.unmount()); root = null; container.remove()
+    }
+  } finally { offset.mockRestore(); measuredHeight = 700; headHeight = 0 }
+  expect(drawn.filter(one => Number(one.split(':')[1]) > 4)).toEqual([])
+})
+
 it('rechecks late Browser chrome, Find insertion, resize and removal without a grid resize', async () => {
   const observers = observeResizes()
   const offset = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
@@ -594,10 +629,10 @@ it('rechecks late Browser chrome, Find insertion, resize and removal without a g
 
 it('keeps full-height panels and reserves content clearance under the ordinary-width floating dock', () => {
   expect(sheet).toMatch(/\.tile\s*\{[^}]*isolation:\s*isolate/)
-  expect(sheet).toMatch(/\.body\s*\{[^}]*position:\s*relative/)
-  expect(sheet).toMatch(/\.body\[data-clear-composer\]\s*\{[^}]*--shared-composer-h:\s*var\(--composer-h,\s*0px\)/)
+  expect(split).toMatch(/\.body\s*\{[^}]*position:\s*relative/)
+  expect(split).toMatch(/\.body\[data-clear-composer\]\s*\{[^}]*--shared-composer-h:\s*var\(--composer-h,\s*0px\)/)
   expect(sheet).not.toMatch(/margin-bottom:\s*var\(--composer-h/)
-  expect(sheet).toMatch(/\.composer\s*\{[^}]*max-width:\s*var\(--hd-column\)/)
+  expect(sheet).toMatch(/\.composer\s*\{[^}]*max-width:\s*var\(--box-measure\)/)
   expect(sheet).toMatch(/\.dock\s*\{[^}]*position:\s*absolute/)
 })
 
@@ -653,22 +688,23 @@ it('keeps recorded verdict chips beside the view switch when a tile shows Browse
 
 it('keeps per-tile modes through expand, collapse, narrow tabs and a stored restart', () => {
   mount(baseState(), { width: 400 })
-  let tiles = [...container.querySelectorAll('[data-slot="side-by-side-tile"]')]
-  click(mode(tiles[0]!, 'Browser'))
+  // One chat at a time: what its own head would carry stands on the names' row, for the one on show.
+  const names = () => container.querySelector('[data-slot="side-by-side-names"]')!
+  click(mode(names(), 'Browser'))
   tileAction('Expand Alpha')
   tileAction('Collapse Alpha')
   const strip = container.querySelector('[role="tablist"][aria-label="Members"]') ?? container.querySelector('[role="tablist"]')!
   click(text(strip, 'Beta'))
-  expect(mode(tiles[1]!, 'Browser')?.getAttribute('title')).toBe('Browser')
+  expect(mode(names(), 'Browser')?.getAttribute('title')).toBe('Browser')
   click(text(strip, 'Alpha'))
-  expect(mode(tiles[0]!, 'Conversation')?.getAttribute('title')).toBe('Conversation')
+  expect(mode(names(), 'Conversation')?.getAttribute('title')).toBe('Conversation')
   const restored = fromStored(JSON.parse(JSON.stringify(toStored(saved))))
   act(() => root!.unmount())
   container.remove()
   mount(restored, { width: 400 })
-  tiles = [...container.querySelectorAll('[data-slot="side-by-side-tile"]')]
-  expect(mode(tiles[0]!, 'Conversation')?.getAttribute('title')).toBe('Conversation')
-  expect(mode(tiles[1]!, 'Browser')?.getAttribute('title')).toBe('Browser')
+  expect(mode(names(), 'Conversation')?.getAttribute('title')).toBe('Conversation')
+  click(text(container.querySelector('[role="tablist"]')!, 'Beta'))
+  expect(mode(names(), 'Browser')?.getAttribute('title')).toBe('Browser')
 })
 
 it('keeps an attempt letter attached to its Seat when the grid order changes', () => {
@@ -688,8 +724,11 @@ it('keeps stable compact role ordinals in narrow tabs and tile headings with ful
     mount(baseState(), { width: 400 })
     const tabs = [...container.querySelectorAll('[role="tablist"] [role="tab"]')]
     expect(tabs.map(tab => tab.textContent)).toEqual(['Implementer 1', 'Implementer 2'])
-    expect(tabs[0]?.getAttribute('title')).toBe(members.get(keys[0]!)!.nickname)
-    expect(container.querySelector('[data-slot="side-by-side-tile"] header')?.textContent).toContain('Implementer 1')
-    expect(container.querySelector('[aria-label="Implementer 2 actions"]')).not.toBeNull()
+    expect(tabs[0]?.getAttribute('title')).toContain(members.get(keys[0]!)!.nickname)
+    // One chat at a time: the names are its head, and carry what can be done to the one on show.
+    expect(container.querySelector('[data-slot="side-by-side-tile"] header')).toBeNull()
+    const names = container.querySelector('[data-slot="side-by-side-names"]')!
+    expect(names.querySelector('[aria-label="Implementer 1 actions"]')).not.toBeNull()
+    expect(names.querySelector('[aria-label="Implementer 2 actions"]')).toBeNull()
   } finally { for (const [index, key] of keys.slice(0, 2).entries()) members.set(key, before[index]!) }
 })

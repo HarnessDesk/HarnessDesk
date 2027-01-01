@@ -104,10 +104,11 @@ it('the room’s live line and alerts are docked with the composer, inside its i
  * or not there is enough to scroll, so the centre never moves at all.
  */
 it.each([
-  { what: 'the transcript', css: shellCss, selector: '.thread' },
-  { what: 'the room’s chat', css: roomCss, selector: '.stream' },
-])('$what keeps its column on the pane’s centre line', ({ css, selector }) => {
-  expect(rule(css, selector)).toContain('scrollbar-gutter: stable both-edges')
+  // A chat in a split starts its words under its own name instead, so its tile may say another gutter.
+  { what: 'the transcript', css: shellCss, selector: '.thread', gutter: 'scrollbar-gutter: var(--thread-gutter, stable both-edges)' },
+  { what: 'the room’s chat', css: roomCss, selector: '.stream', gutter: 'scrollbar-gutter: stable both-edges' },
+])('$what keeps its column on the pane’s centre line', ({ css, selector, gutter }) => {
+  expect(rule(css, selector)).toContain(gutter)
 })
 
 /**
@@ -131,7 +132,10 @@ it('the transcript’s bars are inset by the gutter its stream reserves (inline)
   expect(conversationTsx).toMatch(/<PaneColumn\s[^>]*inset="docked"/)
   expect(paneColumnTsx).toContain("const dockGutter = 'calc(var(--hd-space-6) + var(--hd-scrollbar-width, 8px))'")
   expect(paneColumnTsx).toMatch(/bars: dockGutter,/)
-  expect(paneColumnTsx).toMatch(/docked: dockGutter,/)
+  // Review reads over the whole pane and brings an inset of its own; everywhere else it is the gutter.
+  expect(paneColumnTsx).toContain('docked: `var(--approval-column-inline, ${dockGutter})`,')
+  expect(shellCss.match(/--approval-column-inline:/g)).toHaveLength(1)
+  expect(rule(shellCss, ".dock:has([data-approval-reviewing]) > [data-inset='docked']")).toContain('--approval-column-inline:')
 })
 
 /**

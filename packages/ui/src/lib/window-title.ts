@@ -1,3 +1,5 @@
+import type { Titled } from '@harnessdesk/protocol'
+
 import type { Destination } from '../state/destinations'
 import { sessionLabel, shortLabel } from './sessions'
 
@@ -8,8 +10,8 @@ import { sessionLabel, shortLabel } from './sessions'
 export const windowTitleOf = (
   current: Destination,
   leadName: 'dex' | 'lex' | null,
-  session: { readonly title?: string | null; readonly preview?: string | null } | null,
+  session: Titled | null,
 ): string =>
   current.kind === 'lead' ? leadName === 'lex' ? 'Lex' : leadName === 'dex' ? 'Dex' : 'Lead'
     : current.kind === 'settings' ? 'Settings'
-      : session ? shortLabel(sessionLabel(session.title, session.preview, 'HarnessDesk')) : 'HarnessDesk'
+      : session ? shortLabel(sessionLabel(session, 'HarnessDesk')) : 'HarnessDesk'

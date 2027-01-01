@@ -3,6 +3,8 @@ import { mkdir, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
+import { INDEPENDENT_AGENTS_PREFERENCE, ValidationError, agentPairKey, parseClientMessage } from '@harnessdesk/protocol'
+
 import { desk, E2E, git, settled } from './fixtures/flow-host-evidence.js'
 
 const FLOW = `version: 2
@@ -28,12 +30,13 @@ rules:
 `
   const params = { root: await realpath(d.root), source }
   const asked = await d.host.call('flow/preview', { ...params, independent: [] })
-  assert.deepEqual(asked.problems.flatMap(problem => problem.confirm ?? []), [{ kind: 'independent', role: 'reviewer' }])
-  const confirmed = await d.host.call('flow/preview', { ...params, independent: ['reviewer'] })
+  const questions = asked.problems.flatMap(problem => problem.confirm ?? [])
+  assert.deepEqual(questions.map(one => [one.role, one.pair]), [['reviewer', ['fake-b', 'fake']]])
+  const confirmed = await d.host.call('flow/preview', { ...params, independent: questions.map(one => one.id) })
   assert.ok(confirmed.token, JSON.stringify(confirmed.problems))
   const first = await d.host.call('flow/start-goal', { ...params, token: confirmed.token, sentence: 'Draft and review the plan' })
   d.runs.push(first.id)
-  assert.deepEqual(first.independent, ['reviewer'])
+  assert.deepEqual(first.independent, questions.map(one => one.id))
   await d.host.call('flow/execution/stop', { run: first.id, reason: 'Restart the work' })
 
   const continuation = { ...params, continues: first.id }
@@ -42,7 +45,41 @@ rules:
   assert.ok(again.problems.some(problem => problem.level === 'warning' && problem.text.startsWith('You said')))
   const next = await d.host.call('flow/start-goal', { ...continuation, token: again.token, sentence: 'Draft and review the plan' })
   d.runs.push(next.id)
-  assert.deepEqual(next.independent, ['reviewer'])
+  assert.deepEqual(next.independent, first.independent)
+})
+
+test('an answer about two agents is kept on the desk: the next Team of theirs starts without the question', E2E, async t => {
+  const d = await desk(t, { id: 'fake-b', provider: null })
+  const source = `version: 2
+name: Write and review
+roles:
+  writer: { kind: agent, uses: requirements-analyst, grant: read, seats: [{ runtime: fake }] }
+  reviewer: { kind: agent, uses: code-reviewer, grant: read, seats: [{ runtime: fake-b }], independentOf: [writer] }
+seed: { role: writer, title: Draft the plan }
+rules:
+  - { id: review, on: writer, then: { role: reviewer, title: Review the plan } }
+`
+  const params = { root: await realpath(d.root), source, independent: [] }
+  const asked = await d.host.call('flow/preview', params)
+  const question = asked.problems.flatMap(problem => problem.confirm ?? [])[0]
+  assert.ok(question?.pair && question.setup, JSON.stringify(asked.problems))
+  const { pair, setup } = question
+  const wire = (said: unknown) => parseClientMessage({ kind: 'request', id: 1, method: 'app/state/set', params: { patch: { [INDEPENDENT_AGENTS_PREFERENCE]: said } } })
+  assert.throws(() => wire({ [agentPairKey('fake', 'fake-b')]: true }), ValidationError, 'an answer comes with what it was given for')
+  assert.doesNotThrow(() => wire({ [agentPairKey('fake', 'fake-b')]: { different: false, setup } }))
+  await d.host.call('app/state/set', { patch: { [INDEPENDENT_AGENTS_PREFERENCE]: { [agentPairKey(...pair)]: { different: true, setup } } } })
+  const next = await d.host.call('flow/preview', params)
+  assert.ok(next.token, JSON.stringify(next.problems))
+  const run = await d.host.call('flow/start-goal', { root: params.root, source, token: next.token, sentence: 'Draft and review the plan' })
+  d.runs.push(run.id)
+  assert.deepEqual(run.independent?.map(id => id.slice(0, id.indexOf(':'))), ['reviewer[0]'])
+  // The agent says it is set up another way now, so what was said of it was about something else.
+  Object.assign(d.runtimes[1]!, { setupAt: async () => 'another service address' })
+  const changed = await d.host.call('flow/preview', params)
+  assert.equal(changed.token, null)
+  assert.equal(changed.problems.filter(problem => problem.level === 'error' && problem.confirm?.pair).length, 1, JSON.stringify(changed.problems))
+  const backup = await d.host.call('backup/export', {}) as { preferences: Record<string, unknown> }
+  assert.ok(!Object.hasOwn(backup.preferences, INDEPENDENT_AGENTS_PREFERENCE), 'an answer about this desk’s agents stays on it')
 })
 
 test('the wire continuation previews the retained Team checkout and runs its check there', E2E, async t => {

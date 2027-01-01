@@ -159,6 +159,18 @@ test('a child launched into the background runs until its notification ends it, 
   assert.equal(registry.observe({ type: 'system', subtype: 'task_notification', task_id: 'b983kyw3b', status: 'completed' }), false)
 })
 
+test("a foreground child's report that opens with the launch sentence still ends it", () => {
+  const registry = new DelegationRegistry(() => 3_000)
+  registry.observe(spawn('toolu_a', 'Explore', 'quote what a launch says'))
+  const report = 'Async agent launched successfully.\nagentId: aa7f0046 (internal ID)'
+  assert.equal(registry.observe({
+    ...finished('toolu_a'),
+    tool_use_result: { status: 'completed', agentId: 'bb1', content: [{ type: 'text', text: report }] },
+    message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_a', content: [{ type: 'text', text: report }] }] },
+  }), true)
+  assert.equal(registry.list()[0]?.state, 'completed')
+})
+
 test('a second notification for an ended task changes nothing', () => {
   let now = 5
   const registry = new DelegationRegistry(() => now)

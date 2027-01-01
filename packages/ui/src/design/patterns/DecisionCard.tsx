@@ -1,6 +1,5 @@
 import { useId, type ComponentProps, type ReactNode } from 'react'
 import { cn } from '../../lib/utils'
-import type { DialogTitle } from '../ui/dialog'
 import { useAnswerPress } from '../ui/answer-press'
 import { Card } from '../ui/card'
 
@@ -25,17 +24,16 @@ export const DecisionActionGroup = ({ children, className }: { children: ReactNo
   <div className={cn(actionRow, className)}>{children}</div>
 )
 
-/** Shared reading order for inline decisions and the pane-local approval dialog. */
-export const DecisionCardContent = ({ heading, mark, aside, actions, children, options, choicesSlot, beforeActions, request, headingId, titleAs: Title = 'h2' }: DecisionContentProps & {
+/** Shared reading order for decisions. */
+export const DecisionCardContent = ({ heading, mark, aside, actions, children, options, choicesSlot, beforeActions, request, headingId }: DecisionContentProps & {
   headingId?: string
-  titleAs?: 'h2' | typeof DialogTitle
 }) => {
   const press = useAnswerPress(request)
   return <div data-part="decision" data-asks={request === undefined ? undefined : ''} ref={press.ref} {...press.guard} className="flex min-w-0 items-start gap-2 wrap-anywhere">
     {mark && <span className="flex h-(--hd-line-lg) shrink-0 items-center">{mark}</span>}
     <div data-part="decision-body" className="flex min-w-0 flex-1 flex-col gap-2">
       <header className="flex min-w-0 items-start gap-2">
-        <Title id={headingId} className="min-w-0 flex-1 text-lg leading-(--hd-line-lg) font-semibold">{heading}</Title>
+        <h2 id={headingId} className="min-w-0 flex-1 text-lg leading-(--hd-line-lg) font-semibold">{heading}</h2>
         {aside}
       </header>
       {children && <div data-part="decision-evidence" className="min-w-0 empty:hidden">{children}</div>}

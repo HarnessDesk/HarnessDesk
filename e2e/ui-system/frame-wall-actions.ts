@@ -1,4 +1,6 @@
 import { closeFloatingTeamRail } from './team-frame-actions'
+import { VIEW_ROW } from './bar-places'
+import { openBox } from './composer-box'
 import { expect } from '@playwright/test'
 import { applyLeftColumnActions, openAccountUsage } from './left-column-actions'
 import type { Page } from '@playwright/test'
@@ -6,6 +8,7 @@ export interface WallActions { readonly popup?: string; readonly query?: string 
 /** Popup actions run after the wall's existing destination navigation. */
 export const openWallDestination = async (page: Page, destination: WallActions): Promise<void> => {
   if (destination.contextInfo || destination.composerModel || destination.composerAdd || destination.infoFocus === 'context') await closeFloatingTeamRail(page.locator('body'))
+  if (destination.contextInfo || destination.infoFocus === 'context') await openBox(page)
   if (destination.hover) {
     await page.getByRole('button', { name: destination.hover, exact: true }).hover()
     await page.locator('[data-popup-kind="info-card"]:visible').waitFor()
@@ -62,6 +65,8 @@ export const openWallDestination = async (page: Page, destination: WallActions):
   if (destination.inbox) await page.getByRole('button', { name: 'Inbox, 1 unread', exact: true }).click()
   if (destination.expandInbox) await page.getByRole('menuitem', { name: /The Storefront catalogue compatibility check/ }).click()
   if (destination.select) await page.getByRole('combobox', { name: destination.query?.includes('popup=select-disabled') ? 'Frame Select with disabled option' : 'Frame Select', exact: true }).click()
+  // Their tools stand in the box, which rests as one line in a chat that has begun.
+  if (destination.composerAdd || destination.composerModel) await openBox(page)
   if (destination.composerAdd) await page.getByRole('button', { name: 'Add', exact: true }).first().click()
   if (destination.undo) {
     await page.locator('[data-slot="top-bar"]:visible').getByRole('button', { name: 'More', exact: true }).click()
@@ -74,10 +79,10 @@ export const openWallDestination = async (page: Page, destination: WallActions):
     return
   }
   if (destination.composerModel) await page.getByTitle(/model and reasoning/i).first().click()
-  if (destination.topbarPopup === 'view') await page.locator('[data-slot="page-options"]:visible').getByRole('button', { name: 'View', exact: true }).click()
+  if (destination.topbarPopup === 'view') await page.locator(VIEW_ROW).getByRole('button', { name: 'View', exact: true }).click()
   if (destination.topbarPopup === 'tabs') {
-    await expect(page.getByRole('tablist', { name: 'Team views', exact: true })).toBeVisible()
-    await expect(page.locator('[data-slot="top-bar"]:visible [role="tab"]')).toHaveCount(0)
+    await expect(page.locator('[data-slot="top-bar"]:visible').getByRole('tablist', { name: 'Team views', exact: true })).toBeVisible()
+    await expect(page.locator('[data-slot="top-bar"]:visible [role="tab"]:visible')).toHaveCount(3)
   }
   if (destination.popup) {
     const trigger = page.getByRole('button', { name: destination.popup, exact: true })

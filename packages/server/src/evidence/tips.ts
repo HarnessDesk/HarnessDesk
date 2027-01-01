@@ -229,13 +229,14 @@ const WHOLE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
  * descends from `at`, and by how many commits — which cannot change while
  * both name the commits they do and no replacement, graft or shallow boundary
  * has changed history between them: kept, once git has given it definitely,
- * until one of those does.
+ * until one of those does. `question` keeps a second kind of answer about the
+ * same two commits apart from the first.
  */
-export const keptBetween = async <T>(cwd: string, at: Sha, tip: Sha, read: () => Promise<Asked<T>>): Promise<T> => {
+export const keptBetween = async <T>(cwd: string, at: Sha, tip: Sha, read: () => Promise<Asked<T>>, question = ''): Promise<T> => {
   const repository = WHOLE.test(at) && WHOLE.test(tip) ? (await dirsOf(cwd))?.commonDir : undefined
   const mark = repository === undefined ? null : await graphMarkOf(repository)
   if (mark === null) return (await read()).answer
-  const key = JSON.stringify([repository, at, tip])
+  const key = JSON.stringify([repository, at, tip, question])
   const known = between.get(key)
   if (known && known.mark === mark.text) return known.answer as Promise<T>
   if (!mark.trusted) {

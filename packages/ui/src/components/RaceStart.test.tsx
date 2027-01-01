@@ -68,11 +68,8 @@ const mountRace = async () => {
   }
   const chooseJudge = async (value: 'alpha' | 'you') => {
     await configureJudge()
-    const judge = document.querySelector<HTMLButtonElement>('[aria-label="Runtime for Judge"]')!
-    expect(judge).not.toBeNull()
-    await act(async () => judge.click())
     const name = value === 'alpha' ? 'Runtime 1' : 'You'
-    const choice = [...document.body.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(one => one.textContent === name)
+    const choice = [...document.body.querySelectorAll<HTMLElement>('[role="group"][aria-label="Runtime for Judge"] [role="menuitemradio"]')].find(one => one.textContent === name)
     expect(choice, `${name} is offered for Judge`).toBeDefined()
     expect(choice!.getAttribute('aria-disabled')).not.toBe('true')
     await act(async () => choice!.click())

@@ -4,8 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { TREE_DIFF_EVERY, TREE_POLL_MS, keepIfSame, landedEdits, useTreeRefresh, useWorkingTree, type TreeRefresh } from './tree-refresh'
 import { StoreProvider } from '../state/context'
-import type { AppStore } from '../state/store'
+import { emptySnapshot, type AppStore } from '../state/store'
 import type { AgentItem, Turn } from '@harnessdesk/protocol'
+
+const snapshot = emptySnapshot()
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -54,7 +56,7 @@ describe('landedEdits', () => {
   it('re-reads the diff mid-turn when an agent revises a file that was already changed (round 19, G4)', async () => {
     let text = '+# Title \u2014 beta'
     const request = vi.fn(async (method: string) => method === 'git/status' ? { root: '/repo', files: [{ path: 'README.md', status: 'modified' }] } : { diff: text })
-    const store = { transport: { request } } as unknown as AppStore
+    const store = { transport: { request }, subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
     // Busy throughout: polling is off, so only the trigger can move the read.
     const Tree = ({ edits }: { edits: number }) => <>{useWorkingTree('/repo', false, true, [true, 't1', 'inProgress', null, edits], false).treeDiff}</>
     await act(async () => root.render(<StoreProvider store={store}><Tree edits={landedEdits(turn([write('inProgress')]))} /></StoreProvider>))
@@ -67,7 +69,7 @@ describe('landedEdits', () => {
 
 it('refetches the diff immediately when the same root returns after null (#2488)', async () => {
   const request = vi.fn(async (method: string) => method === 'git/status' ? { root: '/repo', files: [] } : { diff: 'kept patch' })
-  const store = { transport: { request } } as unknown as AppStore
+  const store = { transport: { request }, subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
   const Tree = ({ folder }: { folder: string | null }) => <>{useWorkingTree(folder, false, true, 0, false).treeDiff}</>
   const render = async (folder: string | null) => {
     await act(async () => root.render(<StoreProvider store={store}><Tree folder={folder} /></StoreProvider>))

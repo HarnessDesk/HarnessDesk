@@ -1,5 +1,6 @@
 import { expect, test, type Locator } from '@playwright/test'
 
+import { openBox } from './composer-box'
 import { openFrame } from './frame-contract-helpers'
 
 const expectBesideModel = async (control: Locator) => {
@@ -38,6 +39,10 @@ for (const width of [1024, 1440]) {
     const send = corner.getByRole('button', { name: 'Send', exact: true })
     const add = tools.getByRole('button', { name: 'Add to this turn', exact: true })
     const queue = tools.getByRole('button', { name: 'Queue for after this turn', exact: true })
+    // At rest the box is one line: Stop stands on it, the picker does not.
+    await expect(page.locator('[data-slot="composer"]:visible').getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+    await expect(model).toBeHidden()
+    await openBox(page)
     await expect(model).toBeVisible()
     await expect(text).toHaveValue('')
     await expect(stop).toBeVisible()

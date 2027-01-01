@@ -18,11 +18,13 @@ import { TunedFake } from './fixtures/tuned-runtime.js'
 
 /** Who a connection may say it is, and where an assistant that was let in may point a request. */
 
-const rig = async (t: TestContext) => {
+/** `saved`: the projects an earlier version left, before this desk starts. */
+const rig = async (t: TestContext, saved?: (project: string, outside: string) => readonly object[]) => {
   const directory = await mkdtemp('/tmp/hd-reach-')
   const [home, project, outside] = ['home', 'project', 'outside'].map(name => join(directory, name)) as [string, string, string]
   for (const folder of [home, project, join(project, 'inside'), outside]) await mkdir(folder)
   const agent = new TunedFake()
+  if (saved) await writeFile(join(home, 'state.json'), JSON.stringify({ version: 1, preferences: {}, workspaces: saved(await realpath(project), await realpath(outside)) }))
   const h = await start({ catalogRefreshMs: 0 }, home, agent)
   const door = await openClientDoor({ host: h.host, logger: silent, home, directory, hostVersion: '9.9.9' })
   assert.ok(door)
@@ -232,6 +234,21 @@ test('a folder the person did not add is not asked about again, and is told no d
   // While that is up, connecting on the same folder joins it: it says so, and Add project now goes there.
   assert.match((await show(outside)).note, /asking the person whether to add this folder/)
   assert.deepEqual({ ...await page(), id: '' }, { id: '', page: 'addProject', folder: await readWorkspaceFolder(outside), show: true })
+})
+
+test('a project an older version added is not gone to, and the assistant is told why and what the person does about it', async t => {
+  // Another one is the newest: only that one does the desk look at again by itself.
+  const { host, assistant, page, project, outside } = await rig(t, (path, newest) => [{ path: newest, name: 'Newest', lastOpenedAt: 2 }, { path, name: 'Shop', lastOpenedAt: 1 }])
+  const one = await assistant()
+  assert.ok(ok(await one.call('client/projects', {})).some((each: any) => each.path === project), 'it is on the list')
+  const shown = ok(await one.call('client/project/show', { folder: join(project, 'inside') }))
+  assert.deepEqual(shown, { project: { path: project, name: 'Shop' }, note: 'HarnessDesk did not go to Shop: the project was added by an older version, which did not keep which folder it is. Ask the person to open it in HarnessDesk once. After that you can go there, and the tools of its chats work.' })
+  assert.equal(await page(), null)
+  // They do, and look at something else: from then on the assistant goes there by itself.
+  await host.call('workspace/open', { path: project })
+  await host.call('workspace/open', { path: outside })
+  assert.equal(ok(await one.call('client/project/show', { folder: project })).note, undefined)
+  assert.deepEqual({ ...await page(), id: '' }, { id: '', page: 'project', path: project })
 })
 
 test('what an assistant asked for goes with it when the person removes it or takes Read away', async t => {

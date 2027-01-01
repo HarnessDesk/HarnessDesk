@@ -1360,10 +1360,12 @@ test('a changed stored base does not retire the recovery descriptor', async t =>
   assert.equal(removed, 0)
 })
 
-test('late events cannot hydrate from equal turns with different durable metadata', async t => {
+test('a late event goes on from a newer saved copy, and what is saved beside that copy stands', async t => {
   const root = tempDir('hd-retention-descriptor-metadata-')
   const host = new Host({ logger: silent, state: new StateStore(join(root, 'state.json')), builtinAgents: root, catalogRefreshMs: 0 })
-  t.after(async () => { await assert.rejects(host.dispose(), /unsaved/i) })
+  let disposed: Promise<void> | undefined
+  const dispose = () => disposed ??= host.dispose()
+  t.after(dispose)
   const runtime = new FakeRuntime(); host.register(runtime); await host.start()
   const fresh = await host.call('session/create', { runtime: runtime.info.id, options: { cwd: root } }) as Session
   const body: Session = { runtime: runtime.info.id, id: fresh.id, cwd: root, createdAt: 1, updatedAt: 1,
@@ -1371,15 +1373,18 @@ test('late events cannot hydrate from equal turns with different durable metadat
   const record = host.registry.upsert(body, null)
   await host.call('session/close', { runtime: body.runtime, sessionId: body.id })
   assert.equal(record.session.itemsLoaded, false)
+  const saved = () => { const db = new TranscriptDatabase(join(root, 'sessions.sqlite')); try { return db.read(body.runtime, body.id) } finally { db.close() } }
   const db = new TranscriptDatabase(join(root, 'sessions.sqlite'))
   try {
     const stored = db.read(body.runtime, body.id); assert.ok(stored)
-    db.write({ ...stored, title: 'changed externally' })
-    runtime.emit({ type: 'item/completed', sessionId: body.id, turnId: turnId('one'), item: { id: itemId('later'), type: 'assistantMessage', text: 'new' } })
-    assert.equal(record.transcriptIncomplete, true)
-    assert.equal(record.session.itemsLoaded, false)
-    assert.equal(db.read(body.runtime, body.id)?.title, 'changed externally')
+    db.write({ ...stored, title: 'changed externally', turns: [...stored.turns, { id: turnId('two'), status: 'completed', items: [{ id: itemId('ii'), type: 'assistantMessage', text: 'saved elsewhere' }] }] })
   } finally { db.close() }
+  runtime.emit({ type: 'item/completed', sessionId: body.id, turnId: turnId('one'), item: { id: itemId('later'), type: 'assistantMessage', text: 'new' } })
+  assert.equal(record.transcriptIncomplete, false)
+  assert.deepEqual(record.session.turns.map(turn => turn.items.map(item => item.id)), [['i', 'later'], ['ii']])
+  await dispose()
+  assert.equal(saved()?.title, 'changed externally')
+  assert.deepEqual(saved()?.turns.map(turn => turn.items.map(item => item.id)), [['i', 'later'], ['ii']])
 })
 
 test('an unavailable saved body retains late item data until exact-base recovery', async t => {

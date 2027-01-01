@@ -1,9 +1,10 @@
+import type { CardReview } from './card-review.js'
 import type { BoardEvidence, CardEvidence, EvidenceView } from './evidence.js'
 import type { FlowRole, FlowRun } from './flow.js'
 import type { FlowExecution, FlowPolicyRole } from './flow-policy.js'
 import type { Intent } from './team.js'
 
-import { isPersonReviewStep } from './flow-policy.js'
+import { CHECK_OUTPUT_END_LEAD, CHECK_OUTPUT_LEAD, CHECK_TAIL_LIMIT, NO_COMMITTED_CHANGE, WAITS_FOR_YOU, isPersonReviewStep } from './flow-policy.js'
 import { checkPassed, ciVerdict, isCurrent } from './evidence-status.js'
 
 export type FactColumn = 'todo' | 'working' | 'needs' | 'review' | 'ready' | 'done' | 'aside'
@@ -21,6 +22,8 @@ export const FACT_COLUMNS: readonly { readonly id: FactColumn; readonly title: s
 export interface Placement {
   readonly column: FactColumn
   readonly why: string | null
+  /** A Team's own review placed it, not a fact the desk observed (`cardReview`). */
+  readonly review?: CardReview
 }
 
 export interface PlaceInput {
@@ -45,6 +48,8 @@ export interface PlaceInput {
    */
   readonly runStopped: boolean
   readonly flowStep?: FlowStep | null
+  /** What a Team without a Flow's reviews say of this card's commit (`cardReview`). */
+  readonly review?: CardReview | null
 }
 
 export const flowRoleOf = (intent: Intent, run: FlowRun | undefined): FlowRole | null => {
@@ -81,6 +86,8 @@ export interface FlowStep {
    * decide, not Ready. Holds the word it answered.
    */
   readonly unrouted?: string
+  /** With `unrouted`: the short words for why it stopped, as the Team's page has them. */
+  readonly stop?: string
   /** A newer Run continues the one that opened this card: it is history, and asks for nothing. */
   readonly continued?: true
 }
@@ -124,6 +131,68 @@ export const endedOnPersonAnswer = (execution: Pick<FlowExecution, 'end' | 'roun
   if (end?.kind !== 'unrouted' || execution.document?.format !== 'agents') return false
   const role = execution.rounds.find((round) => round.cards.includes(end.card))?.role
   return execution.document.flow.roles.some((one) => one.id === role && one.kind === 'person')
+}
+
+/**
+ * A failed check's output as its card carries it; null when the card carries none. `cut` says only the end of it was
+ * kept: a card written before the desk marked that is read so when its output fills what the desk keeps, less what
+ * trimming its end may have taken.
+ */
+export const checkOutputOf = (handoff: string | null | undefined): { readonly raw: string; readonly cut: boolean } | null => {
+  const lead = [CHECK_OUTPUT_END_LEAD, CHECK_OUTPUT_LEAD].find((one) => handoff?.startsWith(one))
+  if (!lead) return null
+  const raw = handoff!.slice(lead.length)
+  return { raw, cut: lead === CHECK_OUTPUT_END_LEAD || raw.length >= CHECK_TAIL_LIMIT - 64 }
+}
+
+/** Why a Run stopped on an answer no step follows, in the three ways a person is told it. */
+export type UnroutedKind = 'check-failed' | 'nothing-changed' | 'no-next-step'
+export const UNROUTED_WORDS: Readonly<Record<UnroutedKind, string>> = {
+  'check-failed': 'Check failed', 'nothing-changed': 'Nothing changed', 'no-next-step': 'No next step',
+}
+
+/** A rule's `did not apply` entries in a reason, from the host's own words on: whatever a card's title says is before them. */
+const passedOver = (reason: string | null): readonly string[] => {
+  const marker = `${WAITS_FOR_YOU} — `
+  const at = reason?.lastIndexOf(marker) ?? -1
+  return at < 0 ? [] : reason!.slice(at + marker.length).split('; ')
+}
+
+/**
+ * Which of those three it is, from what the desk recorded and never from what an agent said of itself.
+ *
+ * A check failed when its command ran past its time, or did not exit 0 and answered `fail`, `failed` or the Flow's
+ * `otherwise` word; a command that exited 0 never failed. A Run that kept no record of how the command ended is read
+ * from the output its card carries, which only a command that did not exit 0 has, and the Flow's word for exit 0.
+ *
+ * A writer changed nothing when a rule that takes its answer was passed over because its card has no committed change.
+ * The host records that on the ending; an older Run says it in its reason.
+ */
+export const unroutedKind = (
+  execution: Pick<FlowExecution, 'end' | 'rounds' | 'document' | 'reason' | 'operations'>,
+  card: Partial<Pick<Intent, 'handoff' | 'role'>> | null | undefined,
+): UnroutedKind => {
+  const end = execution.end
+  if (end?.kind !== 'unrouted') return 'no-next-step'
+  const round = execution.rounds.find((one) => one.cards.includes(end.card))
+  const role = execution.document.flow.roles.find((one) => one.id === (round?.role ?? card?.role))
+  if (role?.kind === 'check') {
+    const failedWord = end.outcome === 'fail' || end.outcome === 'failed' || end.outcome === role.check?.otherwise
+    const ran = execution.operations?.findLast((one) => one.kind === 'check' && one.card === end.card && one.state === 'finished')
+    if (ran?.exit !== undefined) return ran.timedOut || (ran.exit !== 0 && failedWord) ? 'check-failed' : 'no-next-step'
+    const passed = role.check?.exits['0'] ?? role.check?.otherwise
+    return failedWord && (checkOutputOf(card?.handoff) !== null || end.outcome !== passed) ? 'check-failed' : 'no-next-step'
+  }
+  if (role?.kind !== 'agent' || !('grant' in role) || role.grant === 'read' || execution.document.format !== 'agents') return 'no-next-step'
+  if (end.unchanged) return 'nothing-changed'
+  const passed = passedOver(execution.reason)
+  const unchanged = execution.document.flow.rules.some((rule) => {
+    if (rule.on !== role.id || ![...(rule.when?.every ?? []), ...(rule.when?.any ?? [])].includes(end.outcome)) return false
+    const said = passed.find((one) => one.startsWith(`${rule.id} did not apply: `) && one.includes(NO_COMMITTED_CHANGE))
+    const named = said ? /: card #(\d+)['’]s /.exec(said) : null
+    return Boolean(named && round?.cards.includes(Number(named[1])))
+  })
+  return unchanged ? 'nothing-changed' : 'no-next-step'
 }
 
 /**
@@ -186,7 +255,7 @@ export const flowStepOf = (
       // Only while that Run is the Goal's latest: a Run again answers it.
       ...(execution.state !== 'running' && execution.end?.kind === 'unrouted' && execution.end.card === intent.id && !endedOnPersonAnswer(execution) &&
         !executions.some((other) => other.goal === execution.goal && other.id !== execution.id && (other.startedAt ?? 0) > (execution.startedAt ?? 0))
-        ? { unrouted: execution.end.outcome } : {}),
+        ? { unrouted: execution.end.outcome, stop: UNROUTED_WORDS[unroutedKind(execution, intent)] } : {}),
       ...(role.kind === 'person' && role.unchanged ? { unchanged: role.unchanged, run: execution.id } : {}),
       ...(role.kind === 'person' && isPersonReviewStep(execution.document.flow, role.id)
         ? { review: true as const, run: execution.id }
@@ -281,7 +350,39 @@ const settled = (evidence: CardEvidence | undefined, step?: FlowStep | null): Pl
   return { column: 'needs', why: 'nothing checked' }
 }
 
-export const placeCard = ({ intent, evidence, stranded, holderWaits, forPerson, live, runStopped, flowStep }: PlaceInput): Placement => {
+/**
+ * A finished card its Team reviewed. A review is not a check, so it answers
+ * only where nothing else did: a failed or out-of-date check, a failed CI and a
+ * closed pull request stand whatever was said, and a passed one does not stand
+ * over a review that asked for changes.
+ */
+const reviewed = (evidence: CardEvidence | undefined, step: FlowStep | null | undefined, review: CardReview): Placement => {
+  const facts = settled(evidence, step)
+  if (facts.column === 'needs' && facts.why !== 'nothing checked') return facts
+  const merged = evidence?.facts.some((view) => isCurrent(view.freshness) && view.record.fact.kind === 'pr' && view.record.fact.state === 'merged')
+  if (merged) return facts
+  const place = (column: FactColumn, why: string | null = null): Placement => ({ column, why, review })
+  const changes = review.state === 'changes' || review.state === 'fixing' || review.state === 'set-aside'
+  if (facts.column === 'ready' && !changes) return facts
+  // Replaced by a later fix: the fix's card is the one that asks for anything.
+  if (review.fix !== undefined) return place(review.state === 'approved' ? 'ready' : review.state === 'reading' || review.state === 'fixing' ? 'review' : 'done')
+  switch (review.state) {
+    case 'approved': return facts.column === 'review' ? facts : place('ready')
+    case 'reading': return place('review', 'being reviewed')
+    case 'fixing': return place('review', 'changes requested')
+    case 'set-aside': return place('done')
+    case 'changes': return place('needs', 'changes requested')
+    case 'moved': return place('needs', 'changed since its review')
+    case 'left': return place('needs', 'uncommitted changes nobody reviewed')
+    case 'unread': return place('needs', 'uncommitted changes could not be read')
+    case 'gap': return place('needs', 'commits before the fix not reviewed')
+    case 'apart': return place('needs', 'earlier commits not reviewed')
+    case 'unknown': return place('needs', 'branch unknown since its review')
+    case 'unreviewed': return place('needs', 'nothing checked')
+  }
+}
+
+export const placeCard = ({ intent, evidence, stranded, holderWaits, forPerson, live, runStopped, flowStep, review }: PlaceInput): Placement => {
   if (flowStep?.finished && intent.state === 'done') return { column: 'done', why: null }
   // The newer Run answers for this work: what finished here stays Ready, and nothing else asks for anything.
   if (flowStep?.continued && intent.state !== 'abandoned') {
@@ -323,8 +424,10 @@ export const placeCard = ({ intent, evidence, stranded, holderWaits, forPerson, 
        * this checks it before, and instead of, `settled`.
        */
       // The card its Run stopped on: nothing follows its answer until the person decides (one story with the Run).
-      if (flowStep?.unrouted !== undefined) return { column: 'needs', why: `answered ${flowStep.unrouted}; no step follows` }
+      if (flowStep?.unrouted !== undefined) return { column: 'needs', why: flowStep.stop ?? UNROUTED_WORDS['no-next-step'] }
       if (forPerson) return { column: 'ready', why: null }
-      return settled(evidence, flowStep)
+      // A review is its own answer, as a Flow's review step is: it leaves nothing to check.
+      if (intent.ask?.kind === 'review') return { column: 'ready', why: null }
+      return review ? reviewed(evidence, flowStep, review) : settled(evidence, flowStep)
   }
 }

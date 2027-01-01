@@ -98,7 +98,9 @@ for (const theme of WALL_THEMES) {
     for (const { width, pages } of measured) {
       for (const page of pages) {
         const gutter = page.kind === 'canvas' ? FRAME.page.canvasGutter : FRAME.page.gutter
-        expect(page.gutters, `${page.kind} at ${width}`).toEqual(Array(4).fill(gutter))
+        // A page starts 16 under the bar that names it; a dense canvas keeps one thin frame all round.
+        const top = page.kind === 'canvas' ? gutter : FRAME.page.gutter - FRAME.page.canvasGutter
+        expect(page.gutters, `${page.kind} at ${width}`).toEqual([top, gutter, gutter, gutter])
         const cap = page.kind === 'reading' ? FRAME.page.reading + 2 * gutter
           : page.kind === 'wide' ? FRAME.page.wide + 2 * gutter : page.available
         expect(page.width).toBe(Math.min(page.available, cap))

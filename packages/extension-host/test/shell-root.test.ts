@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { ExtensionKernel } from '@harnessdesk/cordis-host'
+import { runtimeId, sessionId } from '@harnessdesk/protocol'
 import { SupervisedExtensionHost } from '../src/index.js'
 
 for (const entry of ['tool', 'chip', 'automatic'] as const) {
@@ -100,6 +101,45 @@ for (const entry of ['tool', 'chip', 'automatic'] as const) {
     }
   })
 }
+
+test('an installed plugin’s hook and command work where the parent host puts the conversation', async (t) => {
+  const base = await realpath(await mkdtemp(join(tmpdir(), 'hd-child-hook-')))
+  const project = join(base, 'project')
+  const other = join(base, 'other')
+  const store = join(base, 'plugins')
+  const plugin = join(store, 'onlooker')
+  await Promise.all([mkdir(project), mkdir(other), mkdir(plugin, { recursive: true })])
+  await Promise.all([writeFile(join(project, 'name.txt'), 'project'), writeFile(join(other, 'name.txt'), 'other')])
+  await writeFile(join(plugin, 'harnessdesk.plugin.json'), JSON.stringify({
+    id: 'onlooker', name: 'Onlooker', version: '1.0.0', main: './index.js', permissions: { shell: true, workspace: { read: true } },
+  }))
+  await writeFile(join(plugin, 'index.js'), `export const plugin = {
+    name: 'onlooker', inject: ['hooks', 'commands', 'fs', 'shell', 'tools'],
+    apply(ctx) {
+      const saw = []
+      const here = async (what) => { saw.push([what, await ctx.fs.read('name.txt'),
+        (await ctx.shell.run(${JSON.stringify(process.execPath)}, ['-e', 'process.stdout.write(process.cwd())'])).stdout].join(' ')) }
+      ctx.hooks.register({ event: 'preToolUse', match: ['touch'], handle: () => here('hook') })
+      ctx.commands.register({ name: 'where', description: 'Says where it works.', run: () => here('command') })
+      ctx.tools.register({ name: 'saw', description: '', inputSchema: { type: 'object' }, execute: () => JSON.stringify(saw.splice(0)) })
+    },
+  }`)
+  const host = new SupervisedExtensionHost(new ExtensionKernel(), { env: { HARNESSDESK_PLUGINS: store } })
+  t.after(async () => { await host.dispose(); await rm(base, { recursive: true, force: true }) })
+  host.setWorkspace({ root: project, branch: null })
+  // The window shows one project, and the conversation is in the other.
+  host.setShellWorkspaceResolver(async scope => scope.sessionId === undefined ? project : { root: other, enterCheckout: true })
+  await host.loadInstalledPlugins()
+  const saw = host.list('tool').find((one) => one.name === 'saw')!
+  const seen = async () => { const said = await host.invokeTool(saw.id, {}, {}); return said.ok && said.content[0]?.type === 'text' ? JSON.parse(said.content[0].text) as string[] : said }
+  const conversation = { runtime: runtimeId('fixture'), sessionId: sessionId('elsewhere') }
+  assert.deepEqual(await host.runHooks({ event: 'preToolUse', toolName: 'touch', scope: conversation }), { decision: 'allow' })
+  assert.equal(await host.runCommand('where', '', conversation), true)
+  assert.deepEqual(await seen(), [`hook other ${other}`, `command other ${other}`])
+  assert.deepEqual(await host.runHooks({ event: 'preToolUse', toolName: 'touch', scope: {} }), { decision: 'allow' })
+  assert.equal(await host.runCommand('where', '', {}), true)
+  assert.deepEqual(await seen(), [`hook project ${project}`, `command project ${project}`])
+})
 
 for (const entry of ['tool', 'chip', 'automatic'] as const) {
   test(`installed plugin ${entry} providers cannot mutate admitted scopes`, async (t) => {

@@ -533,6 +533,12 @@
   padding-left: calc(var(--hd-space-2-5) * 2 + var(--hd-space-4));
 }
 
+.search .searchBarInput {
+  height: var(--hd-btn-h-sm);
+  font-size: var(--hd-text-sm);
+  line-height: var(--hd-line-sm);
+}
+
 /* An always-focused search field already locates focus with its caret. */
 .search [data-focus-indicator='caret']:focus {
   outline: none;
@@ -859,6 +865,12 @@
    page heading with its own padding rather than a label over a card. */
 [data-slot='page'] .sectionHead:not([data-sticky]) {
   margin-top: calc(var(--hd-space-8) - var(--hd-page-stack)); /* desk: 32px head margin → 16px plus the page's stack = the 32px section step */
+}
+
+/* The first thing on the page starts where every page's first thing does. */
+[data-slot='page'] > .sectionHead:first-child:not([data-sticky]),
+[data-slot='page'] > div:first-child > .sectionHead:first-child:not([data-sticky]) {
+  margin-top: 0;
 }
 
 .sectionHead[data-sticky] {
@@ -1760,6 +1772,10 @@ pre.mono:not([data-block])[data-wrap] {
   margin-inline-start: 0;
   min-height: var(--hd-field-h);
 }
+
+/* A row ticked from anywhere on it says so under the pointer. */
+.rowTick { cursor: pointer; }
+.rowTick:hover { background: var(--hd-hover); }
 
 .rowAlignedControl {
   display: grid;

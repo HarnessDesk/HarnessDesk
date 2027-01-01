@@ -125,7 +125,7 @@ const TurnWorkLive = ({
     className,
   )
   const words = settled ? (
-    <span data-slot="turn-work-live-words" className="inline-flex items-center gap-(--hd-space-1-5) text-(--hd-secondary-foreground)">
+    <span data-slot="turn-work-live-words" className="inline-flex min-w-0 items-center gap-(--hd-space-1-5) text-(--hd-secondary-foreground)">
       {children}
     </span>
   ) : (

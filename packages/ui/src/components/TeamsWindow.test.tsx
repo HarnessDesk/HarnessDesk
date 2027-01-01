@@ -97,6 +97,45 @@ it('keeps an entire long refusal searchable and opens its exact Team from the co
  await act(async()=>card.click())
  expect(open.mock.calls).toEqual([['overview-team']])
 })
+/** The Teams rig with its Run stopped on card 2, which `role` answered; `card` is what that card holds. */
+const stoppedTeam=(role:(id:string)=>object,card:object,more:object={},step?:string)=>{
+ const base=overviewTeamStore('unrouted')
+ const snapshot=base.getSnapshot()
+ const execution=snapshot.flowExecutions.get('overview-run')!
+ const document=execution.document
+ if(document.format!=='agents')throw new Error('The preview Run is a Flow of Agents.')
+ const ended=step??execution.rounds.find(round=>round.cards.includes(2))!.role
+ const roles=document.flow.roles.map(one=>one.id===ended?role(ended):one)
+ const team=snapshot.teams.get('overview-team')!
+ const board={...team,intents:team.intents.map(one=>one.id===2?{...one,state:'done' as const,...card}:one)}
+ const rules=[...document.flow.rules,{id:'check-work',on:ended,when:{every:['committed'],evidence:[{diff:true}]},then:{role:ended,title:'Check'}}]
+ base.patch({teams:new Map([[team.id,board]]),goals:new Map([[team.id,{...snapshot.goals.get(team.id)!,board}]]),
+  flowExecutions:new Map([[execution.id,{...execution,...more,document:{format:'agents',flow:{...document.flow,roles,rules}}} as typeof execution]])})
+ return base
+}
+const seenReason=async(store:AppStore)=>{
+ await act(async()=>root.render(<StoreProvider store={store}><PageScope><TestPage/></PageScope></StoreProvider>))
+ return container.querySelector('[aria-label="Needs you"] [data-slot="team-detail"]')!.textContent
+}
+it('shows the whole of a failed check’s sentence on its card, with what the command printed kept as text',async()=>{
+ const store=stoppedTeam(id=>({id,kind:'check',check:{run:'pnpm test',timeout:60,exits:{'0':'pass'},otherwise:'fail'}}),
+  {outcome:'fail',handoff:'Check output:\n✖ renders <App>. Then; it crashes'},{end:{kind:'unrouted',card:2,outcome:'fail'}})
+ const seen=await seenReason(store)
+ expect(seen).toContain('Check failed')
+ expect(seen).toContain('The check failed: ✖ renders <App>. Then; it crashes')
+})
+it('shows both sentences of a writer that changed nothing after a review',async()=>{
+ const store=stoppedTeam(id=>({id,kind:'agent',uses:['implementer'],seats:[],isolate:false,grant:'edit',independentOf:[]}),
+  {outcome:'committed'},{end:{kind:'unrouted',card:2,outcome:'committed',unchanged:true},
+   reason:'"Tidy — the cart" (#2) answered committed',
+   rounds:[{n:1,role:'reviewer',cards:[3],seats:[],state:'closed',cause:'seed',evidence:[]},{n:2,role:'writer',cards:[2],seats:[],state:'closed',cause:'after:1:repair',evidence:[]}]},'writer')
+ const snapshot=store.getSnapshot()
+ const execution=snapshot.flowExecutions.get('overview-run')!
+ const team=snapshot.teams.get('overview-team')!
+ const board={...team,intents:[...team.intents.filter(one=>one.id!==3),{...team.intents[0]!,id:3,role:'reviewer',state:'done' as const,outcome:'request-changes'}]}
+ store.patch({teams:new Map([[team.id,board]]),goals:new Map([[team.id,{...snapshot.goals.get(team.id)!,board}]]),flowExecutions:new Map([[execution.id,execution]])})
+ expect(await seenReason(store)).toContain('The writer said it was done but changed nothing. The review’s request is still open.')
+})
 it('searches all columns and filters by the projects actually held on the desk',async()=>{
  const {teamsPageStore}=await import('../preview/teams-page-fixture')
  await act(async()=>root.render(<StoreProvider store={teamsPageStore()}><PageScope><TestPage/></PageScope></StoreProvider>))
@@ -364,10 +403,9 @@ it('says time in a state in hours and days, and only the time cells follow a min
 })
 
 
-it('keeps New Team, project scope and search in the first body row',async()=>{
+it('keeps New Team, project scope and search in its one head',async()=>{
  await mount()
- const first=container.querySelector('[data-slot="page"]')!.firstElementChild!
- expect(first.getAttribute('data-slot')).toBe('teams-board-toolbar')
+ const first=container.querySelector('[data-page-head]')!
  expect(first.textContent).toContain('New Team')
  expect(first.textContent).toContain('All projects')
  expect(first.querySelector('input[aria-label="Search Teams"]')).not.toBeNull()

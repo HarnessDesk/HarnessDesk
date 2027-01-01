@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { deskContextContent, wrapContext, leadMessageEnvelope, leadMessageKey, itemId, runtimeId, sessionId, turnId, approvalId, type AgentItem, type Approval, type ApprovalDecision, type LeadChatControl, type PhoneWorkTurn, type Session, type Turn } from '@harnessdesk/protocol'
+import { AGENT_WORD_NOTICE, deskContextContent, wrapContext, leadMessageEnvelope, leadMessageKey, itemId, runtimeId, sessionId, turnId, approvalId, type AgentItem, type Approval, type ApprovalDecision, type LeadChatControl, type PhoneWorkTurn, type Session, type Turn } from '@harnessdesk/protocol'
 import { JOB_NOTICE_KIND, JOB_NOTICE_SOURCE } from '../src/job-notices.js'
 import { answeredQuestion, assessApproval, buildThread, threadProjection, type AnsweredQuestion } from '../src/phone-thread.js'
 import { browserDeskResult } from '../src/browser-desk.js'
@@ -38,6 +38,13 @@ test('phone work steps show tool names as words and keep invocation data at the 
   assert.deepEqual(work(browser).steps.map(step => step.title), labels)
   assert.doesNotMatch(JSON.stringify(steps), /keep this query private|\/Users\/jane|private\.md|sk-proj-/)
   assert.ok(steps.every(step => step.failed))
+})
+
+test('what the agent’s program says about a turn stands on its own line on the phone', () => {
+  const said = 'Model fallback: the request was declined and done again on another model.'
+  const result = thread([run('done'), { id: itemId('word'), type: 'notice', kind: AGENT_WORD_NOTICE, text: said },
+    { id: itemId('answer'), type: 'assistantMessage', text: 'Reviewed.' }])
+  assert.deepEqual(result.turns.map(turn => turn.type === 'agent' ? turn.markdown : turn.type), ['work', said, 'Reviewed.'])
 })
 
 test('remote session usage counts fresh input (including cache writes) and output, apart from context', () => {
@@ -408,6 +415,16 @@ test('a carry-on marker reaches the phone as its own plain line, never folded in
   // The marker splits the work into two folds rather than hiding inside one.
   assert.deepEqual(result.turns.map(one => one.type), ['work', 'agent', 'work', 'agent'])
   assert.ok(!JSON.stringify(result).includes('example.com'))
+})
+
+test('a turn that went on in another chat reads as that one line on the phone, without the refusal', () => {
+  const left: AgentItem = { id: itemId('left'), type: 'carryOn', phase: 'left', cause: 'credits', mode: 'handoff', from: { name: 'Codex' }, to: { name: 'Claude', model: 'default' }, link: { runtime: runtimeId('claude'), sessionId: sessionId('next') } }
+  const read = (items: AgentItem[]) => buildThread({ id, running: false, project: null, pending: [], decided: [], session: {
+    id: sessionId('chat'), runtime: runtimeId('agent'), cwd, status: { type: 'idle' }, createdAt: 1, updatedAt: 1, itemsLoaded: true,
+    turns: [{ id: turnId('t'), status: 'failed', items, error: { code: 'credits', message: 'You\'ve hit your usage limit. Visit https://example.com/usage.' } }],
+  } }, { home: null, seat: 'Agent' }).turns.map(row => (row as { markdown?: string }).markdown)
+  assert.deepEqual(read([left]), ['Continued in a new conversation with Claude. Codex reached its usage limit.'])
+  assert.match(read([])[0] ?? '', /Something went wrong/)
 })
 
 test('projected identities survive appended turns and the forty-turn window with arbitrary source ids', () => {

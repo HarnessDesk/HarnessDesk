@@ -197,6 +197,9 @@ for (const width of [375, 1280]) test(`Lead review keeps the identity, status an
   await expect(identity.locator('[data-slot="lead-avatar"]')).toBeVisible()
   await expect(status).toBeVisible()
   const tools = header.locator('[data-topbar="tools"]')
+  // A result that waits puts its Stop among the page's own acts, at every width.
+  const stop = header.locator('[data-bar-act]').getByRole('button', { name: 'Stop goal', exact: true })
+  await expect(stop).toBeInViewport({ ratio: 1 })
   await expect.poll(async () => {
     const [button, chip, actions] = await Promise.all([identity.boundingBox(), status.boundingBox(), tools.boundingBox()])
     return !!button && !!chip && !!actions && button.x + button.width <= chip.x + 1 && chip.x + chip.width <= actions.x + 1
@@ -210,12 +213,7 @@ for (const width of [375, 1280]) test(`Lead review keeps the identity, status an
   await page.keyboard.press('Escape')
   await expect(identity).toBeFocused()
   await expect(page.locator('[data-slot="lead-run-strip"]')).toHaveCount(0)
-  if (width === 375) {
-    await header.getByRole('button', { name: 'More' }).click()
-    await page.getByRole('menuitem', { name: 'Stop goal' }).click()
-  } else {
-    await header.getByRole('button', { name: 'Stop goal' }).click()
-  }
+  await stop.click()
   await expect(page.getByRole('alertdialog')).toBeVisible()
 })
 

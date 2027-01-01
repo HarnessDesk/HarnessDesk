@@ -513,7 +513,7 @@ const seatRig = (members: Array<{ id: string; role: string | null; name?: string
   return { ...rig, names: () => {
     const snapshot = rig.store.getSnapshot(), labels = seatLabelsOf(snapshot)
     return rows.filter(one => !snapshot.foldersGone.has(one.cwd)).map(one =>
-      sessionLabel(one.title, one.preview, labels.get(String(sessionKey(one.runtime, one.id)))))
+      sessionLabel(one, labels.get(String(sessionKey(one.runtime, one.id)))))
   } }
 }
 
@@ -633,4 +633,37 @@ it('draws the same heading when the host cannot say which repositories a project
   expect(request).toHaveBeenCalledWith('workspace/repositories/read', { root: WIDGETS, discover: false })
   expect(heading(WIDGETS).querySelector('[data-slot="chip"]')).toBeNull()
   expect(projects()).toEqual(['widgets'])
+})
+
+it('keeps a surviving worktree under its recorded project when the main folder is missing', () => {
+  const project = '/work/doomed', checkout = '/desk/worktrees/touch-readme-md-doomed'
+  const chat = row('readme', checkout, { title: null, preview: 'Touch README.md', repo: { root: project, worktree: true } })
+  mount([chat], { foldersGone: new Map([[project, 'Folder not found']]) })
+  expect(projects()).toContain('doomed')
+  expect(projects()).not.toContain('touch-readme-md-doomed')
+  expect(container.querySelector('[data-project-root="/work/doomed"]')?.textContent).toContain('Folder not found')
+})
+
+it('names the exact folder in the missing-folder summary', () => {
+  const gone = '/work/old-notes'
+  mount([row('notes', gone, { repo: null })], { foldersGone: new Map([[gone, 'Folder not found']]) })
+  expect(goneLine()?.textContent).toContain('1 folder is gone')
+  expect(goneLine()?.textContent).toContain('old-notes')
+  expect(goneLine()?.querySelector('button')?.title).toContain(`${gone}\nConversations are kept. Search and the archive still find them.`)
+})
+
+it('shows the recorded first ask when a reopened session reports a newer message', () => {
+  const before = row('notes', WIDGETS, { title: null, preview: 'run: pwd; ls' })
+  const reopened = { ...before, preview: 'Count to 7 for me', itemsLoaded: true, turns: [] }
+  mount([before], { sessions: new Map([[sessionKey(before.runtime, before.id), reopened]]) })
+  expect(titles()).toContain('Run: pwd; ls')
+})
+
+it('lists five missing paths on their own lines and counts the rest', async () => {
+  const folders = Array.from({ length: 8 }, (_, index) => `/work/old-notes-${index + 1}`)
+  mount(folders.map((folder, index) => row(`missing-${index}`, folder, { repo: null })),
+    { foldersGone: new Map(folders.map(folder => [folder, 'Folder not found'])) })
+  await act(async () => goneLine()!.querySelector('button')!.click())
+  const note = document.querySelector('[data-menu-note]')!
+  expect([...note.children].map(line => line.querySelector('[title]')?.getAttribute('title') ?? line.textContent)).toEqual([...folders.slice(0, 5), 'and 3 more'])
 })

@@ -193,7 +193,7 @@ it('leaves merge-back’s way to read the changes free', () => {
 
 it('holds a comparison’s Accept as it comes up, and leaves comparing free', () => {
   const accept = vi.fn(), compare = vi.fn()
-  show(<ComparisonDecision title="Accept the picked answer" primaryLabel="Accept" onPrimary={accept} onCompare={compare} />)
+  show(<ComparisonDecision title="Accept the picked answer" primaryLabel="Accept" onPrimary={accept} compare={[{ label: 'A with B', run: compare }]} />)
   press('Compare changes')
   expect(compare).toHaveBeenCalledOnce()
   heldThenTaken('Accept', () => accept.mock.calls.length)

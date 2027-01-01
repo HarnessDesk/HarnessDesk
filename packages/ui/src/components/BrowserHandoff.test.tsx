@@ -73,7 +73,7 @@ const siteQuestion = {
   reason: 'It will be able to open, read and act in pages on this site.',
   browser: { kind: 'site', site: 'example.com' },
   options: [
-    { id: BROWSER_ALLOW_TURN, label: 'Allow once', intent: 'approve', once: true },
+    { id: BROWSER_ALLOW_TURN, label: 'Allow for this turn', intent: 'approve', lasts: 'turn' },
     { id: 'browser-refuse', label: "Don't allow", intent: 'deny' },
   ],
 } as unknown as Approval
@@ -111,7 +111,7 @@ it('says who needs the person and why, and hands the browser back either way', a
   const bar = container.querySelector<HTMLElement>('[role="status"]')!
   expect(bar.textContent).toContain('Agent A needs you')
   expect(bar.textContent).toContain('Sign in to example.com, then return control.')
-  expect(container.querySelector('[role="dialog"]')).toBeNull()
+  expect(container.querySelector('[data-slot="approval-card"]')).toBeNull()
 
   const [returned, cancel] = [...bar.querySelectorAll<HTMLButtonElement>('button')]
   expect(returned!.textContent).toBe('Return control')
@@ -168,7 +168,7 @@ const renderWithPane = (store: AppStore, pane: 'none' | 'shown' | 'hidden' | 'ot
   })
 
 const handoffCard = (): HTMLElement | null =>
-  [...container.querySelectorAll<HTMLElement>('[role="dialog"]')].find((node) => node.textContent?.includes('needs you')) ?? null
+  [...container.querySelectorAll<HTMLElement>('[data-slot="approval-card"]')].find((node) => node.textContent?.includes('needs you')) ?? null
 
 /** The bar in the Browser pane, which only the pane the person is to use may draw. */
 const handoffBar = (): HTMLElement | null =>
@@ -230,10 +230,10 @@ describe('where a hand-off is answered', () => {
 
 it('titles a site question with the question itself', () => {
   renderCards(storeWith([{ key: KEY, approval: siteQuestion }]))
-  const card = container.querySelector<HTMLElement>('[role="dialog"]')!
+  const card = container.querySelector<HTMLElement>('[data-slot="approval-card"]')!
   expect(card.textContent).toContain('Allow Agent A to use example.com?')
-  expect(card.textContent).toContain('Allow once')
-  expect(card.textContent).toContain("Don't allow")
+  expect(card.textContent).toContain('Allow for this turn')
+  expect(card.textContent).toContain('Decline')
 })
 
 it('takes no pointer press as the bar comes up over the page', async () => {

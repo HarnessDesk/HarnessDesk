@@ -6,6 +6,7 @@ import { WALL_THEMES } from './frame-wall-destinations'
 import { selectFrameTab } from './frame-actions'
 import { openFrame, resolvedPx } from './frame-contract-helpers'
 import { closeTeamDetails, teamDetails } from './team-frame-actions'
+import { PAGE_CONTROLS, VIEW_ROW } from './bar-places'
 
 
 // Contract runs measure the preview; the final wall owns images and recordings.
@@ -13,36 +14,37 @@ test.use({ screenshot: 'off', trace: 'off', video: 'off' })
 
 
 for (const theme of WALL_THEMES) {
-  test.describe(`B6 Team view controls live in the body in ${theme}`, () => {
-    for (const tab of ['overview', 'run', 'board', 'room', 'findings']) test(`B6 Team mounts body View only for a destination with choices in ${theme}: ${tab}`, async ({ page }) => {
+  test.describe(`B6 Team view controls stand in one row over the view in ${theme}`, () => {
+    for (const tab of ['overview', 'run', 'board', 'room', 'findings']) test(`B6 Team shows View only for a destination with choices in ${theme}: ${tab}`, async ({ page }) => {
       await openFrame(page, 'frame-wall=team', theme)
       await selectFrameTab(page, tab)
       const main = page.locator('[data-slot="workbench-main"]')
-      const icon = main.locator('[data-slot="page-options"]:visible').getByRole('button', { name: /^(View|Together|Split)$/ })
+      const bar = page.locator('[data-slot="top-bar"]:visible')
+      const icon = page.locator(`${PAGE_CONTROLS}, ${VIEW_ROW}`).getByRole('button', { name: /^(View|Together|Split)$/ })
       const work = tab === 'overview' || tab === 'run'
       await expect(icon).toHaveCount(work ? 0 : 1)
-      if (work) {
-        await expect(main.locator('[data-slot="run-flow"]')).toBeVisible()
-        await expect(main.getByRole('button', { name: 'Stop run…', exact: true })).toBeVisible()
-      }
-      else {
-        await expect(icon).toBeVisible()
-        expect(await icon.evaluate(node => node.closest('[data-slot="top-bar"]'))).toBeNull()
-        const header = main.locator('[data-pane-tabs-row]')
-        const [title, tabs, control] = [
-          (await header.getByRole('heading', { level: 1 }).boundingBox())!,
-          (await header.getByRole('tablist', { name: 'Team views', exact: true }).boundingBox())!,
-          (await header.getByRole('button', { name: /^(View|Together|Split)$/ }).boundingBox())!,
-        ]
-        expect(control.y).toBeGreaterThanOrEqual(title.y + title.height)
-        expect(control.y + control.height / 2).toBeCloseTo(tabs.y + tabs.height / 2, 0)
-        expect(control.x).toBeGreaterThanOrEqual(tabs.x + tabs.width)
-      }
-      await expect(page.locator('[data-slot="top-bar"]').getByRole('button', { name: 'View', exact: true })).toHaveCount(0)
+      const views = (await bar.getByRole('tablist', { name: 'Team views', exact: true }).boundingBox())!
+      // The bar takes one thing of the view's: its act, or its menu when it has no act.
+      const act = bar.getByRole('button', { name: work ? 'Stop run…' : tab === 'board' ? 'New job' : tab === 'room' ? 'Together' : 'Decide this run', exact: true })
+      const actBox = (await act.boundingBox())!
+      expect(actBox.y + actBox.height / 2, "the act stands on the views' line").toBeCloseTo(views.y + views.height / 2, 0)
+      expect(actBox.x).toBeGreaterThanOrEqual(views.x + views.width)
+      if (work) await expect(main.locator('[data-slot="run-flow"]')).toBeVisible()
+      const row = page.locator(VIEW_ROW)
+      if (tab === 'board' || tab === 'findings') {
+        // What else there is stands in one low row over the view.
+        const rowBox = (await row.boundingBox())!
+        expect(rowBox.height).toBe(FRAME.bar.iconButton)
+        expect(rowBox.y).toBeGreaterThanOrEqual((await bar.locator('..').boundingBox())!.height)
+        const findings = (await row.getByRole('button', { name: /^Findings(?:\s|$)/ }).boundingBox())!, menu = (await icon.boundingBox())!
+        expect(menu.y + menu.height / 2).toBeCloseTo(findings.y + findings.height / 2, 0)
+        expect(menu.x).toBeGreaterThanOrEqual(findings.x + findings.width)
+      } else await expect(row).toHaveCount(0)
+      await expect(bar.getByRole('button', { name: 'View', exact: true })).toHaveCount(0)
       await expect(page.locator('[data-slot="view-bar"]')).toHaveCount(0)
       await expect(page.locator('[data-slot="run-header"]')).toHaveCount(0)
     })
-    test(`B6 Findings keeps its selected filter in the body in ${theme}`, async ({ page }) => {
+    test(`B6 Findings keeps its selected filter in ${theme}`, async ({ page }) => {
       await openFrame(page, 'frame-wall=team', theme)
       await selectFrameTab(page, 'findings')
       await page.getByRole('button', { name: 'View', exact: true }).click()
@@ -86,7 +88,7 @@ for (const theme of WALL_THEMES) {
       await expect(page.locator('[data-slot="work-tools"] [data-slot="run-steps"]')).toHaveCount(0)
       await expect(page.locator('[data-slot="work-tools"]:visible')).toHaveCount(0)
       await expect(bar.locator('[data-work-tool]')).toHaveCount(4)
-      const verb = main.getByRole('button', { name: 'Stop run…', exact: true })
+      const verb = bar.getByRole('button', { name: 'Stop run…', exact: true })
       await expect(verb).toBeVisible()
       await expect(verb.locator('svg')).toHaveCount(0)
       await expectTitleRoom(bar.locator('[data-topbar-title]'))
@@ -162,8 +164,8 @@ for (const theme of WALL_THEMES) {
   test(`B4 Team tabs own navigation and Chat owns its layout in ${theme}`, async ({ page }) => {
     await openFrame(page, 'frame-wall=team', theme)
     await expect(page.locator('[data-slot="top-bar"]')).toHaveCount(1)
-    await expect(page.locator('[data-team-page="overview"]')).toBeVisible()
-    await expect(page.locator('[data-team-page="side-by-side"]')).toHaveCount(0)
+    await expect(page.locator('[data-bar-tab="overview"]')).toBeVisible()
+    await expect(page.locator('[data-bar-tab="side-by-side"]')).toHaveCount(0)
     const details = await teamDetails(page.locator('[data-frame-id="frame-wall"]'))
     await expect(details).toBeVisible()
     await expect(details.locator('[data-slot="tool-section"] > [data-slot="group-label"]').first()).toContainText('Run')

@@ -2,9 +2,10 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { runtimeId, sessionId, sessionKey, wrapContext, type GoalView, type Session, type SessionQueue } from '@harnessdesk/protocol'
+import { runtimeId, sessionId, sessionKey, wrapContext, type GoalView, type RuntimeInfo, type Session, type SessionQueue } from '@harnessdesk/protocol'
 
 import { createQueueBoardStore } from '../design/explorer/boards'
+import type { QueueEdit } from '../lib/queue'
 import { StoreProvider } from '../state/context'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { MessageQueue } from './MessageQueue'
@@ -24,6 +25,7 @@ let container: HTMLDivElement
 let root: Root
 
 beforeEach(() => {
+  queueEdits.clear()
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -59,8 +61,11 @@ const calls = {
   notice: vi.fn(),
   addRecoverableDraft: vi.fn(),
 }
+/** The window's own: every drawing here has a store of its own. */
+const queueEdits = new Map<string, QueueEdit>()
 
-const mount = (queue: SessionQueue | null, key = KEY, overrides: Partial<AppSnapshot> = {}): void => {
+/** Draws the queue as it rests: one line. */
+const draw = (queue: SessionQueue | null, key = KEY, overrides: Partial<AppSnapshot> = {}): void => {
   const snapshot: AppSnapshot = {
     ...emptySnapshot(),
     sessions: new Map([[key, session(key.split(':').slice(1).join(':'))]]),
@@ -71,6 +76,7 @@ const mount = (queue: SessionQueue | null, key = KEY, overrides: Partial<AppSnap
   const store = {
     subscribe: () => () => {},
     getSnapshot: () => snapshot,
+    queueEdits,
     ...calls,
   } as unknown as AppStore
   act(() => {
@@ -81,6 +87,9 @@ const mount = (queue: SessionQueue | null, key = KEY, overrides: Partial<AppSnap
     )
   })
 }
+const toggle = (): HTMLButtonElement | null => container.querySelector('[data-strip] button[aria-label="Show messages"]')
+/** Draws it and opens it, if it is not open already. */
+const mount = (...args: Parameters<typeof draw>): void => { draw(...args); act(() => toggle()?.click()) }
 
 const waiting = (...lines: string[]): SessionQueue => ({
   status: 'waiting',
@@ -98,12 +107,62 @@ it('keeps queued text but disables Send now in a wrapped conversation', () => {
     goal: { state: 'wrapped' }, members: [], receipt: { members: [{ session: { runtime: 'alpha', sessionId: 's1' } }] },
   } as unknown as GoalView]]) })
   const send = [...container.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Send now')!
-  expect(send.disabled).toBe(true)
-  expect(send.title).toBe('This Team is wrapped')
+  expect(send.getAttribute('aria-disabled')).toBe('true')
+  expect(shownBy(send)).toBe('This Team is wrapped')
   expect(container.textContent).toContain('Keep this draft')
   calls.sendQueuedNow.mockClear()
   act(() => send.click())
   expect(calls.sendQueuedNow).not.toHaveBeenCalled()
+})
+
+/** What a person who reaches for the button is shown: a disabled button's title is never seen, it takes no pointer. */
+const shownBy = (element: HTMLButtonElement): string | undefined => {
+  vi.useFakeTimers()
+  try {
+    act(() => element.focus())
+    act(() => { vi.advanceTimersByTime(1_000) })
+    return document.querySelector('[data-slot="tooltip-content"]')?.textContent ?? undefined
+  } finally {
+    vi.useRealTimers()
+  }
+}
+
+const pressRefused = (): HTMLButtonElement => {
+  const send = button('Send now')
+  expect(send.getAttribute('aria-disabled')).toBe('true')
+  calls.sendQueuedNow.mockClear()
+  click(send)
+  expect(calls.sendQueuedNow).not.toHaveBeenCalled()
+  return send
+}
+
+it('does not offer Send now while a message is on its way to the agent, and shows why', () => {
+  mount({ ...waiting('after that one'), delivering: true })
+  expect(shownBy(pressRefused())).toBe('A message is still on its way to the agent.')
+})
+
+it('does not offer Send now during a review on an agent that would add it to the turn, and shows why', () => {
+  const turns = [{ id: 't1', status: 'inProgress', items: [{ id: 'r', type: 'review', phase: 'entered', review: 'changes' }] }] as unknown as Session['turns']
+  const reviewing = (steer: boolean): void => mount(waiting('and this'), KEY, {
+    sessions: new Map([[KEY, { ...session('s1'), turns }]]),
+    runtimes: [{ id: runtimeId('alpha'), name: 'Alpha', capabilities: { steer }, presentation: { name: 'Alpha' } } as unknown as RuntimeInfo],
+  })
+  reviewing(true)
+  expect(shownBy(pressRefused())).toBe('A review is running, and takes no message until it ends.')
+  // Where Send now stops the turn instead, a review can be stopped like any other.
+  reviewing(false)
+  expect(button('Send now').getAttribute('aria-disabled')).toBeNull()
+  expect(button('Send now').disabled).toBe(false)
+})
+
+it('says Send now adds to a turn only while one is running', () => {
+  const title = (turns: Session['turns']): string | undefined => {
+    mount(waiting('and this'), KEY, { sessions: new Map([[KEY, { ...session('s1'), turns }]]) })
+    return [...container.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Send now')?.title
+  }
+  // Still `active`, its last turn over: the second before the next one begins.
+  expect(title([{ id: 't1', items: [], status: 'completed' }] as unknown as Session['turns'])).toBe('Send this message now')
+  expect(title([{ id: 't2', items: [], status: 'inProgress' }] as unknown as Session['turns'])).not.toBe('Send this message now')
 })
 
 const rows = (): HTMLLIElement[] => [...container.querySelectorAll('li')]
@@ -331,7 +390,7 @@ describe('MessageQueue', () => {
     expect(container.querySelector('textarea')).toBeNull()
   })
 
-  it('does not recover or discard an edit when the same queue view switches conversations', () => {
+  it('keeps an edit where it was begun while another conversation is on show', () => {
     mount(waiting('original'))
     click(button('Edit'))
     typeIntoEditor('revision for the first conversation')
@@ -340,11 +399,39 @@ describe('MessageQueue', () => {
       id: 'other-row', queuedAt: 0, state: 'queued', input: [{ type: 'text', text: 'another conversation' }],
     }] }, OTHER_KEY)
     expect(calls.addRecoverableDraft).not.toHaveBeenCalled()
+    // One of its own can be begun there, and neither is the other's.
+    click(button('Edit'))
+    typeIntoEditor('revision for the second conversation')
 
-    mount(waiting('original'))
+    draw(waiting('original'))
+    expect(editor().value).toBe('revision for the first conversation')
+    // Coming back is not a press on Edit: the keyboard stays with the message box.
+    expect(document.activeElement).not.toBe(editor())
+    click(button('Cancel'))
     expect(rows()[0]?.textContent).toContain('original')
-    expect(button('Edit')).toBeDefined()
     expect(calls.addRecoverableDraft).not.toHaveBeenCalled()
+  })
+
+  it('keeps an edit while another page is on show', () => {
+    mount(waiting('original'))
+    click(button('Edit'))
+    typeIntoEditor('half of a revision')
+    act(() => root.unmount())
+    root = createRoot(container)
+    draw(waiting('original'))
+    expect(editor().value).toBe('half of a revision')
+    expect(calls.addRecoverableDraft).not.toHaveBeenCalled()
+  })
+
+  it('hands an edit back when its message went while another conversation was on show', () => {
+    mount(waiting('original'))
+    click(button('Edit'))
+    typeIntoEditor('too late')
+    mount(waiting('elsewhere'), OTHER_KEY)
+    expect(calls.addRecoverableDraft).not.toHaveBeenCalled()
+    mount({ status: 'waiting', reason: null, messages: [] })
+    expect(calls.addRecoverableDraft).toHaveBeenCalledTimes(1)
+    expect(calls.addRecoverableDraft).toHaveBeenCalledWith(KEY, expect.objectContaining({ text: 'too late' }))
   })
 
   it('keeps an unsaved revision recoverable when Discard all removes its queued row', () => {
@@ -510,7 +597,8 @@ describe('MessageQueue', () => {
 
   /** Every waiting row can go now; its hover says what that does to the running turn. */
   it('each row sends itself now, and says how', () => {
-    mount(waiting('one', 'two'))
+    const running = [{ id: 't1', items: [], status: 'inProgress' }] as unknown as Session['turns']
+    mount(waiting('one', 'two'), KEY, { sessions: new Map([[KEY, { ...session('s1'), turns: running }]]) })
     const sends = [...container.querySelectorAll<HTMLButtonElement>('button')].filter(one => one.textContent === 'Send now')
     expect(sends).toHaveLength(2)
     // Mid-turn, on an agent that cannot take a message into a running turn.
@@ -523,18 +611,55 @@ describe('MessageQueue', () => {
   })
 
   /**
-   * The queue is a notice standing beside the composer, so it is the soft
-   * alert — muted ground, strong hairline — and the warning alert while it is
-   * held. Its head is a toolbar, its list the sortable list's rows, and a row
-   * takes no hover ground: pressing one does nothing.
+   * The queue stands over the box, so it is a strip like all that stands
+   * there. Its list is the sortable list's rows, and a row takes no hover
+   * ground: pressing one does nothing.
    */
-  it('is drawn by the alert, the toolbar and the sortable list — nothing of its own', () => {
+  it('rests as how many wait and the first of them, and opens on a press', () => {
+    draw(waiting('run the tests', 'then commit it'))
+    expect(container.querySelector('[data-strip]')?.textContent).toBe('2 waitingrun the tests')
+    expect(rows()).toHaveLength(0)
+    expect(toggle()?.getAttribute('aria-expanded')).toBe('false')
+    act(() => toggle()!.click())
+    expect(rows()).toHaveLength(2)
+    act(() => button('Hide messages').click())
+    expect(rows()).toHaveLength(0)
+  })
+
+  it('speaks of the message a hold keeps, and sends that one, whatever stands before it', () => {
+    const [timed, kept] = waiting('tomorrow', 'commit it').messages, reason = 'This agent is signed out.'
+    for (const before of [{ ...timed!, sendAt: Date.now() + 3 * 24 * 3_600_000 }, timed!]) {
+      calls.sendQueuedNow.mockClear()
+      draw({ ...waiting(), messages: [before, { ...kept!, held: reason }] })
+      expect(container.querySelector('[data-strip]')!.textContent).toBe(`1 of 2 held${reason}Send now`)
+      expect(button('Send now').title).toContain('“commit it”')
+      act(() => button('Send now').click())
+      expect(calls.sendQueuedNow).toHaveBeenCalledWith(kept!.id, KEY, 0)
+    }
+    // The whole queue is kept: what goes next is the first that may.
+    draw({ ...waiting(), status: 'paused', reason, messages: [{ ...timed!, sendAt: Date.now() + 3 * 24 * 3_600_000 }, kept!] })
+    expect(container.querySelector('[data-strip]')!.textContent).toBe(`2 held${reason}Send now`)
+    expect(button('Send now').title).toContain('“commit it”')
+  })
+
+  it('says why they are held, whole, and never rests on a send nobody can vouch for', () => {
+    draw({ ...waiting('run the tests', 'then commit it'), status: 'paused', reason: 'You have hit your usage limit.' })
+    const strip = container.querySelector('[data-strip]')!
+    expect(strip.textContent).toBe('2 heldYou have hit your usage limit.Send now')
+    // What lets it go is on the line itself.
+    act(() => button('Send now').click())
+    expect(calls.sendQueuedNow).toHaveBeenCalledWith('q0', KEY, 0)
+    expect(strip.hasAttribute('data-whole')).toBe(true)
+    draw({ ...waiting('run the tests'), unconfirmedSend: true, reason: 'The desk did not hear back.' } as SessionQueue)
+    expect(container.textContent).toContain('Queued message unconfirmed. 1 message waiting.')
+    expect(rows()).toHaveLength(1)
+  })
+
+  it('is drawn by the strip over the box and the sortable list — nothing of its own', () => {
     mount(waiting('run the tests', 'then commit it'))
     const frame = container.firstElementChild as HTMLElement
-    expect(frame.getAttribute('data-slot')).toBe('alert')
-    expect(frame.getAttribute('data-variant')).toBe('soft')
-    expect(frame.getAttribute('data-tone')).toBe('neutral')
-    expect(frame.querySelector(':scope > [data-slot="toolbar"]')?.textContent).toContain('2 messages waiting')
+    expect(frame.getAttribute('data-slot')).toBe('composer-strip')
+    expect(frame.querySelector(':scope > [data-part="strip-line"]')?.textContent).toContain('2 messages waiting')
     const list = frame.querySelector('ol[aria-label="Waiting messages"]')
     expect(list?.querySelectorAll(':scope > li[data-slot="sortable-row"]')).toHaveLength(2)
     for (const row of rows()) {
@@ -548,7 +673,7 @@ describe('MessageQueue', () => {
     expect(frame.querySelector('[data-slot="sortable-announcer"]')).not.toBeNull()
 
     mount({ ...waiting('the follow-up'), status: 'paused', reason: 'Stopped.' })
-    expect((container.firstElementChild as HTMLElement).getAttribute('data-tone')).toBe('warning')
+    expect(container.querySelector('[data-queue="paused"] [data-tone="warning"]')).not.toBeNull()
   })
 
   it('a message on its way out has no controls to fight over', () => {

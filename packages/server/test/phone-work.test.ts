@@ -658,7 +658,7 @@ test('the snapshot says what the desk honours, in micro-dollars, with usage left
   const empty = await rig().work.snapshot()
   assert.deepEqual(empty, {
     deskName: 'Studio Mac', items: [], projects: [], models: [], agents: [{ id: String(RT), name: 'Agent A', models: [], default: true }], flows: [], commands: [], threads: [],
-    capabilities: { startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false, choosePermissions: false, changeModel: false, attach: false, undo: false, decide: true, denyWithReason: true, cancelWithReason: true, queue: true, changes: true, searchContent: true, agentModels: true, steer: false, queueNow: false, tasks: true, markUnread: true, findings: false, checkRetry: false, leadSteer: false },
+    capabilities: { startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false, choosePermissions: false, changeModel: false, attach: false, undo: false, decide: true, denyWithReason: true, questionOptions: true, cancelWithReason: true, queue: true, changes: true, searchContent: true, agentModels: true, steer: false, queueNow: false, tasks: true, markUnread: true, findings: false, checkRetry: false, leadSteer: false },
   })
   assert.ok(!('usage' in empty))
   const usage = { spentToday: { micros: 1_250_000 } } as never
@@ -2472,6 +2472,64 @@ test('a phone answer is bound to the pending question, session and options', asy
   assert.equal(r.responded.length, 1)
 })
 
+test('an opted-in phone or browser can leave optional form questions blank', async () => {
+  const r = rig()
+  const form = { id: approvalId('form'), sessionId: SID, requestedAt: 2, type: 'userInput' as const,
+    tool: 'question', canDecline: true as const, questions: [
+      { id: 'choice', question: 'Which color?', multiSelect: false, options: [{ id: 'blue', label: 'Blue' }] },
+      { id: 'note', question: 'Anything to add?', multiSelect: false, options: [], text: true as const, optional: true as const },
+    ] }
+  r.setPending([form])
+  const legacy = (await r.work.threadReadForPhone({ id: key })).questions![0]!
+  assert.equal(Object.hasOwn(legacy, 'canDecline'), false)
+  assert.equal(Object.hasOwn(legacy.questions[1]!, 'optional'), false)
+  const params = { id: key, questionOptions: true as const }
+  const thread = await r.work.threadReadForPhone(params)
+  const card = thread.questions![0]!
+  assert.equal(card.id, legacy.id)
+  assert.equal(card.canDecline, true)
+  assert.equal(card.questions[1]!.optional, true)
+  const browser = browserDeskResult('workspace/thread/read', thread, ['read', 'answer']) as Pick<typeof thread, 'questions'>
+  assert.deepEqual(browser.questions, [card])
+  const answer = { session: key, id: card.id, answers: [{ choices: ['0'] }, { choices: [] }] }
+  await assert.rejects(r.work.questionAnswer({ ...answer, answers: [{ choices: [] }, { choices: [] }] }))
+  await assert.rejects(r.work.questionAnswer({ ...answer, answers: [{ choices: [] }, { choices: [], text: 'Purple' }] }))
+  await r.work.questionAnswer(answer)
+  assert.deepEqual({ ...r.responded[0].decision.answers }, { choice: ['blue'] })
+})
+
+test('a phone can explicitly decline a form that supports it', async () => {
+  const r = rig()
+  const form = { id: approvalId('form'), sessionId: SID, requestedAt: 2, type: 'userInput' as const, tool: 'question',
+    questions: [{ id: 'choice', question: 'Which color?', multiSelect: false, options: [{ id: 'blue', label: 'Blue' }] }] }
+  const questionOptions = { id: key, questionOptions: true as const }
+  r.setPending([form])
+  let card = (await r.work.threadReadForPhone(questionOptions)).questions![0]!
+  const decline = { session: key, id: card.id, answers: [], decline: true as const }
+  await assert.rejects(r.work.questionAnswer(decline))
+  r.setPending([{ ...form, canDecline: true }])
+  card = (await r.work.threadReadForPhone(questionOptions)).questions![0]!
+  await assert.rejects(r.work.questionAnswer({ ...decline, id: card.id, answers: [{ choices: ['0'] }] }))
+  await r.work.questionAnswer({ ...decline, id: card.id })
+  assert.deepEqual(r.responded[0].decision, { type: 'answers', answers: {} })
+})
+
+test('a read request shows its reason once and keeps the same decision', () => {
+  const reason = 'Read project notes'
+  const request = { id: approvalId('read'), sessionId: SID, requestedAt: 1, type: 'permission' as const,
+    summary: reason, reason, options: [allow, deny] }
+  const ctx = { home: HOME, seat: 'Agent A' }
+  const duplicate = assessApproval(request, CWD, ctx)!
+  const separate = assessApproval({ ...request, reason: 'Check the examples' }, CWD, ctx)!
+  assert.equal(duplicate.turn.command, reason)
+  assert.equal(duplicate.turn.why, '')
+  assert.equal(separate.turn.why, 'Check the examples')
+  assert.deepEqual([duplicate.readable, duplicate.options], [separate.readable, separate.options])
+  const cut = assessApproval({ ...request, filesystem: ['/opt/notes'] }, CWD, ctx)!
+  assert.equal(cut.readable, false)
+  assert.equal(cut.turn.why, '')
+})
+
 test('an answered question is kept with its conversation, whichever door the answer came through', async () => {
   const kept: AnsweredQuestion[] = []
   const r = rig({ answers: { of: () => kept, add: (runtime, id, answer) => { assert.deepEqual([runtime, id], [RT, SID]); kept.push(answer) } } })
@@ -2515,4 +2573,13 @@ test('Flow consent is listed under its Team in Work without a conversation', asy
   const snapshot = await rig({ leadWork: async () => board, leadInbox: async () => inbox }).work.snapshot()
   assert.equal(snapshot.workWaiting?.[0]?.id, 'release')
   assert.equal(snapshot.workWaiting?.[0]?.kind, 'team')
+})
+
+test('a phone cannot send an entirely blank optional form without declining', async () => {
+  const r = rig()
+  r.setPending([{ id: approvalId('blank-form'), sessionId: SID, requestedAt: 2, type: 'userInput',
+    tool: 'question', canDecline: true, questions: [{ id: 'note', question: 'Any notes?', multiSelect: false, options: [], text: true, optional: true }] }])
+  const card = (await r.work.threadReadForPhone({ id: key, questionOptions: true })).questions![0]!
+  await assert.rejects(r.work.questionAnswer({ id: card.id, session: key, answers: [{ choices: [], text: '   ' }] }), /Choose an answer before sending it/)
+  assert.deepEqual(r.responded, [])
 })

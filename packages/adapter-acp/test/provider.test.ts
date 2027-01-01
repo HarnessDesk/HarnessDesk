@@ -35,6 +35,12 @@ test('an ACP runtime reports the provider its reader resolved, unknown when it c
   assert.equal(unread.info.provider, undefined, 'never inferred from a name, and no reader at all is undefined, not null')
 })
 
+test('an ACP runtime hands on what its host reads of how it is set up, and says nothing where there is no reader', async () => {
+  const read = new AcpRuntime({ id: 'reader-acp', name: 'Reader', command: 'true', resolveSetup: async (cwd) => `set up in ${cwd}` })
+  assert.equal(await read.setupAt('/project'), 'set up in /project')
+  assert.equal(await new AcpRuntime({ id: 'plain-acp', name: 'Plain', command: 'true' }).setupAt('/project'), '')
+})
+
 test('a quiet question is on the chat’s own account only when the agent’s sign-in is all there is', async () => {
   const chat = { id: sessionId('one'), cwd: '/project' }
   const over = (more: object) => new AcpRuntime({ id: 'reader-acp', name: 'Reader', command: 'true', ...more })

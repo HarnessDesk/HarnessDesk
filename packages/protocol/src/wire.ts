@@ -289,6 +289,11 @@ export interface BackupFile {
    */
   readonly names?: readonly { readonly runtime: string; readonly sessionId: string; readonly name: string }[]
   /**
+   * The words somebody chose for a chat (`chat-names.json`), whoever keeps its name, so that a title which is these words is
+   * still known for a name. They name nothing by themselves. Absent in a backup from before they travelled.
+   */
+  readonly chosenNames?: readonly { readonly runtime: string; readonly sessionId: string; readonly name: string }[]
+  /**
    * The projects list: path, name and when each was last opened. Never the
    * folder identity or shell grant this machine measured; a restored project
    * lists its conversations and grants nothing until it is opened again.
@@ -810,6 +815,36 @@ export interface WorktreeCommit {
   readonly tag?: true
 }
 
+/**
+ * What becomes of a conversation's own worktree as the conversation is put away, as the host found it or did it.
+ * `uncommitted`, `files` and `commits` are what would go with the folder; `nothingToLose` says it was read and had none.
+ * With none of the four, it was not read.
+ */
+export interface WorktreeFate {
+  /** `goes`: after Remove, once Undo has ended. `removed`: gone now. `unknown`: it could not be told. */
+  readonly folder: 'stays' | 'goes' | 'removed' | 'unknown'
+  /** The branch it is on; null when it is on none. */
+  readonly branch: string | null
+  /** Changes that are not committed. */
+  readonly uncommitted?: true
+  /** Files that are only there: Git does not keep them and nothing makes them again. */
+  readonly files?: true
+  /** Commits that no branch or tag has. */
+  readonly commits?: true
+  readonly nothingToLose?: true
+  /** What keeps it besides what it holds: Settings › Archive, another conversation in it, or something that runs. */
+  readonly why?: 'setting' | 'shared' | 'running'
+  /** With `removed`: its branch was merged, and was deleted with it. */
+  readonly branchDeleted?: true
+  /** The folders with only a test report in them: once an archive, a delete or a wrap answers, they are in the Trash, also when the worktree stays; before that they go there with it. */
+  readonly reports?: readonly string[]
+}
+
+export interface WorktreeAfterRemove extends WorktreeFate {
+  /** The repository it was cut from: where its list of worktrees is. */
+  readonly project: string
+}
+
 export interface SessionWorktreePreview {
   /** Present when it is on no branch. It cannot be discarded while nothing else has this commit. */
   readonly commit?: WorktreeCommit
@@ -870,6 +905,8 @@ export interface WorktreeMergeState {
    * Git can say nothing here then, so every other field is empty and nothing can be merged; the worktree's files are as they were.
    */
   readonly projectGone?: string
+  /** The worktree's own folder is not there any more, and every other field is as empty. What was committed is on its branch. */
+  readonly folderGone?: true
 }
 
 /**
@@ -932,6 +969,33 @@ export type WorktreeMergeBack =
     }
   | { readonly kind: 'conflicts'; readonly base: string; readonly conflicts: readonly string[]; readonly summary: string }
 
+/**
+ * A merge back that the person asked for ahead of the turn's end ("Let the agent resolve it"). The host keeps it and
+ * makes it, whichever window is open and with none, once. `waiting`: the conversation still works. `merging`: it is
+ * being made. `merged`: as `merged` says. `stopped`: nothing is merged, `reason` says why, and it waits for the person.
+ * `off`: the person called it off, with anything they did in the conversation since; `reason` says what. Neither is
+ * ever tried again by itself.
+ */
+export interface WorktreeMergeAsked {
+  readonly path: string
+  /** The branch it goes into, and the worktree's own, as the person was offered them. */
+  readonly base: string
+  readonly branch: string
+  readonly phase: 'waiting' | 'merging' | 'merged' | 'stopped' | 'off'
+  /** When it came to this phase (epoch ms). */
+  readonly at: number
+  readonly reason?: string
+  /**
+   * With `off`: the work it was asked for is not over, which is its turn and the messages waiting behind that. `on`: it can
+   * be asked for again (`worktree/mergeAskAgain`). `stopped`: that turn was stopped, so it cannot. Absent: that
+   * work is over, and a later turn has nothing to do with it.
+   */
+  readonly work?: 'on' | 'stopped'
+  /** It is only not made because the desk closed while it waited, and no turn has begun since that the person went on with. */
+  readonly restarted?: true
+  readonly merged?: Extract<WorktreeMergeBack, { kind: 'merged' }>
+}
+
 /** The physical working directory captured when a folder was selected. Older records carry only its path. */
 export interface WorkspaceFolderBinding {
   readonly path: string
@@ -980,6 +1044,12 @@ export interface WorkspaceEntry {
   readonly requiresOpen?: true
   /** The person added it as a project, with Open Folder. Opening a chat or starting a Team saves its folder too, without this. */
   readonly added?: true
+  /**
+   * A worktree this desk made for a conversation, or a folder inside one. The entry is kept for the folder itself
+   * (its identity, and a window left in it), and is never listed as a project. Worked out as it is answered, never
+   * saved, so a list saved earlier says it too. A worktree the person made with git does not carry it.
+   */
+  readonly deskWorktree?: true
 }
 
 /**
@@ -1513,18 +1583,22 @@ export interface HostMethods {
   /** One session's change, read from its checkout rather than from what its agent reported. Read tier, as the thread is. */
   'workspace/session/changes': { params: { readonly id: string }; result: PhoneSessionChanges }
   'workspace/thread/photos': { params: { readonly id: string; readonly row: string }; result: { readonly images: readonly string[] } }
-  'workspace/thread/read': { params: { readonly id: string }; result: PhoneWorkThread }
+  'workspace/thread/read': { params: { readonly id: string; readonly questionOptions?: true }; result: PhoneWorkThread }
+  /**
+   * Answers one question card in its field order. An optional field may carry empty choices and no text.
+   * For a card marked `canDecline`, `decline: true` with `answers: []` sends an explicit no-answer response.
+   * The new state arrives on the `workspace` topic.
+   */
+  'workspace/question/answer': {
+    params: { readonly session: string; readonly id: string; readonly answers: readonly { choices: readonly string[]; text?: string }[]; readonly decline?: true }
+    result: Record<string, never>
+  }
   /**
    * Answers one approval a session is waiting on. `scope: "session"` picks that approval's own session-scoped choice and
    * nothing wider, and only with `allow: true`. `notice` is the id of the push (`PushPlaintext.id`) whose notification
    * the person answered on: the desk then takes the answer only for the request that push was about, and an allow only
    * once and only while the request reads low risk. Answers `{}`; the new state arrives on the `workspace` topic.
-   */
-  'workspace/question/answer': {
-    params: { readonly session: string; readonly id: string; readonly answers: readonly { choices: readonly string[]; text?: string }[] }
-    result: Record<string, never>
-  }
-  /**
+   *
    * A phone's answer to one waiting approval. A deny may carry `reason`, which the desk sends after the refusal as the
    * person's next message (`declinedWithReason`); `capabilities.denyWithReason` says a desk takes one, and
    * `cancelWithReason` that it takes one where the request can only be turned down by cancelling the turn. `unsentReason`
@@ -1676,7 +1750,7 @@ export interface HostMethods {
     result: ProvenanceSeatDetail
   }
   'lane/preferences': { params: Record<string, never>; result: import('./goal.js').LanePreferences }
-  'lane/list': { params: Record<string, never>; result: readonly import('./goal.js').Lane[] }
+  'lane/list': { params: Record<string, never>; result: readonly import('./goal.js').ListedLane[] }
   'lane/preferences/set': { params: import('./goal.js').LanePreferences; result: import('./goal.js').LanePreferences }
   'lane/release': { params: { lane: string }; result: import('./goal.js').Lane }
   'goal/list': { params: { root?: string }; result: readonly GoalView[] }
@@ -2112,7 +2186,74 @@ export interface HostMethods {
    */
   'session/reviewBase': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
-    result: { readonly sha: string | null; readonly source: 'recorded' | 'agent' | 'merge-base' | 'none' }
+    result: { readonly sha: string | null; readonly source: 'recorded' | 'agent' | 'merge-base' | 'none'
+      /**
+       * In a worktree of the desk's with a branch to merge into (`into`), where the two last met. From there to HEAD is
+       * what the merge would bring: not what came in from that branch or is in it already, and with what other
+       * conversations committed there. So it is for a merge, and `sha` for what this conversation did.
+       */
+      readonly met?: { readonly sha: string; readonly into: string } }
+  }
+  /**
+   * What a review of a conversation can be narrowed to, as far as it is quick to
+   * say: no file is read for it. `commits` were made in its folder since it
+   * began, newest first, never what a merge, a pull or a rebase brought in;
+   * `shared` says that others may have made some of them. `head` is the commit
+   * the folder is on, and `rewritten` that the one the conversation began on is
+   * not behind it any more, so nothing can be measured from there. `started`
+   * says whether that beginning is known, and `marked` whether there is a
+   * message `session/reviewSince` can measure from.
+   */
+  'session/reviewParts': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
+    result: {
+      readonly head: string | null
+      readonly started: boolean
+      readonly marked: boolean
+      readonly commits: readonly { readonly sha: string; readonly subject: string }[]
+      readonly rewritten: boolean
+      readonly shared: boolean
+    }
+  }
+  /**
+   * What is new since the person's last message, committed or not, which costs
+   * what a status costs. `since` is null when nothing is, or no message was
+   * marked; `mixed` when other work came in that cannot be told from it;
+   * `unsure` when edits from before the message can be among it. `message` is
+   * another value for another message: the moment it was sent. `merged` is what
+   * was brought in since and is left out: the branch where its name is known, and
+   * the merge commit where there is one.
+   *
+   * `after` is the message a page saw last. When others went since, `answers` has
+   * what was new after each of them until the next (`until`), oldest first, for
+   * the last few; `whole` is false where some files of that next moment were in
+   * doubt, and those are in what came after it.
+   */
+  'session/reviewSince': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly after?: number }
+    result: {
+      readonly message: number | null
+      readonly since: { readonly state: 'new'; readonly diff: string; readonly unsure: boolean } | { readonly state: 'mixed' } | null
+      readonly merged: readonly { readonly sha: string | null; readonly name: string | null }[]
+      readonly answers: readonly {
+        readonly message: number
+        readonly until: number
+        readonly whole: boolean
+        readonly since: { readonly state: 'new'; readonly diff: string; readonly unsure: boolean } | { readonly state: 'mixed' } | null
+        readonly merged: readonly { readonly sha: string | null; readonly name: string | null }[]
+      }[]
+    }
+  }
+  /**
+   * What is known of one commit against this conversation: made in its folder
+   * since it began (`own`, merged by now or not), there before it began
+   * (`before`), made elsewhere and brought in (`came-in`), or not on the branch
+   * the folder is on (`gone`: replaced, or another branch's). Null when none of
+   * these can be told.
+   */
+  'session/reviewCommit': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly sha: string }
+    result: { readonly standing: 'own' | 'before' | 'came-in' | 'gone' | null }
   }
   /**
    * Starts one of the `signInMethods` the account status declared. The renderer
@@ -2490,9 +2631,10 @@ export interface HostMethods {
     /**
      * Sentences for the notice. `warning`: why its worktree stays, or why it is not back. `went`: what went with its worktree. `running`: what
      * goes on unseen, which Stop ends, and `runs` what kind of thing that is. `aside`: where its folder stands, when it
-     * could not be put back.
+     * could not be put back. `worktree`: what was done with its own worktree, absent when it had none or this did nothing
+     * with it.
      */
-    result: { readonly warning?: string; readonly went?: string; readonly running?: string; readonly runs?: RunsUnseen; readonly aside?: string } | null
+    result: { readonly warning?: string; readonly went?: string; readonly running?: string; readonly runs?: RunsUnseen; readonly aside?: string; readonly worktree?: WorktreeFate } | null
   }
   /**
    * Archived conversations that still work, or whose background tasks or terminals still run something. Nothing else on
@@ -2505,7 +2647,26 @@ export interface HostMethods {
   /** Remove the desk's copy, or Undo during the body retention window. */
   'session/remove': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly removed: boolean }
-    result: { readonly undoUntil: number | null; readonly warning?: string }
+    /** `worktree`: it has one of its own, and `session/worktreeAfterRemove` says what becomes of it. */
+    result: { readonly undoUntil: number | null; readonly warning?: string; readonly worktree?: true }
+  }
+  /**
+   * What Remove leaves of a removed conversation's worktree, looked at now, within a few seconds. Asked after Remove has
+   * answered, so its Undo waits for nothing. Null when there is no worktree folder to speak of.
+   */
+  'session/worktreeAfterRemove': {
+    params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
+    result: WorktreeAfterRemove | null
+  }
+  /**
+   * What the desk can say of these worktrees without looking into them. `clean`: nothing was uncommitted when their last
+   * turn ended. The rest is where each stands now, from its HEAD: `branched`, on a branch; `detached`, on none, which
+   * archiving keeps; `tests`, a read-only Test checkout still at its commit, which archiving removes; `changed`, a Test
+   * checkout that has left it, which archiving keeps. One that is in none of these four could not be read.
+   */
+  'session/worktreeFacts': {
+    params: { readonly paths: readonly string[] }
+    result: { readonly clean: readonly string[]; readonly branched: readonly string[]; readonly detached: readonly string[]; readonly tests: readonly string[]; readonly changed: readonly string[] }
   }
   'session/worktreePreview': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }
@@ -2518,6 +2679,8 @@ export interface HostMethods {
       /** What only this folder has, by name: at most twenty of `ownCount`. */
       readonly own: readonly string[]
       readonly ownCount: number
+      /** The folders with only a test report in them. A discard moves them to the Trash. */
+      readonly reports?: readonly string[]
       /** Why it cannot be told what the folder holds. */
       readonly unread?: string
       /** `unread`, because another disk is mounted in the folder. */
@@ -2637,10 +2800,15 @@ export interface HostMethods {
     result: null
   }
   /**
-   * Where the turn's edits are committed and, on hosts that keep it, whether the desk undid them. `sha` is the
-   * commit that proves it, null while none of them is in one. `commits`, oldest first, is there whenever their files
-   * are the ones to list (`git/commit` answers those); without it only a merge proves the edits, or the host is older,
-   * and the turn's own edits are. `uncommitted` names the edited files the turn left uncommitted, or partly.
+   * Where the turn's edits are committed and, on hosts that keep it, whether the desk undid them. It is worked out
+   * once, when the turn and its background work have ended, and only read here; `session/turnCommitted` says when it
+   * is ready. `sha` is the commit that proves it, null while none of them is in one, and for a turn that ended before
+   * the desk kept this. `commits`, oldest first, is there whenever their files are the ones to list (`git/commit`
+   * answers those); without it only a merge proves the edits, or the host is older, and the turn's own edits are.
+   * `uncommitted` names the files the turn changed and left uncommitted, or partly: those its edit tool wrote, and
+   * those a command of it names, never ignored files or files outside the repository. `before` names committed files
+   * that already held changes when it began and were not this conversation's own work. Each is left out when there
+   * is none to prove.
    */
   'session/turnCommit': {
     params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly turnId: string }
@@ -2648,6 +2816,7 @@ export interface HostMethods {
       readonly sha: string | null
       readonly commits?: readonly string[]
       readonly uncommitted?: readonly string[]
+      readonly before?: readonly string[]
       readonly reverted?: boolean
     }
   }
@@ -2757,6 +2926,12 @@ export interface HostMethods {
       readonly sessionId: SessionId
       readonly input: readonly UserContent[]
       readonly sendAt?: number
+      /**
+       * Merge the worktree at `path` from `branch` into `base` once this message and all that waits before it are done, and
+       * what they left running. The host does it, once, and says how it went with `worktree/mergeAsked`. It is asked for
+       * with the message, so that nothing the person does after this press can come before it.
+       */
+      readonly merge?: { readonly path: string; readonly base: string; readonly branch: string }
       readonly afterDeny?: true
       readonly start?: FirstMessageId
     }
@@ -2803,6 +2978,7 @@ export interface HostMethods {
    * Sends one waiting message now, whatever is running. Idle, it goes first.
    * Mid-turn, a runtime that can be steered takes it into the running turn;
    * one that cannot has its turn stopped, and the message opens the next.
+   * While the queue is `delivering` it is refused (`QUEUE_DELIVERING`) and the message keeps its place.
    * An id that has already gone is not an error. `rev` as in `turn/queue/cancel`.
    */
   'turn/queue/now': {
@@ -2911,8 +3087,8 @@ export interface HostMethods {
       readonly decision: ApprovalDecision
       readonly reason?: string
     }
-    /** A stale answer was ignored. A delivered answer returns null unless its reason could not be queued. */
-    result: null | { readonly outcome: 'expired' | 'reasonUnsent' }
+    /** A stale answer was ignored. Its question may still be pending. A delivered answer returns null unless its reason could not be queued. */
+    result: null | { readonly outcome: 'expired'; readonly pending?: true } | { readonly outcome: 'reasonUnsent' }
   }
 
   /**
@@ -3126,6 +3302,24 @@ export interface HostMethods {
    * Every checkout of the repository `root` is in, refused for a repository
    * not opened here. A folder in no repository has none: an empty list.
    */
+  /**
+   * Whether a new chat can take the worktree made for its draft: still on the branch and commit it was made on, with no
+   * chat ever in it, readable, and holding only packages, build output, or what it held when its setup ended
+   * (`settled`). Nothing may be at work there but a terminal running `setup`, the setup command, which is taken with
+   * what it has written so far. `stateId` stands for what it holds now, and is null where that cannot be said.
+   */
+  'worktree/draftState': {
+    params: { readonly path: string; readonly branch: string; readonly head: string; readonly settled?: string; readonly setup?: string }
+    result: { readonly takeable: boolean; readonly stateId: string | null }
+  }
+  /**
+   * Removes a worktree made for a draft that has no use for it, with its branch, only when it holds nothing of its own.
+   * Otherwise it stays, and `kept` is one sentence that says where and why.
+   */
+  'worktree/draftDrop': {
+    params: { readonly path: string; readonly root: string; readonly branch: string; readonly head: string }
+    result: { readonly kept: string | null }
+  }
   'worktree/list': { params: { readonly root: string; readonly expectedFolder?: WorkspaceFolderBinding }; result: readonly Worktree[] }
   'worktree/create': {
     /** `base` wins; otherwise `fromDefault` uses the known default branch, or HEAD for a local repository without one. */
@@ -3222,6 +3416,14 @@ export interface HostMethods {
     params: { readonly path: string; readonly base?: string; readonly commit?: { readonly files: readonly string[]; readonly message: string }; readonly seen?: WorktreeMergeSeen }
     result: WorktreeMergeBack
   }
+  /** "Don't merge": one that is still to be made is called off, whatever it waits for. One Git is making already is made. */
+  'worktree/mergeCallOff': { params: { readonly path: string; readonly runtime: RuntimeId; readonly sessionId: SessionId }; result: null }
+  /**
+   * The person asks again for one that is `off` while its work is `on`: it waits as before, until that is over. One that waits already goes on waiting. Refused, and left as it was, where it could not be asked for ahead.
+   */
+  'worktree/mergeAskAgain': { params: { readonly path: string; readonly runtime: RuntimeId; readonly sessionId: SessionId }; result: null }
+  /** The person has seen how that merge went, or answered it otherwise: it is forgotten. One being made is left alone. */
+  'worktree/mergeAnswered': { params: { readonly path: string; readonly runtime: RuntimeId; readonly sessionId: SessionId }; result: null }
   /**
    * The branches conversations' own worktrees were cut on that no worktree
    * has checked out, in a repository opened here. A branch counts only when
@@ -3346,6 +3548,17 @@ export interface HostMethods {
   'team/messaging': { params: { readonly room: string; readonly enabled: boolean }; result: null }
   /** Releases one held message to its receiver now. */
   'team/deliver': { params: { readonly room: string; readonly entryId: string }; result: null }
+  /**
+   * The person asks for the review a Team without a Flow still owes: each
+   * member that reviews and has not read the newest commit is given its card
+   * for it, if it has none, and told. Refused when nothing waits to be read.
+   */
+  'team/ask-review': { params: { readonly room: string }; result: null }
+  /**
+   * The person tells whoever has not heard of the changes one card is to fix.
+   * Refused when they all have.
+   */
+  'team/tell-fix': { params: { readonly room: string; readonly card: number }; result: null }
   /** Per-conversation inbound control: accept · hold · refuse. */
   'team/inbound': {
     params: {
@@ -3437,8 +3650,8 @@ export interface HostMethods {
       /**
        * Sent by a client with a person there to answer: the dry run then asks
        * once, as an error carrying `confirm`, when a role's independence cannot
-       * be read. Lists the roles the person confirmed; the token carries them to
-       * the run. Absent, nobody is asked and the step decides, as before.
+       * be read. Lists the questions the person said yes to, by
+       * `FlowProblem.confirm.id`; the token carries them to the run. Absent, nobody is asked and the step decides, as before.
        */
       readonly independent?: readonly string[]
     }
@@ -3934,7 +4147,8 @@ export interface HostMethods {
   'walkthrough/cancel': { params: WalkthroughAddress & { readonly id: string }; result: WalkthroughView }
 
   'git/diff': {
-    params: { readonly root: string; readonly path?: string; readonly staged?: boolean }
+    /** `uncommitted`: against the last commit, what is staged included, so a file is there once. */
+    params: { readonly root: string; readonly path?: string; readonly staged?: boolean; readonly uncommitted?: boolean }
     result: { readonly diff: string }
   }
   /**
@@ -3968,6 +4182,12 @@ export interface HostMethods {
   'git/commitDiff': {
     params: { readonly root: string; readonly sha: string; readonly path: string }
     result: { readonly diff: string }
+  }
+  /** Each of these commits with its whole patch, in the order asked: the commits a card's figures count. At most `COUNTED_COMMITS`. */
+  'git/commitPatches': {
+    /** `merges`: a merge is read too, against the branch it was made on; without it, it has no patch. */
+    params: { readonly root: string; readonly shas: readonly string[]; readonly merges?: boolean }
+    result: { readonly commits: readonly { readonly sha: string; readonly subject: string; readonly diff: string }[] }
   }
   /** Creates a branch at a commit; with `checkout`, switches to it (refusing on a dirty tree). */
   'git/createBranch': {
@@ -4095,9 +4315,12 @@ export interface HostMethods {
     params: { readonly root: string; readonly ancestor: string; readonly descendant: string }
     result: { readonly ancestor: boolean }
   }
-  /** Compare two trees, optionally starting at their merge base when one exists. */
+  /**
+   * Compare two trees, optionally starting at their merge base when one exists. `without`, a commit, leaves out what
+   * came in from there since `from`; refused where that cannot be told apart.
+   */
   'git/diffRange': {
-    params: { readonly root: string; readonly from: string; readonly to: string; readonly fromMergeBase?: boolean }
+    params: { readonly root: string; readonly from: string; readonly to: string; readonly fromMergeBase?: boolean; readonly without?: string }
     result: { readonly diff: string }
   }
   /**
@@ -4491,6 +4714,24 @@ export interface HostMethods {
   'app/here': { params: Record<string, never>; result: Record<string, never> }
 
   /**
+   * Window only. An answer just came in the conversation `at` (`lead`, or `chat:<runtime>:<session>`) while the window
+   * shows it and somebody is at it, so their phones need no alert about it. `idleMs`: how long ago the window was last
+   * used, which must be since they last wrote there from a phone. No record is kept of it.
+   */
+  'app/looking': { params: { readonly at: string; readonly idleMs: number }; result: Record<string, never> }
+
+  /**
+   * Window only. Which window speaks over this connection, and which load of its page (`page`), or, with `leaving`,
+   * that it is closing or reloading. `taken` answers a second living page under one name, a duplicated tab's: it has to
+   * take a name of its own. `gone` answers which of the windows in `ask` are known to be gone for good, so that what
+   * they kept may be taken up: each to one asker. It is answered at once; ask again later for one not yet known.
+   */
+  'app/window': {
+    params: { readonly window: string; readonly page: string; readonly leaving?: true; readonly ask?: readonly string[] }
+    result: { readonly gone: readonly string[]; readonly taken?: true }
+  }
+
+  /**
    * The Chrome-like browsers installed on this machine, for the setting that
    * picks which one an agent's pages open in. Asked, not stored: somebody
    * installs Brave the week after they chose Chrome.
@@ -4678,6 +4919,8 @@ export interface ChatRootsSnapshot {
 export type FirstMessageId = string
 
 export type WireNotification =
+  /** The agent allocated the chat for this first message, before it appears as a live session. */
+  | { readonly method: 'session/startRecovery/linked'; readonly params: { readonly start: string; readonly runtime: RuntimeId; readonly sessionId: SessionId } }
   /** The window that was sending a first message has gone: the message waits for the person now. */
   | { readonly method: 'session/startRecovery/changed'; readonly params: Record<string, never> }
   | { readonly method: 'app/features/changed'; readonly params: DeskFeatureState }
@@ -4710,6 +4953,8 @@ export type WireNotification =
   | { readonly method: 'lead/changed'; readonly params: LeadChanged }
   | { method: 'storage/usageChanged'; params: StorageUsage }
   | { readonly method: 'seat/activity'; readonly params: SeatActivity }
+  /** A turn of a Team's Seat began or ended: what its record now says it ran on. The record alone, so a turn costs no Team read. */
+  | { readonly method: 'seat/ran'; readonly params: { readonly goal: GoalId; readonly seat: import('./evidence.js').SeatId; readonly ran: import('./seat-ran.js').SeatRan } }
   | { method: 'goal/changed'; params: { view: GoalView } }
   | { method: 'goal/activity'; params: { goal: GoalId; previous: import('./goal.js').GoalActivity; activity: import('./goal.js').GoalActivity; sentence: string } }
   /** Invalidation only, never a claim's body: reload the affected Goal's findings. */
@@ -4769,6 +5014,12 @@ export type WireNotification =
           readonly runtime: RuntimeId
           readonly sessionId: SessionId
           readonly tasks: readonly BackgroundTask[]
+        }[]
+        /** The merges asked for ahead of a turn's end, and how each stands: one can have been made while no window was open. */
+        readonly merges?: readonly {
+          readonly runtime: RuntimeId
+          readonly sessionId: SessionId
+          readonly merge: WorktreeMergeAsked
         }[]
         readonly runtimes: readonly RuntimeInfo[]
         /**
@@ -4966,6 +5217,10 @@ export type WireNotification =
       readonly method: 'session/worktreeKept'
       readonly params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly message: string; readonly aside?: string }
     }
+  /** Where a turn's work is in commits has been worked out: `session/turnCommit` answers it now. */
+  | { readonly method: 'session/turnCommitted'; readonly params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly turnId: string } }
+  /** A merge asked for ahead of a turn's end moved on; null once the person has answered it. */
+  | { readonly method: 'worktree/mergeAsked'; readonly params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly merge: WorktreeMergeAsked | null } }
   | {
       /**
        * A message an Agent sent the person (`team/notify` from a plugin tool),

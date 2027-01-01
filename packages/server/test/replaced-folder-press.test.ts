@@ -246,6 +246,9 @@ test('an ordinary open asks Git nothing about saved subfolders, and a press only
     }))
     return subfolders.filter(cwd => starts.some(argv => argv.includes(cwd) && argv.includes('--show-toplevel')))
   }
+  // A turn that ended looks for its own commits in its folder. That is over before the opens are measured.
+  const quiet = () => new Promise(resolve => setTimeout(resolve, 200)), until = Date.now() + 10_000
+  while ((await askedAbout(quiet)).length > 0) assert.ok(Date.now() < until, 'the finished turns still ask Git')
   assert.deepEqual(await askedAbout(() => press(chat)), [])
   await rm(subfolders[1]!, { recursive: true })
   await writeFile(join(chat.path, 'filler'), '')

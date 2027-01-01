@@ -5,7 +5,7 @@ import type { WorktreeMergeState } from '@harnessdesk/protocol'
 import { MergeBackCard } from '../components/MergeBackNotice'
 import { BranchIcon, DiffIcon } from '../components/Icons'
 import { Button, ChangeStats, Chip, CodeText, ComposerNoticeStack, ComposerShell, Text } from '../design'
-import { mergeBackPendingView, mergeBackView, type MergeBackBranches } from '../lib/merge-back'
+import { mergeBackCalledOffView, mergeBackPendingView, mergeBackView, type MergeBackBranches, type MergeBackSight } from '../lib/merge-back'
 import { useTheme } from '../state/theme'
 
 /**
@@ -68,8 +68,8 @@ const Conversation = ({ notice }: { notice: ReactNode }) => (
   </div>
 )
 
-const Card = ({ state, merged, error, branches }: { state: WorktreeMergeState; merged?: Parameters<typeof mergeBackView>[1]; error?: string; branches?: MergeBackBranches }) => {
-  const view = mergeBackView(state, merged, 'Retry the checkout call', '/work/worktrees/storefront-3f/checkout-retry', branches)
+const Card = ({ state, merged, error, branches, sight }: { state: WorktreeMergeState; merged?: Parameters<typeof mergeBackView>[1]; error?: string; branches?: MergeBackBranches; sight?: MergeBackSight }) => {
+  const view = mergeBackView(state, merged, 'Retry the checkout call', '/work/worktrees/storefront-3f/checkout-retry', branches, sight)
   return <Conversation notice={view ? <MergeBackCard view={view} onChoose={NOOP} {...(error ? { error } : {})} /> : null} />
 }
 
@@ -85,9 +85,13 @@ export const MERGE_BACK_FRAMES = [
   ['hooks', 'The work changes the hooks the merge would run', () => <Card state={{ ...STATE, ahead: 0, uncommitted: ['.husky/post-merge', 'src/api/retry.ts'], changesHooks: ['.husky/post-merge'] }} />],
   ['project-gone', 'The project was moved or deleted', () => <Card state={{ ...STATE, base: null, branch: null, ahead: 0, projectGone: '/work/storefront' }} />],
   ['ready', 'Committed, and main has moved', () => <Card state={{ ...STATE, behind: 1 }} />],
+  ['commits-unread', 'Committed, and what the commits change cannot be read', () => <Card sight="commits" state={{ ...STATE, ahead: 3 }} />],
+  ['folder-unread', 'The worktree does not answer', () => <Card sight="folder" state={STATE} />],
+  ['folder-gone', 'The worktree was deleted', () => <Card state={{ ...STATE, base: null, branch: null, ahead: 0, folderGone: true }} />],
   ['conflict', 'The merge stopped in the worktree', () => <Card state={{ ...STATE, merging: true, conflicts: ['src/api/checkout.ts'] }} />],
   ['resolved', 'Conflicts resolved, not committed', () => <Card state={{ ...STATE, merging: true, uncommitted: ['src/api/checkout.ts'], mergeMessage: "Merge branch 'main' into harnessdesk/checkout-retry" }} />],
-  ['pending', 'Handed to the agent: resolve, then merge', () => <Conversation notice={<MergeBackCard view={mergeBackPendingView(BASE)} busy onChoose={NOOP} />} />],
+  ['pending', 'Handed to the agent: resolve, then merge', () => <Conversation notice={<MergeBackCard view={mergeBackPendingView(BASE)} onChoose={NOOP} />} />],
+  ['called-off', 'A message called that merge off, and the agent works on', () => <Conversation notice={<MergeBackCard view={mergeBackCalledOffView({ path: '/work/worktrees/storefront-3f/checkout-retry', base: BASE, branch: BRANCH, phase: 'off', at: 0, reason: `Not merged into ${BASE}: you wrote since.`, work: 'on' })} onChoose={NOOP} />} />],
   ['merged', 'Merged into main', () => <Card state={{ ...STATE, ahead: 0 }} merged={{ kind: 'merged', base: BASE, commit: 'd4e5f6a7b8', root: '/code/storefront', upToDate: false, summary: '' }} />],
 ] as const
 

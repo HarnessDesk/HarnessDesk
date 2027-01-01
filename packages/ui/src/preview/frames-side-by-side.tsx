@@ -57,6 +57,7 @@ const SideBySideRoomFrame = ({
   expanded,
   comparison,
   browsers = false,
+  waiting = false,
   browserCount = count,
 }: {
   readonly id: string
@@ -64,10 +65,11 @@ const SideBySideRoomFrame = ({
   readonly count: 2 | 4
   readonly expanded?: boolean
   readonly comparison?: ComparisonScene
+  readonly waiting?: boolean
   readonly browsers?: boolean
   readonly browserCount?: 2 | 4
 }) => {
-  const store = useMemo(() => comparison ? comparisonVerdictStore(comparison) : sideBySideStore({ browsers }), [comparison, browsers])
+  const store = useMemo(() => comparison ? comparisonVerdictStore(comparison) : sideBySideStore({ browsers, waiting }), [comparison, browsers, waiting])
   const tiles = SIDE_BY_SIDE_KEYS.slice(0, count)
   const view = {
     kind: 'room' as const,
@@ -98,21 +100,28 @@ const SideBySideRoomFrame = ({
   )
 }
 
-export const SideBySideFrames = ({ comparisonOnly = false, scene }: { comparisonOnly?: boolean; scene?: ComparisonScene }) => (
-  <>
-    <PreviewShortcutBridge />
-    <div className="mt-4 grid grid-cols-1 gap-4">
-      {(scene ? [scene] : ['before', 'picked', 'person', 'no-pass'] as const).map(scene => <SideBySideRoomFrame key={scene} id={`comparison-${scene}`} title={`Comparison · ${scene}`} count={2} comparison={scene} />)}
-      {!comparisonOnly && <>
-      <SideBySideRoomFrame id="side-by-side-browsers" title="Room — Side by side · two live pages" count={2} browsers />
-      <SideBySideRoomFrame id="side-by-side-four-browsers" title="Room — Side by side · four tiles with live pages" count={4} browsers browserCount={2} />
-      <SideBySideRoomFrame id="side-by-side-two" title="Room — Side by side · two members" count={2} />
-      <SideBySideRoomFrame id="side-by-side-four" title="Room — Side by side · four members" count={4} />
-      <SideBySideRoomFrame id="side-by-side-expanded" title="Room — Side by side · expanded tile" count={4} expanded />
-      </>}
-    </div>
-  </>
-)
+export const SideBySideFrames = ({ comparisonOnly = false, scene }: { comparisonOnly?: boolean; scene?: ComparisonScene }) => {
+  const approval = new URLSearchParams(location.search).get('approval-dock')
+  if (!comparisonOnly && approval !== null) {
+    const count = approval === '4' ? 4 : 2
+    return <SideBySideRoomFrame id={count === 4 ? 'side-by-side-four' : 'side-by-side-two'} title="Room — Side by side · one member waiting for you" count={count} waiting />
+  }
+  return (
+    <>
+      <PreviewShortcutBridge />
+      <div className="mt-4 grid grid-cols-1 gap-4">
+        {(scene ? [scene] : ['before', 'picked', 'person', 'no-pass'] as const).map(scene => <SideBySideRoomFrame key={scene} id={`comparison-${scene}`} title={`Comparison · ${scene}`} count={2} comparison={scene} />)}
+        {!comparisonOnly && <>
+        <SideBySideRoomFrame id="side-by-side-browsers" title="Room — Side by side · two live pages" count={2} browsers />
+        <SideBySideRoomFrame id="side-by-side-four-browsers" title="Room — Side by side · four tiles with live pages" count={4} browsers browserCount={2} />
+        <SideBySideRoomFrame id="side-by-side-two" title="Room — Side by side · two members" count={2} />
+        <SideBySideRoomFrame id="side-by-side-four" title="Room — Side by side · four members" count={4} />
+        <SideBySideRoomFrame id="side-by-side-expanded" title="Room — Side by side · expanded tile" count={4} expanded />
+        </>}
+      </div>
+    </>
+  )
+}
 
 /** A dedicated synthetic surface keeps unrelated catalogue stories out of frame audits. */
 export const ComparisonVerdictPreview = () => {

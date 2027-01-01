@@ -95,6 +95,14 @@ const attachments = (over: Partial<NonNullable<FlowPreviewSeat['attachments']>> 
 const seatLines = (): readonly HTMLElement[] => [...container.querySelectorAll('[data-slot="row"]')]
   .filter((one): one is HTMLElement => one.querySelector('[data-role="meta"]')?.textContent?.startsWith('Skills:') ?? false)
 
+/* A seat's agent, model and effort are three lists in one panel, each named for what it chooses. */
+const list = (name: string) => document.querySelector<HTMLElement>(`[role="group"][aria-label="${name}"]`)
+const rows = (name: string) => [...list(name)!.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
+const words = (row: Element | undefined) => row?.querySelector('[data-menu-label]')?.textContent
+const picked = (name: string) => words(rows(name).find(row => row.getAttribute('aria-checked') === 'true'))
+const choose = (name: string, label: string) => act(async () => rows(name).find(row => words(row) === label)!.click())
+const unavailable = (row: Element) => row.getAttribute('aria-disabled') === 'true' || (row as HTMLButtonElement).disabled
+
 const renderTeam = async (flow: FlowPolicy, seats: readonly FlowPreviewSeat[], runtimes: ReturnType<typeof emptySnapshot>['runtimes'] = []) => {
   const theStore = store({ entries: [], source: () => '', preview: emptyPreview, runtimes })
   const preview = { ...emptyPreview(), seats }
@@ -225,10 +233,7 @@ it('edits the exact role policy from its local configuration and preserves autom
   const configure = container.querySelector<HTMLButtonElement>('[aria-label="Configure Writes"]')!
   await act(async () => configure.click())
   expect(onPolicy).not.toHaveBeenCalled()
-  const pick = async (label: string, words: string) => {
-    await act(async () => document.querySelector<HTMLButtonElement>(`[aria-label="${label} for Writes"]`)!.click())
-    await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(one => one.textContent === words)!.click())
-  }
+  const pick = (control: string, value: string) => choose(`${control} for Writes`, value)
   await pick('Model', 'Large model')
   expect(current.roles.find(role => role.id === 'writer')).toMatchObject({ seats: [{ runtime: 'gamma', model: 'large' }] })
   await pick('Effort', 'High')
@@ -259,8 +264,7 @@ it('adds an installed runtime from a seat that requires held access without seat
     roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy,
   }} /></StoreProvider>))
   await openConfiguration('Writes')
-  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Runtime for Writes"]')!.click())
-  const menu = document.querySelector('[role="menu"]')!
+  const menu = list('Runtime for Writes')!
   expect(menu.textContent).toContain('Seat access is checked after adding.')
   const offer = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(one => one.textContent?.startsWith('Add Delta'))!
   expect(offer.disabled || offer.getAttribute('aria-disabled') === 'true').toBe(false)
@@ -287,9 +291,9 @@ it('names what the agent starts with where the dry run holds nothing, and keeps 
   expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).toBe('Gamma · Sol 2 · Max')
   await openConfiguration('Writes')
   expect(document.querySelector('[aria-label="Writes configuration"]')?.textContent).toContain(note)
-  // Each picker names what its default is.
-  expect(document.querySelector('[aria-label="Model for Writes"]')?.textContent).toBe('Default · Sol 2')
-  expect(document.querySelector('[aria-label="Effort for Writes"]')?.textContent).toBe('Default · Max')
+  // Each list names what its default is.
+  expect(picked('Model for Writes')).toBe('Default · Sol 2')
+  expect(picked('Effort for Writes')).toBe('Default · Max')
 })
 
 it('does not take an effort the agent calls Default for the level it starts with', async () => {
@@ -305,7 +309,7 @@ it('does not take an effort the agent calls Default for the level it starts with
   }} /></StoreProvider>))
   expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).toBe('Gamma · Sol 2')
   await openConfiguration('Writes')
-  expect(document.querySelector('[aria-label="Effort for Writes"]')?.textContent).toBe('Default')
+  expect(picked('Effort for Writes')).toBe('Default')
 })
 
 it('lists one row called Default for a seat saved with the effort its agent calls Default', async () => {
@@ -322,10 +326,8 @@ it('lists one row called Default for a seat saved with the effort its agent call
     preview: { ...emptyPreview(), seats: [seat('writer', false)] }, roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy: () => {},
   }} /></StoreProvider>))
   await openConfiguration('Writes')
-  const effort = document.querySelector<HTMLButtonElement>('[aria-label="Effort for Writes"]')!
-  expect(effort.textContent).toBe('Default · Max')
-  await act(async () => effort.click())
-  expect([...document.querySelectorAll('[role="menuitemradio"]')].map(one => one.textContent)).toEqual(['Default · Max', 'Max'])
+  expect(picked('Effort for Writes')).toBe('Default · Max')
+  expect(rows('Effort for Writes').map(words)).toEqual(['Default · Max', 'Max'])
 })
 
 const held = (role: string, starts: { model: string; effort?: string }): FlowPreviewSeat => {
@@ -360,8 +362,8 @@ it('names what the dry run holds for a role nobody chose a model for, on one lin
   expect(effort!.className).toContain('shrink-0')
   // Nobody chose it: the row that picks nothing says where the value comes from, and never calls it Default.
   await openConfiguration('Writes')
-  expect(document.querySelector('[aria-label="Model for Writes"]')?.textContent).toBe(`As in new conversations · ${long}`)
-  expect(document.querySelector('[aria-label="Effort for Writes"]')?.textContent).toBe('As in new conversations · Medium')
+  expect(picked('Model for Writes')).toBe(`As in new conversations · ${long}`)
+  expect(picked('Effort for Writes')).toBe('As in new conversations · Medium')
   const menu = document.querySelector('[aria-label="Writes configuration"]')!.textContent
   expect(menu).not.toContain('Default')
   expect(menu).not.toContain('About the strongest.')
@@ -395,11 +397,8 @@ const afterwards = () => {
       preview: { ...emptyPreview(), seats: [writer] }, roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy,
     }} /></StoreProvider>))
   }
-  const row = (name: string) => document.querySelector(`[aria-label="${name} for Writes"]`)?.textContent
-  const pick = async (control: string, label: string) => {
-    await act(async () => document.querySelector<HTMLButtonElement>(`[aria-label="${control} for Writes"]`)!.click())
-    await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(one => one.textContent === label)!.click())
-  }
+  const row = (name: string) => picked(`${name} for Writes`)
+  const pick = (control: string, label: string) => choose(`${control} for Writes`, label)
   const seats = () => onPolicy.mock.lastCall?.[0].roles.find((role: FlowPolicy['roles'][number]) => role.id === 'writer').seats
   return { show, row, pick, seats }
 }
@@ -410,8 +409,7 @@ it('names what the dry run held on the row that goes back to it, after a choice 
   await openConfiguration('Writes')
   await show({ model: 'picked' })
   expect(row('Model')).toBe('Picked')
-  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Model for Writes"]')!.click())
-  expect(document.querySelector('[role="menuitemradio"]')?.textContent).toBe('As in new conversations · Usual')
+  expect(words(rows('Model for Writes')[0])).toBe('As in new conversations · Usual')
   // The chosen model stays if the effort goes back, so its effort row is the agent's own, as it will run.
   expect(row('Effort')).toBe('Default · High')
 
@@ -420,9 +418,8 @@ it('names what the dry run held on the row that goes back to it, after a choice 
   await pick('Effort', 'High')
   expect(seats()).toEqual([{ runtime: 'gamma', model: 'usual', effort: 'high' }])
   await show({ model: 'usual', effort: 'high' })
-  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Effort for Writes"]')!.click())
-  expect(document.querySelector('[role="menuitemradio"]')?.textContent).toBe('As in new conversations · Medium')
-  await act(async () => document.querySelector<HTMLElement>('[role="menuitemradio"]')!.click())
+  expect(words(rows('Effort for Writes')[0])).toBe('As in new conversations · Medium')
+  await act(async () => rows('Effort for Writes')[0]!.click())
   expect(seats()).toEqual([{ runtime: 'gamma' }])
 })
 
@@ -431,8 +428,7 @@ it('says Default after a choice where the dry run showed it holds nothing (#2979
   await show({}, null)
   await openConfiguration('Writes')
   await show({ model: 'picked' })
-  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Model for Writes"]')!.click())
-  expect(document.querySelector('[role="menuitemradio"]')?.textContent).toBe('Default · Picked')
+  expect(words(rows('Model for Writes')[0])).toBe('Default · Picked')
   expect(row('Effort')).toBe('Default · High')
 })
 
@@ -444,12 +440,11 @@ it.each([
   await show({}, { model: 'usual', effort: 'medium' })
   await openConfiguration('Writes')
   await show(spec)
-  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Model for Writes"]')!.click())
-  expect(document.querySelector('[role="menuitemradio"]')?.textContent).toBe('Default · Picked')
+  expect(words(rows('Model for Writes')[0])).toBe('Default · Picked')
   if (!('model' in spec)) {
     expect(row('Model')).toBe('Default · Picked')
     // The row that is already selected changes nothing, so what it says stays true.
-    await act(async () => document.querySelector<HTMLElement>('[role="menuitemradio"]')!.click())
+    await act(async () => rows('Model for Writes')[0]!.click())
     expect(seats()).toBeUndefined()
   }
 })
@@ -461,33 +456,26 @@ it('gives no name after a choice where the last read of the agent was late or fa
   // Picks moved, and the new read has not answered: that is not "nothing held".
   await show({})
   await show({ model: 'picked' })
-  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Model for Writes"]')!.click())
-  expect(document.querySelector('[role="menuitemradio"]')?.textContent).toBe('As in new conversations')
+  expect(words(rows('Model for Writes')[0])).toBe('As in new conversations')
 })
 
 it('names nothing where the choice was made before any dry run of the seat without one (#2979)', async () => {
   const { show } = afterwards()
   await show({ model: 'picked' })
   await openConfiguration('Writes')
-  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Model for Writes"]')!.click())
-  expect(document.querySelector('[role="menuitemradio"]')?.textContent).toBe('As in new conversations')
+  expect(words(rows('Model for Writes')[0])).toBe('As in new conversations')
 })
 
-it('wraps the held row in a closed picker rather than cutting the name off it (#2979)', async () => {
+it('shows the held row whole rather than cutting the name off it (#2979)', async () => {
   const theStore = store({ entries: [], source: () => '', preview: emptyPreview,
     runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' } } as never] })
   vi.mocked(theStore.modelsFor).mockResolvedValue([{ id: 'usual', displayName: 'Usual', hidden: false, supportsImages: false, reasoningLevels: [{ id: 'medium', label: 'Medium' }] }])
   await writes(theStore, held('writer', { model: 'usual', effort: 'medium' }))
   await openConfiguration('Writes')
   for (const name of ['Model for Writes', 'Effort for Writes']) {
-    const picker = document.querySelector<HTMLButtonElement>(`[aria-label="${name}"]`)!
-    // A sentence wraps; only a name is cut (the picker was too narrow for "… · Medium" on one line).
-    expect(picker.querySelector('[data-slot="text"]')!.className).not.toContain('truncate')
-    expect(picker.className).toContain('whitespace-normal')
+    // A sentence wraps; only a row named as a `name` gives way on one line.
+    expect(rows(name)[0]!.querySelector('[data-menu-name]')).toBeNull()
   }
-  // A plain name still keeps its one line.
-  const runtime = document.querySelector<HTMLButtonElement>('[aria-label="Runtime for Writes"]')!
-  expect(runtime.querySelector('[data-slot="text"]')!.className).toContain('truncate')
 })
 
 it('calls the default only what the agent starts with where an effort alone is not held (#2979)', async () => {
@@ -498,8 +486,8 @@ it('calls the default only what the agent starts with where an effort alone is n
   // The model alone is held: the desk cannot set this agent's effort, so the seat runs the agent's own.
   expect((await writes(theStore, held('writer', { model: 'usual' }))).textContent).toBe('Gamma · Usual')
   await openConfiguration('Writes')
-  expect(document.querySelector('[aria-label="Model for Writes"]')?.textContent).toBe('As in new conversations · Usual')
-  expect(document.querySelector('[aria-label="Effort for Writes"]')?.textContent).toBe('Default · Max')
+  expect(picked('Model for Writes')).toBe('As in new conversations · Usual')
+  expect(picked('Effort for Writes')).toBe('Default · Max')
 })
 
 it('keeps the model the button named when the person picks another effort (#2979)', async () => {
@@ -510,8 +498,7 @@ it('keeps the model the button named when the person picks another effort (#2979
   const onPolicy = vi.fn()
   await writes(theStore, held('writer', { model: 'usual', effort: 'medium' }), onPolicy)
   await openConfiguration('Writes')
-  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Effort for Writes"]')!.click())
-  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(one => one.textContent === 'High')!.click())
+  await choose('Effort for Writes', 'High')
   expect(onPolicy.mock.calls.at(-1)?.[0].roles.find((role: { id: string }) => role.id === 'writer').seats).toEqual([{ runtime: 'gamma', model: 'usual', effort: 'high' }])
 })
 
@@ -525,7 +512,7 @@ it.each([
   Object.assign(theStore, { startModelFor: vi.fn().mockResolvedValue(start) })
   expect((await writes(theStore, held('writer', { model: 'usual', effort: 'default' }))).textContent).toBe(closed)
   await openConfiguration('Writes')
-  expect(document.querySelector('[aria-label="Effort for Writes"]')?.textContent).toBe(row)
+  expect(picked('Effort for Writes')).toBe(row)
 })
 
 it('shows pinned model and effort from the automatic winner without making the role explicit', async () => {
@@ -547,8 +534,8 @@ it('shows pinned model and effort from the automatic winner without making the r
   // A Seat that names its model does not ask the agent what it starts with (#2524).
   expect(theStore.startModelFor).not.toHaveBeenCalled()
   await openConfiguration('Writes')
-  expect(document.querySelector('[aria-label="Model for Writes"]')?.textContent).toBe('Pinned model')
-  expect(document.querySelector('[aria-label="Effort for Writes"]')?.textContent).toBe('High')
+  expect(picked('Model for Writes')).toBe('Pinned model')
+  expect(picked('Effort for Writes')).toBe('High')
   expect(onPolicy).not.toHaveBeenCalled()
   expect(policy.roles.find(role => role.id === 'writer')).toMatchObject({ seats: [] })
 })
@@ -565,11 +552,8 @@ it('keeps a saved effort available to clear after a model stops offering effort 
     preview: { ...emptyPreview(), seats: [seat('writer', false)] }, roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy,
   }} /></StoreProvider>))
   await openConfiguration('Writes')
-  const effort = document.querySelector<HTMLButtonElement>('[aria-label="Effort for Writes"]')
-  expect(effort).not.toBeNull()
-  expect(effort?.textContent).toBe('retired')
-  await act(async () => effort!.click())
-  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(one => one.textContent === 'Default')!.click())
+  expect(picked('Effort for Writes')).toBe('retired')
+  await choose('Effort for Writes', 'Default')
   expect(onPolicy.mock.lastCall?.[0].roles.find((role: FlowPolicy['roles'][number]) => role.id === 'writer')).toMatchObject({ seats: [{ runtime: 'gamma', model: 'plain', effort: undefined }] })
 })
 
@@ -593,10 +577,7 @@ it('keeps a seat\'s effort across a model change when the new model offers it, a
   // The chip carries the effort, not only the runtime and model.
   expect(container.querySelector('[aria-label="Configure Writes"]')?.textContent).toContain('Gamma · One · Low')
   await openConfiguration('Writes')
-  const pick = async (control: string, label: string) => {
-    await act(async () => document.querySelector<HTMLButtonElement>(`[aria-label="${control} for Writes"]`)!.click())
-    await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(one => one.textContent === label)!.click())
-  }
+  const pick = (control: string, label: string) => choose(`${control} for Writes`, label)
   const fixer = () => onPolicy.mock.lastCall?.[0].roles.find((role: FlowPolicy['roles'][number]) => role.id === 'writer')
   await pick('Model', 'Two')
   expect(fixer()).toMatchObject({ seats: [{ runtime: 'gamma', model: 'two', effort: 'low' }] })
@@ -617,10 +598,11 @@ const openConfiguration = async (label: string): Promise<void> => {
   await act(async () => container.querySelector<HTMLButtonElement>(`[aria-label="Configure ${label}"]`)!.click())
 }
 
-it('gives the selected agent name a tooltip in the seat controls', async () => {
+it('keeps the selected agent name whole, on the trigger’s hover and in its list', async () => {
   await renderTeam(TEAM_START_POLICIES.comparison, [seat('judge', true)], [{ id: 'gamma', presentation: { name: 'Gamma' } } as never])
   await openConfiguration('Judge')
-  expect(document.querySelector<HTMLButtonElement>('button[aria-label="Runtime for Judge"]')?.title).toBe('Gamma')
+  expect(document.querySelector<HTMLButtonElement>('button[aria-label="Configure Judge"]')?.title).toContain('Gamma')
+  expect(rows('Runtime for Judge').map(words)).toContain('Gamma')
 })
 
 it('explains the same read-only refusal before and after a Judge is configured', async () => {
@@ -638,15 +620,14 @@ it('explains the same read-only refusal before and after a Judge is configured',
   await act(async () => paint())
   const choose = async () => {
     await openConfiguration('Judge')
-    await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Runtime for Judge"]')!.click())
-    const choices = [...document.body.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
+    const choices = rows('Runtime for Judge')
     const unavailable = choices.find(row => row.textContent?.includes('Delta'))!
     expect(unavailable.getAttribute('aria-disabled')).toBe('true')
     expect(unavailable.textContent).toContain('Cannot enforce read-only access')
     const unverified = choices.find(row => row.textContent?.includes('Epsilon'))!
     expect(unverified.getAttribute('aria-disabled')).toBe('true')
     expect(unverified.textContent).toContain('Read-only access could not be verified.')
-    return choices.find(row => row.textContent === 'Gamma')!
+    return choices.find(row => words(row) === 'Gamma')!
   }
   const eligible = await choose()
   expect(eligible.getAttribute('aria-disabled')).not.toBe('true')
@@ -672,7 +653,8 @@ it('shows what Automatic resolves to, or that no agent can run', async () => {
 
   const writes = container.querySelector<HTMLButtonElement>('button[aria-label="Configure Writes"]')!
   const reviews = container.querySelector<HTMLButtonElement>('button[aria-label="Configure Reviews"]')!
-  expect(writes.textContent).toBe('Codex')
+  // Nothing here can say which model Codex starts with.
+  await vi.waitFor(() => expect(writes.textContent).toBe('Codex · model not known'))
   expect(reviews.textContent).toBe('Nothing can run')
 })
 
@@ -717,11 +699,7 @@ it.each([false, true])('keeps the attempt check editable when empty, including a
   expect(container.textContent).toContain('Leave empty to let the judge read the attempts directly.')
   const judge = async () => {
     await openConfiguration('Judge')
-    const select = document.querySelector<HTMLButtonElement>('button[aria-label="Runtime for Judge"]')!
-    const name = current.roles.some(role => role.id === 'judge') ? 'You' : 'Gamma'
-    await act(async () => select.click())
-    const choice = [...document.body.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(one => one.textContent === name)!
-    await act(async () => choice.click())
+    await choose('Runtime for Judge', current.roles.some(role => role.id === 'judge') ? 'You' : 'Gamma')
   }
   await judge()
   expect(current.rules.find(rule => rule.id === 'to-person')).toMatchObject({ on: 'competitor', then: { role: 'referee' } })
@@ -769,11 +747,7 @@ it('keeps a saved custom check’s success and incoming guards through clearing,
   })
   const toggle = async () => {
     await openConfiguration('Judge')
-    const select = document.querySelector<HTMLButtonElement>('button[aria-label="Runtime for Judge"]')!
-    const name = current.roles.some(role => role.id === 'judge') ? 'You' : 'Gamma'
-    await act(async () => select.click())
-    const choice = [...document.body.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(one => one.textContent === name)!
-    await act(async () => choice.click())
+    await choose('Runtime for Judge', current.roles.some(role => role.id === 'judge') ? 'You' : 'Gamma')
   }
   type('')
   await toggle()
@@ -865,24 +839,24 @@ it('previews the recorded source and inputs without reading the current catalogu
 // #2316: an unreadable provider is never independent on its own, so the dry run asks once,
 // and the answer goes with the next dry run (and its token), never with the start request.
 it('asks once whether to treat a reviewer as independent, and the answer goes with the dry run', async () => {
-  const question = 'Does the agent on the reviewer step run a model from a different company than the agent on the writer step? The reviewer step catches what the writer step missed, and a model from the same company tends to miss the same things. The agent on the writer step can run another company’s model, so which one can’t be read here. If you know they differ, say so; if not, choose a different agent for the reviewer step. The Team starts once you answer.'
+  const question = 'Does the agent on the reviewer step use a different company’s model from the agent on the writer step here?'
   const theStore = store({ entries: [], source: () => '', preview: (_source, options) => options?.independent?.includes('reviewer')
-    ? { ...emptyPreview(), problems: [{ level: 'warning', at: 'roles.reviewer', text: 'You said the agent on the reviewer step runs a model from a different company than the agent on the writer step. They count as independent on your word, because which company runs each model can’t be told here.' }] }
-    : { ...emptyPreview(), token: null, problems: [{ level: 'error', at: 'roles.reviewer', text: question, confirm: { kind: 'independent', role: 'reviewer' } }] } })
+    ? { ...emptyPreview(), problems: [{ level: 'warning', at: 'roles.reviewer', text: 'You said the agent on the reviewer step uses a different company’s model from the agent on the writer step here.' }] }
+    : { ...emptyPreview(), token: null, problems: [{ level: 'error', at: 'roles.reviewer', text: question, confirm: { kind: 'independent', role: 'reviewer', id: 'reviewer' } }] } })
   const initial = { source: 'saved', vars: {}, seats: {}, attended: true }
   const change = vi.fn()
   await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" initial={initial} onChange={change} /></StoreProvider>))
   expect(container.textContent).toContain(question)
   expect(change).toHaveBeenLastCalledWith(null)
-  const answer = [...container.querySelectorAll('button')].find(one => one.textContent === 'Yes, a different kind')!
+  const answer = [...container.querySelectorAll('button')].find(one => one.textContent === 'Yes')!
   // Both answers are offered, and neither looks like the only way on (blind test round 18, G10).
-  const no = [...container.querySelectorAll('button')].find(one => one.textContent === 'No, the same kind')!
+  const no = [...container.querySelectorAll('button')].find(one => one.textContent === 'No')!
   expect(no).toBeTruthy()
   expect(no.className).toBe(answer.className)
   await act(async () => answer.click())
   expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', {}, { seats: {}, attended: true, independent: ['reviewer'] })
   expect(container.textContent).not.toContain(question)
-  expect(container.textContent).toContain('You said the agent on the reviewer step runs a model from a different company than the agent on the writer step')
+  expect(container.textContent).toContain('You said the agent on the reviewer step uses a different company’s model from the agent on the writer step here.')
   expect(change).toHaveBeenLastCalledWith({ source: 'saved', vars: {}, token: 't', seats: {}, attended: true })
 })
 
@@ -924,7 +898,7 @@ it('edits and resets one Seat slot while preserving every other Seat and role', 
   const preview = { ...dry, compiled: compiled({ flow: { version: 2, name: 'Review', inputs: [],
     roles: [{ id: 'reviewer', kind: 'agent', uses: ['reviewer'], seats: [first, second], isolate: false, grant: 'read', independentOf: [] }],
     rules: [], seed: { role: 'reviewer', title: 'Review' }, messaging: 'board-only', wait: 240 } }), seats: [slot(0), slot(1)] }
-  const theStore = store({ entries: [], source: () => '', preview: () => preview })
+  const theStore = store({ entries: [], source: () => '', preview: () => preview, runtimes: [{ id: 'alpha', presentation: { name: 'Alpha' }, capabilities: {}, ceilings: { read: {} } }] as never })
   theStore.previewFlow = vi.fn(async (_root, _source, _vars, options) => ({ ...preview, seats: preview.seats.map(seat => {
     const chosen = options?.seats?.reviewer?.[seat.index]
     return chosen ? { ...seat, plan: { ...seat.plan, winner: 0, candidates: seat.plan.candidates.filter(candidate => JSON.stringify(candidate.seat) === JSON.stringify(chosen)) } } : seat
@@ -932,20 +906,23 @@ it('edits and resets one Seat slot while preserving every other Seat and role', 
   const change = vi.fn()
   const initial = { source: 'saved', vars: {}, seats: { writer: [{ runtime: 'writer' }] }, attended: true }
   await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" initial={initial} onChange={change} /></StoreProvider>))
-  expect(container.querySelectorAll('select')).toHaveLength(2)
-  const controls = () => [...container.querySelectorAll('select')]
-  const chooseSlot = async (index: number, value: string) => act(async () => {
-    const control = controls()[index]!
-    control.value = value; control.dispatchEvent(new Event('change', { bubbles: true }))
-  })
-  await chooseSlot(0, JSON.stringify(changed))
+  // Two seats on one step keep their numbers.
+  for (const name of ['Reviews 1', 'Reviews 2']) expect(container.querySelector(`[aria-label="Configure ${name}"]`)).not.toBeNull()
+  const automatic = async (slot: number) => {
+    await openConfiguration(`Reviews ${slot}`)
+    await act(async () => rows(`Runtime for Reviews ${slot}`)[0]!.click())
+  }
+  await openConfiguration('Reviews 1')
+  await choose('This step’s own choices for Reviews 1', 'Choice 2')
   expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', {}, { seats: { ...initial.seats, reviewer: [changed, second] }, attended: true, independent: [] })
   expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ seats: { ...initial.seats, reviewer: [changed, second] } }))
-  expect([...controls()[0]!.options].map(option => option.value)).toContain(JSON.stringify(first))
-  await chooseSlot(1, JSON.stringify(first))
-  await chooseSlot(0, '')
+  // The other choices the step's file offers stay after one of them is taken.
+  expect(rows('This step’s own choices for Reviews 1').map(words)).toEqual(['Choice 1', 'Choice 2'])
+  await openConfiguration('Reviews 2')
+  await choose('Runtime for Reviews 2', 'Alpha')
+  await automatic(1)
   expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', {}, { seats: { ...initial.seats, reviewer: [first, first] }, attended: true, independent: [] })
-  await chooseSlot(1, '')
+  await automatic(2)
   expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', {}, { seats: initial.seats, attended: true, independent: [] })
 })
 
@@ -1039,7 +1016,7 @@ it('renders provider warnings, held-ceiling refusals, and additional provider re
       ],
     } as SeatPlan,
   }
-  const warning = 'You said the agent on the reviewer step runs a model from a different company than the agent on the writer step. They count as independent on your word, because which company runs each model can’t be told here.'
+  const warning = 'You said the agent on the reviewer step uses a different company’s model from the agent on the writer step here.'
   const preview: FlowPreview = { ...emptyPreview(), seats: [reviewer], problems: [{ level: 'warning', at: 'roles.reviewer', text: warning }] }
   const theStore = store({
     entries: [ENTRY('fix')], agents: [AGENT('reviewer', 'Reviewer')],
@@ -1539,11 +1516,13 @@ it('changing a recorded seat preference invalidates consent until that exact cho
     ] } }] }
   let resolve!: (value: FlowPreview) => void
   let calls = 0
-  const theStore = store({ entries: [], source: () => 'unused', preview: () => ++calls === 1 ? first : new Promise<FlowPreview>(done => { resolve = done }) })
+  const theStore = store({ entries: [], source: () => 'unused', preview: () => ++calls === 1 ? first : new Promise<FlowPreview>(done => { resolve = done }),
+    runtimes: [{ id: 'beta', presentation: { name: 'Beta' }, capabilities: {}, ceilings: { edit: {} } }] as never })
   const change = vi.fn()
   const initial = { source: 'saved', vars: {} }
   await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" initial={initial} onChange={change} /></StoreProvider>))
-  await select(JSON.stringify({ runtime: 'beta' }))
+  await openConfiguration('Writer')
+  await choose('Runtime for Writer', 'Beta')
   expect(change).toHaveBeenLastCalledWith(null)
   expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', {}, { seats: { writer: [{ runtime: 'beta' }] }, attended: undefined, independent: [] })
   await act(async () => resolve({ ...first, token: 'second' }))
@@ -1745,11 +1724,10 @@ it('marks in the Runtime menu an agent that cannot be held to the access its sea
     roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy: () => {},
   }} /></StoreProvider>))
   await openConfiguration('Writes')
-  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Runtime for Writes"]')!.click())
-  const items = [...document.body.querySelectorAll('[role="menu"] [role="menuitem"], [role="menu"] [role="menuitemradio"]')]
+  const items = rows('Runtime for Writes')
   const delta = items.find(item => item.textContent?.includes('Delta'))!
   expect(delta.textContent).toContain('Can’t write here: HarnessDesk can’t keep its changes inside this project')
-  expect(delta.getAttribute('aria-disabled') === 'true' || (delta as HTMLButtonElement).disabled).toBe(true)
+  expect(unavailable(delta)).toBe(true)
   const gamma = items.find(item => item.textContent?.includes('Gamma') && !item.textContent.includes('Automatic'))!
   expect(gamma.textContent).not.toContain('Can’t write here')
   // Known not to be installed, so it says that rather than that its access could not be checked.
@@ -1771,13 +1749,12 @@ it.each([false, true])('keeps an unchecked runtime disabled until it declares th
     flow: policy, template: policy, preview: { ...emptyPreview(), seats: [writer] },
     roster: new Map(), vars: {}, onVar: () => {}, onReadingChange: () => {}, onPolicy: () => {},
   }} /></StoreProvider>))
-  await openConfiguration('Writes')
   expect(theStore.readDeclarations).not.toHaveBeenCalledWith('epsilon')
-  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Runtime for Writes"]')!.click())
+  await openConfiguration('Writes')
   expect(theStore.readDeclarations).toHaveBeenCalledWith('epsilon')
-  const epsilon = () => [...document.body.querySelectorAll('[role="menu"] [role="menuitem"], [role="menu"] [role="menuitemradio"]')].find(item => item.textContent?.includes('Epsilon'))!
+  const epsilon = () => rows('Runtime for Writes').find(item => item.textContent?.includes('Epsilon'))!
   expect(epsilon().textContent).toContain('Checking…')
-  expect(epsilon().getAttribute('aria-disabled') === 'true' || (epsilon() as HTMLButtonElement).disabled).toBe(true)
+  expect(unavailable(epsilon())).toBe(true)
   if (declared) {
     const snapshot = theStore.getSnapshot()
     Object.assign(snapshot, { runtimes: snapshot.runtimes.map(runtime => runtime.id === 'epsilon'
@@ -1786,7 +1763,7 @@ it.each([false, true])('keeps an unchecked runtime disabled until it declares th
   }
   await act(async () => answer())
   expect(epsilon().textContent).not.toContain('Checking…')
-  expect(epsilon().getAttribute('aria-disabled') === 'true' || (epsilon() as HTMLButtonElement).disabled).toBe(!declared)
+  expect(unavailable(epsilon())).toBe(!declared)
   if (!declared) expect(epsilon().textContent).toContain('Access could not be verified.')
 })
 
@@ -1809,24 +1786,13 @@ it('loads the automatic runtime models and offers menu choices before an agent i
   expect(theStore.modelsFor).toHaveBeenCalledWith('gamma')
   expect(container.querySelector('[data-slot="flow-graph"]')?.previousElementSibling?.getAttribute('data-testid')).toBe('seat-validation')
   await openConfiguration('Writes')
-  for (const label of ['Runtime', 'Model', 'Effort']) {
-    const trigger = document.querySelector<HTMLButtonElement>(`button[aria-label="${label} for Writes"]`)!
-    expect(trigger).not.toBeNull()
-    expect(trigger.disabled).toBe(false)
-    await act(async () => trigger.click())
-    const menu = document.body.querySelector('[role="menu"]')!
-    expect(menu).not.toBeNull()
-    if (label === 'Model') {
-      expect([...menu.querySelectorAll('[data-menu-label]')].filter(label => label.textContent === 'Large model')).toHaveLength(1)
-      const matching = [...menu.querySelectorAll('[role="menuitemradio"]')].filter(row => row.querySelector('[data-menu-label]')?.textContent === 'Small model')
-      expect(matching.map(row => row.querySelector('[data-menu-hint]')?.textContent)).toEqual(['small-latest', 'small-versioned'])
-    }
-    if (label === 'Effort') expect(menu.textContent).toContain('High')
-    await act(async () => menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
-    expect(document.body.querySelector('[role="menu"]')).toBeNull()
-    expect(document.querySelector('[aria-label="Writes configuration"]')).not.toBeNull()
-  }
-  await act(async () => document.querySelector('[aria-label="Writes configuration"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+  // The one press that opened the panel shows all three lists: nothing in it has to be opened again.
+  for (const label of ['Runtime', 'Model', 'Effort']) expect(rows(`${label} for Writes`).some(row => !unavailable(row))).toBe(true)
+  expect(rows('Model for Writes').filter(row => words(row) === 'Large model')).toHaveLength(1)
+  const matching = rows('Model for Writes').filter(row => words(row) === 'Small model')
+  expect(matching.map(row => row.querySelector('[data-menu-hint]')?.textContent)).toEqual(['small-latest', 'small-versioned'])
+  expect(list('Effort for Writes')!.textContent).toContain('High')
+  await act(async () => rows('Model for Writes')[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
   expect(document.querySelector('[aria-label="Writes configuration"]')).toBeNull()
   expect(document.activeElement).toBe(container.querySelector('[aria-label="Configure Writes"]'))
 })
@@ -1837,20 +1803,20 @@ it('confirms each unreadable role separately and resets consent when the source 
   const theStore = store({ entries: [], source: () => '', preview: (_source, options) => {
     const pending = roles.filter(role => !options?.independent?.includes(role))
     return { ...emptyPreview(), token: pending.length ? null : 'confirmed', problems: pending.map(role => ({
-      level: 'error' as const, at: `roles.${role}`, text: `Treat ${role} as independent?`, confirm: { kind: 'independent' as const, role },
+      level: 'error' as const, at: `roles.${role}`, text: `Treat ${role} as independent?`, confirm: { kind: 'independent' as const, role, id: role },
     })) }
   } })
   const change = vi.fn()
   const initial = { source: 'saved', vars: {}, seats: {}, attended: true }
   const render = async (value = initial) => act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" initial={value} onChange={change} /></StoreProvider>))
-  const buttons = () => [...container.querySelectorAll<HTMLButtonElement>('button')].filter(one => one.title.startsWith('Vouch that '))
+  const buttons = () => [...container.querySelectorAll<HTMLButtonElement>('button')].filter(one => one.textContent?.endsWith(': Yes') || one.textContent === 'Yes')
   await render()
   expect(buttons()).toHaveLength(2)
-  await act(async () => buttons().find(one => one.textContent === 'Reviewer uses another company’s model')!.click())
+  await act(async () => buttons().find(one => one.textContent === 'Reviewer: Yes')!.click())
   expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', {}, expect.objectContaining({ independent: ['reviewer'] }))
   expect(change).toHaveBeenLastCalledWith(null)
   expect(buttons()).toHaveLength(1)
-  expect(buttons()[0]!.title).toContain('auditor')
+  expect(container.textContent).toContain('Treat auditor as independent?')
   await act(async () => buttons()[0]!.click())
   expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ token: 'confirmed' }))
   await render({ ...initial })
@@ -1866,15 +1832,53 @@ it('confirms each unreadable role separately and resets consent when the source 
 it('keeps the first confirmation after choosing a Flow with no input fields', async () => {
   const theStore = store({ entries: [ENTRY('review')], source: () => 'source', preview: (_source, options) => options?.independent?.includes('reviewer')
     ? emptyPreview()
-    : { ...emptyPreview(), token: null, problems: [{ level: 'error', at: 'roles.reviewer', text: 'Treat reviewer as independent?', confirm: { kind: 'independent', role: 'reviewer' } }] } })
+    : { ...emptyPreview(), token: null, problems: [{ level: 'error', at: 'roles.reviewer', text: 'Treat reviewer as independent?', confirm: { kind: 'independent', role: 'reviewer', id: 'reviewer' } }] } })
   const change = vi.fn()
   await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={change} /></StoreProvider>))
   const select = container.querySelector<HTMLSelectElement>('select[aria-label="Flow"]')!
   await act(async () => { select.value = 'review'; select.dispatchEvent(new Event('change', { bubbles: true })) })
-  const answer = [...container.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Yes, a different kind')!
+  const answer = [...container.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Yes')!
   await act(async () => answer.click())
   expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'source', {}, { independent: ['reviewer'] })
   expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ token: 't' }))
+})
+
+// The desk keeps the answer for the two agents, so the dry run after it is asked for nothing more, and a kept answer can be changed.
+it('keeps an answer about two agents on the desk and offers to change it', async () => {
+  const pair = ['beta', 'alpha'] as const, setup = 'as both are set up'
+  let said: boolean | null = null
+  const theStore = Object.assign(store({ entries: [], source: () => '', preview: () => said === null
+    ? { ...emptyPreview(), token: null, problems: [{ level: 'error', at: 'roles.reviewer', text: 'Does Beta use a different company’s model from Alpha here?', confirm: { kind: 'independent', role: 'reviewer', id: 'reviewer', pair, setup } }] }
+    : { ...emptyPreview(), ...(said ? {} : { token: null }), problems: [{ level: 'warning', at: 'roles.reviewer', text: said ? 'You said Beta uses it.' : 'You said Beta doesn’t use it.', confirm: { kind: 'independent', role: 'reviewer', id: 'reviewer', pair, setup, said } }] } }),
+  { sayIndependent: vi.fn(async (_pair: readonly [string, string], _setup: string, different: boolean) => { said = different; return true }) })
+  const press = async (name: string) => act(async () => [...container.querySelectorAll('button')].find(one => one.textContent === name)!.click())
+  await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" initial={{ source: 'saved', vars: {}, seats: {}, attended: true }} onChange={vi.fn()} /></StoreProvider>))
+  await press('Yes')
+  expect(theStore.sayIndependent).toHaveBeenLastCalledWith(pair, setup, true)
+  expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', {}, { seats: {}, attended: true, independent: [] })
+  expect(container.textContent).toContain('You said Beta uses it.')
+  expect(container.textContent).not.toContain('One question before it starts')
+  await press('Change to No')
+  expect(theStore.sayIndependent).toHaveBeenLastCalledWith(pair, setup, false)
+  expect(container.textContent).toContain('You said Beta doesn’t use it.')
+  await press('Change to Yes')
+  expect(theStore.sayIndependent).toHaveBeenLastCalledWith(pair, setup, true)
+})
+
+// The save outlives the form: what comes back to a closed one is nobody's question any more.
+it('a form closed while an answer is being saved checks nothing afterwards', async () => {
+  let saved!: () => void
+  const theStore = Object.assign(store({ entries: [], source: () => '', preview: () => ({ ...emptyPreview(), token: null,
+    problems: [{ level: 'error', at: 'roles.reviewer', text: 'Does Beta use a different company’s model from Alpha here?', confirm: { kind: 'independent', role: 'reviewer', id: 'reviewer', pair: ['beta', 'alpha'], setup: 'now' } }] }) }),
+  { sayIndependent: vi.fn(() => new Promise<boolean>(resolve => { saved = () => resolve(true) })) })
+  const change = vi.fn()
+  await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" initial={{ source: 'saved', vars: {}, seats: {}, attended: true }} onChange={change} /></StoreProvider>))
+  await act(async () => [...container.querySelectorAll('button')].find(one => one.textContent === 'Yes')!.click())
+  await act(async () => root.render(null))
+  const asked = vi.mocked(theStore.previewFlow).mock.calls.length, told = change.mock.calls.length
+  await act(async () => saved())
+  expect(theStore.previewFlow).toHaveBeenCalledTimes(asked)
+  expect(change).toHaveBeenCalledTimes(told)
 })
 
 // Blind test round 18, G10: No is the other way on the question offers. It vouches for nothing, takes focus to that
@@ -1882,20 +1886,20 @@ it('keeps the first confirmation after choosing a Flow with no input fields', as
 it('No moves to the step’s agent and vouches for nothing', async () => {
   const onAnswer = vi.fn()
   await act(async () => root.render(<>
-    <IndependentAnswers roles={['reviewer']} onAnswer={onAnswer} />
+    <IndependentAnswers asks={[{ kind: 'independent', role: 'reviewer', id: 'reviewer' }]} onAnswer={onAnswer} />
     <button type="button" data-flow-role="writer">Configure Writes</button>
     <button type="button" data-flow-role="reviewer">Configure Reviews</button>
   </>))
-  const no = [...container.querySelectorAll('button')].find(one => one.textContent === 'No, the same kind')!
+  const no = [...container.querySelectorAll('button')].find(one => one.textContent === 'No')!
   await act(async () => no.click())
-  expect(onAnswer).not.toHaveBeenCalled()
+  expect(onAnswer).toHaveBeenCalledExactlyOnceWith({ kind: 'independent', role: 'reviewer', id: 'reviewer' }, false)
   expect(document.activeElement?.textContent).toBe('Configure Reviews')
 })
 
 it('with two steps to answer, each has its own Yes and No', async () => {
-  await act(async () => root.render(<IndependentAnswers roles={['reviewer', 'judge']} onAnswer={() => {}} />))
+  await act(async () => root.render(<IndependentAnswers asks={[{ kind: 'independent', role: 'reviewer', id: 'reviewer' }, { kind: 'independent', role: 'judge', id: 'judge' }]} onAnswer={() => {}} />))
   expect([...container.querySelectorAll('button')].map(one => one.textContent)).toEqual([
-    'Reviewer uses another company’s model', 'Reviewer uses the same company’s model', 'Judge uses another company’s model', 'Judge uses the same company’s model'])
+    'Reviewer: Yes', 'Reviewer: No', 'Judge: Yes', 'Judge: No'])
 })
 
 // Tester, 2026-12-11: a folder refusal and the reviewer question shared one red box, the answers beside both.
@@ -1903,7 +1907,7 @@ it('draws a refusal and the independence question as two boxes, the answers only
   const refusal = 'This folder became a Git project after you opened it. Open the folder again, then preview again.'
   const theStore = store({ entries: [ENTRY('review')], source: () => 'source', preview: () => ({ ...emptyPreview(), token: null, problems: [
     { level: 'error', at: 'project', text: refusal },
-    { level: 'error', at: 'roles.reviewer', text: 'Treat reviewer as independent?', confirm: { kind: 'independent', role: 'reviewer' } },
+    { level: 'error', at: 'roles.reviewer', text: 'Treat reviewer as independent?', confirm: { kind: 'independent', role: 'reviewer', id: 'reviewer' } },
   ] }) })
   await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" onChange={vi.fn()} /></StoreProvider>))
   const select = container.querySelector<HTMLSelectElement>('select[aria-label="Flow"]')!
@@ -1915,7 +1919,7 @@ it('draws a refusal and the independence question as two boxes, the answers only
   expect(red.textContent).toContain(refusal)
   expect(red.textContent).not.toContain('Treat reviewer as independent?')
   expect(red.querySelector('button')).toBeNull()
-  expect(question.textContent).toContain('Yes, a different kind')
+  expect([...question.querySelectorAll('button')].map(one => one.textContent)).toEqual(['Yes', 'No'])
 })
 
 it('shows complete escaped plugin input and what happens without consent', () => {
@@ -1924,7 +1928,7 @@ it('shows complete escaped plugin input and what happens without consent', () =>
   const value = 'a'.repeat(700) + '\u202eend'
   act(() => root.render(<FlowPreviewReport flow={flow} roster={new Map()} warnings={[]} preview={{ ...preview, compiled: compiled({ flow }), hostSteps: [{ kind: 'consent', role: 'ask', plugin: 'demo', version: '1', available: true, target: 'post', description: 'Send file', timeout: 40, input: { value }, unresolved: [] }] }} />))
   expect(container.textContent).toContain('No answer stops the Run')
-  expect(container.textContent).toContain('a'.repeat(700) + '\\u202eend')
+  expect(container.textContent).toContain('a'.repeat(700) + '‹U+202E›end')
 })
 
 it('lets who sits be chosen on a plugin Flow while its steps stay read-only', async () => {
@@ -1955,4 +1959,77 @@ it.each([
   expect(container.textContent).toContain(message)
   if (mode === 'act') expect(container.textContent).toContain('2026')
   if (mode !== 'ask') expect(container.textContent).not.toContain('No answer stops the Run')
+})
+
+/* --- Run again seats ------------------------------------------------------ */
+
+const runAgain = async (initial: { source: string; vars: Record<string, string>; seats?: Record<string, { runtime: string }[]> }) => {
+  const first: FlowPreview = { ...emptyPreview(), seats: [{ role: 'writer', index: 0, agent: 'builder', isolate: false, reviews: false,
+    plan: { id: 'builder', from: 'prefer', winner: 0, blocked: null, ceiling: { level: 'edit', hold: 'held' }, candidates: [
+      candidate({ state: 'taken', label: 'Alpha', runtimeName: 'Alpha', seat: { runtime: 'alpha' }, reason: null, fix: null }),
+    ] } }] }
+  const runtimes = [['alpha', 'Alpha'], ['beta', 'Beta']].map(([id, name]) => ({ id, presentation: { name }, capabilities: {}, ceilings: { edit: {} } })) as never
+  const theStore = store({ entries: [], source: () => 'unused', preview: () => first, runtimes })
+  theStore.modelsFor = vi.fn().mockResolvedValue([{ id: 'small', displayName: 'Small model', hidden: false, isDefault: true, supportsImages: false, reasoningLevels: [] }])
+  const change = vi.fn()
+  await act(async () => root.render(<StoreProvider store={theStore}><FlowStart root="/repo" initial={initial} onChange={change} /></StoreProvider>))
+  return { theStore, change }
+}
+const seatIn = (group: string, label: string) => [...document.querySelectorAll<HTMLButtonElement>(`[role="group"][aria-label="${group}"] [role="menuitemradio"]`)]
+  .find(one => one.querySelector('[data-menu-label]')?.textContent === label)!
+
+it('Run again names what Automatic takes, and opens agent, model and effort in one press', async () => {
+  const { theStore } = await runAgain({ source: 'saved', vars: {} })
+  const trigger = () => container.querySelector<HTMLButtonElement>('[aria-label="Configure Writer"]')!
+  expect(trigger().textContent).toBe('Automatic: Alpha · Small model')
+  await act(async () => trigger().click())
+  expect(seatIn('Runtime for Writer', 'Automatic: Alpha · Small model')).toBeDefined()
+  expect(seatIn('Model for Writer', 'Default · Small model')).toBeDefined()
+  await act(async () => seatIn('Runtime for Writer', 'Beta').click())
+  expect(theStore.previewFlow).toHaveBeenLastCalledWith('/repo', 'saved', {}, { seats: { writer: [{ runtime: 'beta' }] }, attended: undefined, independent: [] })
+  // Automatic still says what it takes after another agent is chosen.
+  expect(seatIn('Runtime for Writer', 'Automatic: Alpha · Small model')).toBeDefined()
+})
+
+it('Run again says why Automatic is not known for a step saved with a choice of its own', async () => {
+  await runAgain({ source: 'saved', vars: {}, seats: { writer: [{ runtime: 'beta' }] } })
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Configure Writer"]')!.click())
+  expect(seatIn('Runtime for Writer', 'Automatic: not known')).toBeDefined()
+  expect(container.textContent).toContain('This Run was saved with its own choice here')
+})
+
+it('leaves the arrow keys to the instructions select beside the lists', async () => {
+  await renderTeam(TEAM_START_POLICIES['fix-and-review'], [seat('writer', false)], [{ id: 'gamma', presentation: { name: 'Gamma' } } as never])
+  await openConfiguration('Writes')
+  const instructions = document.querySelector<HTMLSelectElement>('[aria-label="Instructions for writer 1"]')!
+  instructions.focus()
+  const down = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })
+  await act(async () => { instructions.dispatchEvent(down) })
+  expect(down.defaultPrevented).toBe(false)
+  expect(document.activeElement).toBe(instructions)
+})
+
+it('steps from one list to the next on Tab, and back on Shift+Tab', async () => {
+  const theStore = store({ entries: [], source: () => '', preview: emptyPreview, runtimes: [{ id: 'gamma', presentation: { name: 'Gamma' } } as never] })
+  vi.mocked(theStore.modelsFor).mockResolvedValue([{ id: 'usual', displayName: 'Usual', isDefault: true, hidden: false, supportsImages: false,
+    reasoningLevels: [{ id: 'high', label: 'High' }] }])
+  await writes(theStore, seat('writer', false))
+  await openConfiguration('Writes')
+  const tab = async (shiftKey = false) => {
+    const event = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true })
+    await act(async () => { document.activeElement!.dispatchEvent(event) })
+    return event
+  }
+  const at = () => `${document.activeElement?.closest('[role="group"]')?.getAttribute('aria-label')}: ${words(document.activeElement ?? undefined)}`
+  const first = rows('Runtime for Writes')[0]!
+  await act(async () => first.focus())
+  await tab()
+  // Each list is entered at what is picked in it.
+  expect(at()).toBe('Model for Writes: Default · Usual')
+  await tab()
+  expect(at()).toBe('Effort for Writes: Default')
+  await tab(true)
+  expect(at()).toBe('Model for Writes: Default · Usual')
+  await tab(true)
+  expect(at()).toBe(`Runtime for Writes: ${words(first)}`)
 })

@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 import { basename, isAbsolute, normalize, join } from 'node:path'
 
-import { CheckUnseenError, factsOfGoal, parseGrant, UNREADABLE_GRANT, type BackupFile, type BoardEvidence, type EvidenceRecord, type EvidenceView, type GoalReceiptEvidenceSeat, type Intent, type NamedCheck, type ProjectChecks, type TeamState, type TriggerFact, type WireNotification } from '@harnessdesk/protocol'
+import { CheckUnseenError, factsOfGoal, parseGrant, seatRunsWords, UNREADABLE_GRANT, type BackupFile, type BoardEvidence, type EvidenceRecord, type EvidenceView, type GoalReceiptEvidenceSeat, type Intent, type NamedCheck, type ProjectChecks, type SeatRecord, type TeamState, type TriggerFact, type WireNotification } from '@harnessdesk/protocol'
 
 import { repositoryRoot, testCommitOf } from '../worktree.js'
 import type { FlowSubject, ReviewAppendOutcome } from '../flow-evidence.js'
@@ -109,6 +109,8 @@ interface RefreshReads {
   readonly projects: Map<string, HeldRead<readonly EvidenceRecord[]>>
   open: boolean
 }
+
+const saidOf = (seat: SeatRecord | null): string | null => seat ? seatRunsWords(seat) : null
 
 export class EvidencePlane {
   readonly #refresh = new AsyncLocalStorage<RefreshReads>()
@@ -347,9 +349,15 @@ export class EvidencePlane {
       refused: [...refused].map(([name, why]) => ({ name, why })),
       unreadable: checks.problems.find((problem) => problem.check === undefined)?.text ?? null,
       running: this.running.of(room),
+      // Only a Team that has asked for a review reads this, so no other board pays Git for it.
+      commits: board.intents.some((one) => one.ask?.kind === 'review')
+        ? board.intents.flatMap((one) => one.state === 'done' && one.committed && one.ask?.kind !== 'review'
+          ? [{ card: one.id, sha: one.committed.commit, branch: one.committed.branch, cwd: records?.lastCheckout.get(one.id)?.checkout?.cwd ?? null }]
+          : [])
+        : [],
       seatWords: (id) => {
         const seat = this.seats.byId(id)
-        return seat ? { agent: seat.agent?.name ?? null, seat: seat.seatLabel } : null
+        return seat ? { agent: seat.agent?.name ?? null, seat: seatRunsWords(seat) } : null
       },
     })
   }
@@ -393,7 +401,7 @@ export class EvidencePlane {
       .map((record) => ({
         id: record.id,
         seat: record.seat ?? null,
-        seatLabel: record.seat ? this.seats.byId(record.seat)?.seatLabel ?? null : null,
+        seatLabel: record.seat ? saidOf(this.seats.byId(record.seat)) : null,
       }))
       .sort((left, right) => left.id.localeCompare(right.id))
   }
@@ -426,7 +434,7 @@ export class EvidencePlane {
     const out: EvidenceView[] = []
     for (const record of scoped) {
       const seat = record.seat ? this.seats.byId(record.seat) : null
-      out.push({ record, freshness: await freshness(record), by: seat ? { agent: seat.agent?.name ?? null, seat: seat.seatLabel } : null })
+      out.push({ record, freshness: await freshness(record), by: seat ? { agent: seat.agent?.name ?? null, seat: seatRunsWords(seat) } : null })
     }
     return out
   }
@@ -999,9 +1007,11 @@ export class EvidencePlane {
       const seats = await read('seats', 'Records of seats')
       const facts = await read('evidence', 'Work evidence')
       if (!seats && !facts) continue
+      // A turn that ended says everything its beginning did, so only the ending travels.
+      const ended = new Set((seats?.lines ?? []).flatMap((line) => line.type === 'seat-turn' && line.turn.endedAt !== null ? [`${line.turn.seat}\0${line.turn.turn}`] : []))
       out.push({
         project,
-        seats: (seats?.lines ?? []).map(written),
+        seats: (seats?.lines ?? []).filter((line) => !(line.type === 'seat-turn' && line.turn.endedAt === null && ended.has(`${line.turn.seat}\0${line.turn.turn}`))).map(written),
         facts: (facts?.lines ?? []).map(written),
         unreadable: (seats?.skipped ?? 0) + (facts?.skipped ?? 0),
       })
@@ -1170,8 +1180,9 @@ const admitRestored =
       )
       return kept ? 'refused' : 'add'
     }
-    // A consult link comes only beside the opening of the Seat that asked.
+    // A consult link comes only beside the opening of the Seat that asked, and a turn beside the Seat that ran it.
     if (line.type === 'seat-consult') return opened.has(line.consult.seat) ? 'add' : 'refused'
+    if (line.type === 'seat-turn') return opened.has(line.turn.seat) ? 'add' : 'refused'
     if (line.type === 'seat-closed') {
       if (!opened.has(line.closing.seat)) return 'refused'
       const opening = all.find((one) => one.type === 'seat' && one.record.id === line.closing.seat)

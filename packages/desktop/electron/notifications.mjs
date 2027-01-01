@@ -11,6 +11,8 @@
  * - Four kinds, individually silenceable from Settings › Notifications:
  *   a finished turn, a failed turn, an approval, and "needs you" — the agent
  *   asking a question only a person can answer.
+ * - A merge asked for ahead of a turn's end is told as finished work once it is
+ *   made, and as something that needs the person when it stopped.
  * - An interrupted turn is never announced: the user did that themselves.
  */
 
@@ -21,7 +23,7 @@ export const SYSTEM_NOTIFICATION_KINDS = [
   {
     kind: 'turns',
     title: 'Finished turns',
-    detail: 'An agent completed a turn while you were somewhere else.',
+    detail: 'An agent completed a turn, or a merge you asked for was made, while you were somewhere else.',
   },
   {
     kind: 'failures',
@@ -36,7 +38,7 @@ export const SYSTEM_NOTIFICATION_KINDS = [
   {
     kind: 'needsYou',
     title: 'Needs you',
-    detail: 'An agent asked a question only you can answer.',
+    detail: 'An agent asked a question only you can answer, or a merge you asked for stopped.',
   },
   {
     kind: 'goalNeedsYou',
@@ -64,6 +66,7 @@ export const SYSTEM_NOTIFICATION_KINDS = [
  */
 export const relevant = (notification) => {
   if (notification?.method === 'goal/activity') return true
+  if (notification?.method === 'worktree/mergeAsked') return ['merged', 'stopped'].includes(notification.params?.merge?.phase)
   if (!notification || notification.method !== 'event') return false
   const type = notification.params?.event?.type
   return type === 'turn/completed' || type === 'approval/requested'
@@ -100,6 +103,18 @@ export const decide = (notification, context) => {
     }
     if (activity === 'ready-to-wrap' && wants(context.prefs, 'goalReadyToWrap')) {
       return { kind: 'goalReadyToWrap', goal, title: 'A Goal is ready to wrap', body: trim(sentence) }
+    }
+    return null
+  }
+  if (notification?.method === 'worktree/mergeAsked') {
+    const { runtime, sessionId, merge } = notification.params ?? {}
+    if (!runtime || !sessionId) return null
+    const title = context.sessionTitle?.(runtime, sessionId) ?? null
+    if (merge?.phase === 'merged' && wants(context.prefs, 'turns')) {
+      return { kind: 'turns', runtime, sessionId, title: trim(`Merged into ${merge.base}`), body: trim(title ?? 'The work you asked to have merged is in.') }
+    }
+    if (merge?.phase === 'stopped' && wants(context.prefs, 'needsYou')) {
+      return { kind: 'needsYou', runtime, sessionId, title: 'A merge needs you', body: trim(merge.reason ?? title ?? 'It could not be made.') }
     }
     return null
   }

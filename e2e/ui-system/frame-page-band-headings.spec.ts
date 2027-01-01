@@ -1,5 +1,6 @@
 import { mkdir } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
+import { pageName } from './bar-places'
 import { openFrame } from './frame-contract-helpers'
 import { applyFrameActions } from './frame-actions'
 import { WALL_TIME } from './frame-wall-destinations'
@@ -169,21 +170,25 @@ for (const theme of ['light', 'dark'] as const) {
 for (const query of ['frame-wall=teams', 'frame-wall=agents', 'frame-wall=dashboard', 'frame-wall=settings', 'flows-page=list']) {
   test(`compact reading foundation propagates through shared headings in ${query}`, async ({ page }) => {
     await openFrame(page, query + '&reading-study=on', 'light')
-    const titles = page.locator('[data-role="page"]:visible')
-    await expect(titles.first()).toBeVisible()
-    for (const role of ['page', 'section'] as const) {
-      // Changing a foundation role must reach every visible instance, including
-      // nested headings; a destination-specific selector would mask the change.
-      const elements = page.locator(`[data-role="${role}"]:visible`)
-      const token = role === 'page' ? 'page-title' : 'section-title'
-      await page.evaluate(name => {
-        document.body.style.setProperty(`--hd-${name}-size`, '23px')
-        document.body.style.setProperty(`--hd-${name}-line`, '31px')
-      }, token)
-      for (const heading of await elements.all()) {
-        await expect(heading).toHaveCSS('font-size', '23px')
-        await expect(heading).toHaveCSS('line-height', '31px')
-      }
+    // A page's name in the bar is a section heading, one on a centred page has the page's own role: one role, one change.
+    const own = query === 'frame-wall=settings', name = pageName(page)
+    await expect(name).toBeVisible()
+    await expect(name).toHaveAttribute('data-role', own ? 'page' : 'section')
+    // Changing a foundation role must reach every visible instance, including
+    // nested headings; a destination-specific selector would mask the change.
+    await page.evaluate(() => {
+      document.body.style.setProperty('--hd-section-title-size', '23px')
+      document.body.style.setProperty('--hd-section-title-line', '31px')
+      document.body.style.setProperty('--hd-page-title-size', '25px')
+      document.body.style.setProperty('--hd-page-title-line', '33px')
+    })
+    if (own) {
+      await expect(name).toHaveCSS('font-size', '25px')
+      await expect(name).toHaveCSS('line-height', '33px')
+    }
+    for (const heading of await page.locator('[data-role="section"]:visible').all()) {
+      await expect(heading).toHaveCSS('font-size', '23px')
+      await expect(heading).toHaveCSS('line-height', '31px')
     }
   })
 }

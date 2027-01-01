@@ -939,6 +939,20 @@ rules:
   }
 
   /**
+   * A box nobody writes in rests as one line, its tools out of sight, so a
+   * person presses it before they reach for one of them. A new session's box
+   * is open already.
+   */
+  const openComposer = async () => {
+    const pressed = await cdp.eval(`(() => {
+      const box = [...document.querySelectorAll('[data-slot="composer"][data-resting]')].find(one => one.getClientRects().length > 0)
+      box?.querySelector('[data-slot="composer-text"]')?.click()
+      return Boolean(box)
+    })()`)
+    if (pressed) await waitForSnapshot(() => cdp.eval(`Boolean(document.querySelector('[data-slot="composer"]:not([data-resting], [data-opening])'))`), Boolean)
+  }
+
+  /**
    * One seat, one message, the composer's context ring opened and everything
    * else on screen made to disappear — the same "photographed in the app
    * with the rest of the window hidden" `docs/context-usage.md` already
@@ -965,6 +979,7 @@ rules:
     // the usage it carries — to land.
     await sleep(6500)
     await answerApprovals(cdp)
+    await openComposer()
     const opened = await cdp.eval(`(() => {
       const trigger = [...document.querySelectorAll('button[title], button[aria-label]')].find((b) => {
         const label = b.getAttribute('title') || b.getAttribute('aria-label') || ''
@@ -1532,7 +1547,7 @@ rules:
         const grid = document.querySelector('[data-slot="side-by-side-grid"]')
         if (!grid) return false
         const tiles = [...grid.querySelectorAll('[data-slot="side-by-side-tile"]')].filter(one => !one.hasAttribute('data-hidden') && !one.hasAttribute('inert') && getComputedStyle(one).visibility !== 'hidden' && one.getBoundingClientRect().height > 0)
-        const composer = tiles.length === 1 ? tiles[0].querySelector('[data-slot="composer"] textarea') : document.querySelector('button[aria-label="Send to"]')
+        const composer = tiles.length === 1 ? tiles[0].querySelector('[data-slot="composer"] textarea') : document.querySelector('[data-shared-composer] [data-slot="composer-text"]')
         return Boolean(composer && composer.getBoundingClientRect().height > 0)
       })()`)
       if (!ready) throw new Error('room: Split and its visible composer are not on screen')
@@ -1540,10 +1555,11 @@ rules:
       await stageRoom()
       await cdp.eval(`${STORE}.openTeamRoom(${q(roomId)}); true`)
       // Opening a Team restores its selected page; explicitly choose Chat
-      // through its body tab and Chat's body layout choice for this scene.
-      if (!await press({ selector: '[data-slot="workbench-main"] [role="tab"][data-team-page="room"]' }, { stable: true })) throw new Error('room: Chat is not reachable')
-      await waitForSnapshot(() => cdp.eval(`Boolean(document.querySelector('[data-slot="workbench-main"] [data-slot="page-options"] button:is([aria-label="Together"], [aria-label="Split"])'))`), Boolean)
-      if (!await press({ selector: '[data-slot="workbench-main"] [data-slot="page-options"] button:is([aria-label="Together"], [aria-label="Split"])' }, { stable: true })) throw new Error('room: Chat layout choice is not reachable')
+      // among its views in the bar, and Chat's layout, the one act the bar
+      // takes from it, for this scene.
+      if (!await press({ selector: '[data-slot="top-bar"] [role="tab"][data-bar-tab="room"]' }, { stable: true })) throw new Error('room: Chat is not reachable')
+      await waitForSnapshot(() => cdp.eval(`Boolean(document.querySelector('[data-slot="top-bar"] [data-bar-act] button:is([aria-label="Together"], [aria-label="Split"])'))`), Boolean)
+      if (!await press({ selector: '[data-slot="top-bar"] [data-bar-act] button:is([aria-label="Together"], [aria-label="Split"])' }, { stable: true })) throw new Error('room: Chat layout choice is not reachable')
       await waitForSnapshot(() => cdp.eval(`[...document.querySelectorAll('[role="menuitemradio"]')].some(one => one.textContent.trim() === 'Split')`), Boolean).catch(async (error) => {
           const controls = await cdp.json(`(() => ({
             bars: [...document.querySelectorAll('[data-slot="top-bar"]')].map(bar => ({ text: bar.innerText, height: bar.getBoundingClientRect().height, hidden: Boolean(bar.closest('[inert], [aria-hidden="true"]')) })),
@@ -1558,7 +1574,7 @@ rules:
         const grid = document.querySelector('[data-slot="side-by-side-grid"]')
         if (!grid) return false
         const tiles = [...grid.querySelectorAll('[data-slot="side-by-side-tile"]')].filter(one => !one.hasAttribute('data-hidden') && !one.hasAttribute('inert') && getComputedStyle(one).visibility !== 'hidden' && one.getBoundingClientRect().height > 0)
-        const composer = tiles.length === 1 ? tiles[0].querySelector('[data-slot="composer"] textarea') : document.querySelector('button[aria-label="Send to"]')
+        const composer = tiles.length === 1 ? tiles[0].querySelector('[data-slot="composer"] textarea') : document.querySelector('[data-shared-composer] [data-slot="composer-text"]')
         return Boolean(composer && composer.getBoundingClientRect().height > 0)
       })()`), Boolean).catch(async (error) => {
         const rendered = await cdp.json(`(() => ({
@@ -1572,7 +1588,7 @@ rules:
               text: tile.innerText.slice(-800),
             })),
           })),
-          roomComposer: [...document.querySelectorAll('button[aria-label="Send to"]')].map(button => ({ height: button.getBoundingClientRect().height })),
+          roomComposer: [...document.querySelectorAll('[data-shared-composer] [data-slot="composer"]')].map(box => ({ height: box.getBoundingClientRect().height })),
         }))()`)
         const shot = await cdp.send('Page.captureScreenshot', { format: 'png' })
         writeFileSync(`${OUT}/room-unready.png`, Buffer.from(shot.data, 'base64'))
@@ -1797,6 +1813,7 @@ rules:
   }
   SCENES['composer-menu'] = { leaveOverlay: true, run: async () => {
     await SCENES.conversation.run()
+    await openComposer()
     const opened = await cdp.eval(`(() => {
       const button = [...document.querySelectorAll('button')].find(e => /model and reasoning/i.test(e.title))
       if (!button) return false
@@ -1975,6 +1992,7 @@ rules:
   } }
   SCENES['composer-agent-menu'] = { leaveOverlay: true, run: async () => {
     await SCENES.conversation.run()
+    await openComposer()
     const opened = await cdp.eval(`(() => {
       const button = [...document.querySelectorAll('button')].find(e => /^(This conversation is with|Which agent starts this conversation)/.test(e.title))
       if (!button) return false
@@ -2411,6 +2429,7 @@ rules:
     return control?.getAttribute('aria-expanded') === 'true' && Boolean(row)
   })()`)
   const openModelMenu = async () => {
+    await openComposer()
     for (let attempt = 0; attempt < 3; attempt += 1) {
       if (!(await menuOpen())) {
         if (!(await press({ selector: MODEL_CONTROL }))) throw new Error('composer model trigger missing')
@@ -2527,8 +2546,8 @@ rules:
     await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...spot, button: 'left', clickCount: 1 })
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...spot, button: 'left', clickCount: 1 })
     await sleep(1200)
-    if (!await cdp.eval(`Boolean(document.querySelector('[data-page-destination="settings"]:not([hidden])')) && Boolean(document.querySelector('[data-slot="top-bar"] [data-topbar-title]'))`)) {
-      throw new Error('the agent page did not draw its destination bar')
+    if (!await cdp.eval(`Boolean(document.querySelector('[data-page-destination="settings"]:not([hidden])')) && Boolean(document.querySelector('[data-page-destination="settings"]:not([hidden]) [data-page-head] h1'))`)) {
+      throw new Error('the agent page does not name itself')
     }
   } }
 
@@ -2552,8 +2571,8 @@ rules:
     await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...spot, button: 'left', clickCount: 1 })
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...spot, button: 'left', clickCount: 1 })
     await sleep(1200)
-    if (!await cdp.eval(`Boolean(document.querySelector('[data-page-destination="settings"]:not([hidden])')) && Boolean(document.querySelector('[data-slot="top-bar"] [data-topbar-title]'))`)) {
-      throw new Error('the account page did not draw its destination bar')
+    if (!await cdp.eval(`Boolean(document.querySelector('[data-page-destination="settings"]:not([hidden])')) && Boolean(document.querySelector('[data-page-destination="settings"]:not([hidden]) [data-page-head] h1'))`)) {
+      throw new Error('the account page does not name itself')
     }
   } }
 

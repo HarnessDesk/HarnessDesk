@@ -138,10 +138,11 @@ it('a Run that ended on an answer no step follows says the answer, not the card 
   reason:`"${title}" (#2) answered needs-changes; no rule continues from it, so this waits for you.`}}
  const item=teamBoardItem(ended)
  expect(item.column).toBe('needs-you')
- // The status is the Run's own story, in the words its Work view uses.
- expect(item.status).toBe('Reviewer answered needs-changes')
- expect(item.summary).toBe('Card #2 answered needs changes and no step follows that answer, so open the Team to run it again or change the card.')
+ // The status is a word or two; the sentence is the one its Work view says. No card number, no host wording.
+ expect(item.status).toBe('No next step')
+ expect(item.summary).toBe('The Reviewer step answered “needs-changes”, and the Flow has no next step for that answer.\nOpen the Team to run it again or decide the task on the Board.')
  expect(item.summary).not.toContain(title)
+ expect(item.summary).not.toContain('#2')
 })
 
 it('a Run that stopped without a recorded reason says so instead of echoing the Team', () => {

@@ -234,12 +234,15 @@ export class ForgePlane implements ForgeEngine {
       let rewrite = assessment !== null && assessment.head !== null && !assessment.fastForward
       if (!ctx.repository || rewrite || behind || !(continuation || this.#standing.has(standingKey))) {
         this.#live(scope)
+        // A first push makes the branch this conversation's own, and `continuation` lets it push there again unasked.
+        const makes = previousSha === null
+        const lasts = !ctx.repository ? 'project' as const : makes ? 'conversation' as const : undefined
         const approved = gitSteerContext.getStore()?.approved
         const answer = approved?.repository === repository && approved.branch === args.branch && approved.sha === args.sha && !rewrite ? 'allowed' : await this.port.askPerson?.(scope, {
           gateway: true, summary: `Push ${args.branch} to ${repository}`,
-          reason: `${!ctx.repository ? 'Approve and pin this repository for the project. ' : ''}${rewrite ? 'This rewrites the branch. ' : ''}Push from HarnessDesk’s own copy, as you, and keep a record. The checkout’s git settings are not used.`,
+          reason: `${!ctx.repository ? 'Approve and pin this repository for the project. ' : ''}${rewrite ? 'This rewrites the branch. ' : ''}${makes ? 'This makes the branch, and later pushes to it from this conversation go through without asking. ' : ''}Push from HarnessDesk’s own copy, as you, and keep a record. The checkout’s git settings are not used.`,
           facts: [{ label: 'Repository', value: repository }, { label: 'Branch', value: args.branch }, { label: 'Head', value: args.sha }],
-          options: [{ id: 'allow', label: 'Push', intent: 'approve' }, ...(behind ? [] : [{ id: 'standing', label: 'Push this branch without asking', intent: 'approveAlways' as const }]), { id: 'refuse', label: "Don't push", intent: 'deny' }],
+          options: [{ id: 'allow', label: 'Push', intent: 'approve', ...(lasts ? { lasts } : {}) }, ...(behind ? [] : [{ id: 'standing', label: 'Push this branch without asking', intent: 'approveAlways' as const }]), { id: 'refuse', label: "Don't push", intent: 'deny' }],
         }, gitSteerContext.getStore()?.signal)
         if (answer !== 'allowed' && answer !== 'standing') throw new Error(answer === 'unanswered' ? 'Push question timed out; nothing was written.' : 'Push refused: the person did not approve it.')
         if (answer === 'standing' && !behind) this.#standing.add(standingKey)

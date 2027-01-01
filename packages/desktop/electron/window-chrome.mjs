@@ -19,7 +19,7 @@ export const mainWindowChrome = (platform) =>
     ? {
         // The renderer reserves space for the traffic lights in its own chrome.
         titleBarStyle: 'hiddenInset',
-        trafficLightPosition: { x: 14, y: 12 },
+        trafficLightPosition: { x: 14, y: 14 },
         vibrancy: 'sidebar',
         visualEffectState: 'followWindow',
         backgroundColor: '#00000000',

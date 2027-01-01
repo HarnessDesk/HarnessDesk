@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { parseGitWrite, parseGitCommand } from '../src/git-steer.js'
+import { gitAliasResolver, gitCommandLine, parseGitWrite, parseGitCommand, redactGitCommand, type GitAnswer } from '../src/git-steer.js'
 
 test('a refused compound keeps what its command was', () => {
   const credential = parseGitCommand('gh auth token | cat')
@@ -127,4 +127,107 @@ test('in a command line, only the words of that command count', () => {
     assert.equal(readOf(parseGitCommand(command)), 'gh auth status --show-token', command)
   for (const command of ['git credential fill', 'cd x && git credential fill', "sh -c 'git -c a.b=c credential fill'", 'git credential fill < request.txt'])
     assert.equal(readOf(parseGitCommand(command)), 'git credential fill', command)
+})
+
+// A typed line is read for the write in it, whether Git and gh are named plainly or by a path.
+test('git named by a path is still read as the push it is', () => {
+  for (const command of [
+    '/usr/bin/git push origin x', '/opt/homebrew/bin/git push origin x', './bin/git push origin x', '../git push origin x',
+    '"/usr/bin/git" push origin x', "'/usr/bin/git' push origin x", '\\git push origin x', 'g""it push origin x',
+    '"/Applications/A B/bin/git" push origin x', '"/tmp/it\'s here/git" push origin x', '/tmp/a\\ b/git push origin x', '"/tmp/n\nl/git" push origin x',
+    "bash -c '/usr/bin/git push origin x'", "bash -lc '/usr/bin/git push origin x'", "zsh -lc '/usr/bin/git push origin x'",
+    'cd "a b" && /usr/bin/git push origin x',
+  ]) assert.equal(parseGitCommand(command)?.kind, 'push', JSON.stringify(command))
+})
+test('git reached through a path, a variable or another program inside a longer line is refused', () => {
+  for (const command of [
+    '"$(git --exec-path)/git" push origin x', '$(which git) push origin x', '`which git` push origin x', 'env -i /usr/bin/git push origin x',
+    'command -p git push origin x', 'nohup /usr/bin/git push origin x', 'sudo git push origin x', 'PATH=/usr/bin:$PATH git push origin x',
+    'FOO=1 /usr/bin/git push origin x', 'GIT_DIR=.git git push origin x', 'true; /usr/bin/git push origin x', 'find . -exec /usr/bin/git push origin x \\;',
+    '/usr/bin/git -C dir push', '/usr/bin/git -c a=b push', '/usr/bin/git -c alias.q=push q',
+  ]) assert.equal(parseGitCommand(command)?.kind, 'unmappable', JSON.stringify(command))
+})
+test('gh named by a path is still read as the forge write or credential read it is', () => {
+  assert.equal(parseGitCommand('/usr/local/bin/gh pr merge 5')?.kind, 'forge')
+  assert.equal(parseGitCommand('"/a b/gh" pr merge 5')?.kind, 'forge')
+  const read = parseGitCommand('/opt/homebrew/bin/gh auth token')
+  assert.ok(read?.kind === 'unmappable' && read.credential === 'gh auth token', JSON.stringify(read))
+})
+
+// Words the typed line can be misread by: another command's options, an aim for output.
+const PUSH = '/usr/bin/git push origin x'
+test('a help word or a dry run counts only in the command it belongs to', () => {
+  for (const command of [`${PUSH} | tail -n 3`, `${PUSH} && ls -h`, `${PUSH}\nls -n`, `${PUSH}; head -n 5 file`, 'gh pr merge 5 && df -h', 'gh auth token; ls --help'])
+    assert.equal(parseGitCommand(command)?.kind, 'unmappable', JSON.stringify(command))
+  for (const command of ['git push --dry-run 2>&1 | tail -3', 'git push -n origin x && ls', 'gh pr create -h 2>&1 | head', 'gh repo create -h 2>&1 | head -20', 'gh auth login -h > help.txt', 'ls # git push -n', 'ls # see gh pr create -h'])
+    assert.equal(parseGitCommand(command), null, JSON.stringify(command))
+})
+test('where the output goes is not a word of the command', () => {
+  for (const command of ['/usr/bin/git >/dev/null push origin x', '/usr/bin/git 2>&1 push origin x', '>out.txt /usr/bin/git push origin x', '/usr/bin/gh > out.txt pr merge 5']) assert.ok(parseGitCommand(command), JSON.stringify(command))
+})
+
+test('a push said in words that cannot be translated is still known to be one', () => {
+  for (const args of [['push', '--tags'], ['-C', 'a', 'push'], ['push', 'origin', 'x', 'y'], ['push', 'other', 'x'], ['send-pack', 'x'], ['subtree', '-P', 'a', 'push', 'o', 'x']]) {
+    const write = parseGitWrite('git', args)
+    assert.ok(write?.kind === 'unmappable' && write.push, args.join(' '))
+  }
+  for (const args of [['credential', 'fill'], ['--unknown', 'status']]) { const write = parseGitWrite('git', args); assert.ok(write?.kind === 'unmappable' && !write.push, args.join(' ')) }
+})
+test('what an alias stands for that could not be read is held, and an alias named by a variable too', () => {
+  assert.equal(parseGitWrite('git', ['q'], () => undefined)?.kind, 'unmappable')
+  const git = gitAliasResolver(args => args.some(arg => arg.startsWith('--config-env')) ? { code: 128, stdout: '', stderr: '' } : args[0] === '--list-cmds=deprecated' ? { code: 129, stdout: '', stderr: '' } : args[0]!.startsWith('--list-cmds') ? { code: 0, stdout: 'status push config', stderr: '' } : { code: 0, stdout: 'alias.st\nstatus\0', stderr: '' })
+  assert.equal(parseGitWrite('git', ['--config-env=alias.q=V', 'q'], git)?.kind, 'unmappable')
+  assert.equal(parseGitWrite('git', ['--config-env=alias.q=V', 'status'], git), null)
+  assert.equal(parseGitWrite('git', ['--config-env=color.ui=V', 'st'], git), null)
+  assert.equal(parseGitWrite('git', ['st'], gitAliasResolver(() => undefined))?.kind, 'unmappable', 'Git did not answer in time')
+})
+
+/** A Git that answers from these, and what it was asked. */
+const asking = (answers: { readonly list?: GitAnswer; readonly settings?: string }) => {
+  const asked: (readonly string[])[] = []
+  const said = (stdout: string, stderr = '', code = 0): GitAnswer => ({ code, stdout, stderr })
+  const resolve = gitAliasResolver(args => {
+    asked.push(args)
+    if (args.some(arg => arg.startsWith('--list-cmds=deprecated'))) return said('whatchanged\n')
+    // What is a program of its own in Git's folder stands only in the list called main.
+    if (args.some(arg => arg.startsWith('--list-cmds'))) return answers.list && { ...answers.list, stdout: answers.list.stdout.replace(args.some(arg => arg.includes('main')) ? '' : 'filter-branch\n', '') }
+    if (args.includes('config')) return said((answers.settings ?? 'help.autocorrect\nimmediate').split('|').map(entry => `${entry}\0`).join(''))
+    return said('', 'The most similar command is\n\tpush\n', 1)
+  })
+  return { resolve, bare: () => asked.filter(args => !args.includes('config') && !args.some(arg => arg.startsWith('--list-cmds'))).map(args => args.join(' ')) }
+}
+test('a name is looked up only where it is certain to be no command', () => {
+  const list = { code: 0, stdout: 'stash\nfilter-branch\npush\nwhatchanged\n', stderr: '' }
+  for (const [answer, verb] of [[undefined, 'stash'], [{ code: 129, stdout: '', stderr: '' }, 'stash'], [list, 'stash'], [list, 'filter-branch'], [list, 'whatchanged'], [list, 'Stash']] as const) {
+    const git = asking({ ...(answer ? { list: answer } : {}) })
+    git.resolve(verb, [])
+    assert.deepEqual(git.bare(), [], `${verb} ${answer?.code}`)
+  }
+  const git = asking({ list })
+  assert.deepEqual(git.resolve('psuh', []), ['push'])
+  assert.equal(git.bare().length, 1)
+  assert.ok(git.bare()[0]!.endsWith('psuh -h'))
+  // No list in time is no answer, and a Git that has none is read as before.
+  assert.equal(parseGitWrite('git', ['stash'], asking({}).resolve)?.kind, 'unmappable')
+  assert.equal(parseGitWrite('git', ['stash'], asking({ list: { code: 129, stdout: '', stderr: '' } }).resolve), null)
+})
+test('an alias with a dot in its name is found with any capitals', () => {
+  const git = asking({ list: { code: 0, stdout: 'push', stderr: '' }, settings: 'alias.Go.now\npush origin x' })
+  for (const verb of ['Go.now', 'Go.Now', 'go.now']) assert.equal(parseGitWrite('git', [verb], git.resolve)?.kind, 'push', verb)
+})
+test('a shortened option takes its value with it', () => {
+  for (const words of [['--e', '-n'], ['--e', '--help'], ['--ex', '-n'], ['--rep', '-n'], ['--pus', '-n']]) assert.ok(parseGitWrite('git', ['push', ...words, 'origin', 'x']), words.join(' '))
+  for (const words of [['--e', 'git-receive-pack', '-n'], ['--rep=origin', '-n'], ['-n', '--e', '--no-dry-run']]) assert.equal(parseGitWrite('git', ['push', ...words, 'origin', 'x']), null, words.join(' '))
+})
+test('what is repeated of a command holds no secret and is one line', () => {
+  for (const command of ['git push ssh://jane:not-real@example.com/a.git x', "git push 'https://jane:not-real/x@example.com/a.git' x", 'git push https://jane:p@not-real@example.com/a.git', 'git -c http.extraHeader="X-Key: not-real" push', "git -c 'http.https://example.com/.extraheader=X-Key: not-real' push",
+    "GIT_CONFIG_VALUE_0='X-Key: not-real' git push", "gh api -H 'X-Key: not-real' x", "gh api '-HX-Key: not-real' x", 'gh api --header "Authorization: token not-real" x', 'GH_TOKEN=not-real gh pr close 5', 'curl -H Authorization:\\ Bearer\\ not-real x', 'git push && echo "Authorization: Basic not-real"',
+    'gh pr create --body "one\nnot-real"', 'tool --password not-real', "git -c credential.helper='!f() { echo password=not-real; }; f' push", 'gh secret set A --body not-real'])
+    assert.doesNotMatch(redactGitCommand(command), /not-real/, redactGitCommand(command))
+  for (const command of ['git push origin x', 'git push git@example.com:acme/widgets.git x', 'gh pr create -H topic -B main', 'gh auth status --show-token --hostname example.com', 'git push https://example.com/acme/widgets.git x']) assert.equal(redactGitCommand(command), command)
+  assert.equal(gitCommandLine('git push origin x'), 'git push origin x')
+  assert.equal(gitCommandLine('git push origin x\nnpm test\n'), 'git push origin x …')
+  const long = gitCommandLine(`git push origin ${'x'.repeat(5000)}`)
+  assert.ok(long.length < 170 && long.endsWith(' …'), long)
+  for (const long of [`cat ${'a/b+c='.repeat(40_000)}`, `cat ${'a://'.repeat(40_000)}`]) { const started = Date.now(); redactGitCommand(long); assert.ok(Date.now() - started < 5000) }
 })

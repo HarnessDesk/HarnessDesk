@@ -790,6 +790,8 @@ export interface PhoneWorkCapabilities {
   readonly decide: boolean
   /** A phone's deny can carry a reason (`workspace/approval/decide` `reason`). Absent on a desk that takes none. */
   readonly denyWithReason?: boolean
+  /** The desk takes `workspace/thread/read.questionOptions` to show optional questions and forms it can decline. */
+  readonly questionOptions?: true
   /** The same where the request offers only to cancel the turn: the turn ends, and the reason starts the next one. Absent on a desk that refuses it. */
   readonly cancelWithReason?: boolean
   /**
@@ -1086,7 +1088,17 @@ export type PhoneWorkTurn =
        */
       readonly running?: true
     }
-  | { readonly type: 'changes'; readonly id: string; readonly files: readonly PhoneWorkFileChange[] }
+  | {
+      readonly type: 'changes'
+      readonly id: string
+      readonly files: readonly PhoneWorkFileChange[]
+      /**
+       * What a person should look at beside the commits of this turn's work, in the words the window uses
+       * (`turnNotes`), with the files each sentence is about, from the project's folder. Left out when there is
+       * nothing to look at, and by a desk older than this field.
+       */
+      readonly notes?: readonly { readonly text: string; readonly paths: readonly string[] }[]
+    }
   | {
       readonly type: 'approval'
       readonly id: string
@@ -1129,7 +1141,9 @@ export type PhoneWorkTurn =
 
 export interface PhoneQuestionCard {
   readonly id: string
-  readonly questions: readonly { prompt: string; options: readonly string[]; multiple: boolean; typed: boolean }[]
+  /** This form can be declined with `workspace/question/answer`. Sent only on an opted-in thread read. */
+  readonly canDecline?: true
+  readonly questions: readonly { prompt: string; options: readonly string[]; multiple: boolean; typed: boolean; optional?: true }[]
 }
 
 export interface PhoneWorkThread {
@@ -1200,6 +1214,12 @@ export interface PhoneWorkThread {
  */
 export interface PhoneWorkQueue {
   readonly held?: string
+  /**
+   * A message is on its way to the agent and no turn has begun for it: offer no "send now" meanwhile. A desk asked
+   * anyway changes nothing and answers `notRunning`, or `cannotSteer` for an agent that takes no words while it works.
+   * Left out otherwise, and by an older desk.
+   */
+  readonly delivering?: true
   readonly replies: readonly PhoneQueuedReply[]
   /** Replies waiting beyond the ones listed. */
   readonly more?: number

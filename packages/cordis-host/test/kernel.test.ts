@@ -517,6 +517,32 @@ test('a chip scoped to one conversation is not resolved for another', async (t) 
   )
 })
 
+test('entering the folder that is open is being in the open workspace, however it was opened, and another one of its project is not', async (t) => {
+  const base = await realpath(await mkdtemp(join(tmpdir(), 'hd-enter-open-')))
+  const project = join(base, 'project'), inner = join(project, 'inner'), alias = join(base, 'alias')
+  await mkdir(inner, { recursive: true })
+  await symlink(project, alias)
+  const kernel = new ExtensionKernel()
+  t.after(async () => { await kernel.dispose(); await rm(base, { recursive: true, force: true }) })
+  await kernel.load({
+    manifest: { id: 'enter-probe', name: 'Enter probe', permissions: { workspace: { read: true, write: false } } },
+    plugin: { name: 'enter-probe', inject: ['tools', 'workspace'], apply(ctx: HarnessContext) {
+      ctx.tools.register({ name: 'where', description: '', inputSchema: {}, execute: () => JSON.stringify([ctx.workspace.root, ctx.workspace.branch]) })
+    } },
+  })
+  await settle()
+  const where = async () => {
+    const said = await kernel.invokeTool(kernel.list('tool')[0]!.id, {}, { runtime: runtimeId('fixture'), sessionId: sessionId('chat') })
+    return said.ok && said.content[0]?.type === 'text' ? JSON.parse(said.content[0].text) : said
+  }
+  kernel.setShellWorkspaceResolver(async () => ({ root: project, enterCheckout: true }))
+  kernel.setWorkspace({ root: alias, real: project, branch: 'main', admitted: [project] })
+  assert.deepEqual(await where(), [alias, 'main'])
+  // The window goes to a folder further in: the same checkout, and not where the conversation is.
+  kernel.setWorkspace({ root: inner, real: inner, branch: 'main', admitted: [project] })
+  assert.deepEqual(await where(), [project, null])
+})
+
 test('host checkout mode stays out of the frozen scopes plugins receive', async (t) => {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'hd-checkout-mode-')))
   const desk = join(base, 'desk')

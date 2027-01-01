@@ -248,7 +248,7 @@
     "radius": 0
   },
   "badge/tabs-list/variant/section": {
-    "h": 40,
+    "h": 44,
     "text": 14,
     "weight": "400",
     "line": 20,
@@ -609,14 +609,6 @@
   },
   "comparison-decision/div/variant/default": {
     "h": 120,
-    "text": 14,
-    "weight": "400",
-    "line": 20,
-    "pad": "0 0 0 0",
-    "radius": 0
-  },
-  "comparison-notice/comparison-notice-slot/variant/default": {
-    "h": 84,
     "text": 14,
     "weight": "400",
     "line": 20,
@@ -1136,7 +1128,7 @@
     "radius": 0
   },
   "team-bar/bar/size/default": {
-    "h": 40,
+    "h": 44,
     "text": 14,
     "weight": "400",
     "line": 20,
@@ -1144,7 +1136,7 @@
     "radius": 0
   },
   "team-bar/bar/size/lg": {
-    "h": 40,
+    "h": 44,
     "text": 14,
     "weight": "400",
     "line": 20,
@@ -1152,7 +1144,7 @@
     "radius": 0
   },
   "team-bar/bar/size/sm": {
-    "h": 40,
+    "h": 44,
     "text": 14,
     "weight": "400",
     "line": 20,

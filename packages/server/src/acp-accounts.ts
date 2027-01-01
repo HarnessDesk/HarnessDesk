@@ -207,6 +207,7 @@ export class AcpAccounts {
         [FORCE_FILE_STORAGE_ENV]: '1',
       },
       accountOf: originalId,
+      addedAt: Date.now(),
     }
     this.options.store.add(row)
 

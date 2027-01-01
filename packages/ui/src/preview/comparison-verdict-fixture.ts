@@ -25,7 +25,7 @@ export const comparisonVerdictStore = (scene: ComparisonScene = 'picked'): AppSt
   const seatIds = ['seat-1', 'seat-2', 'seat-5']
   const members = SIDE_BY_SIDE_MEMBERS.slice(0, 3).map((member, i): SeatRecord => ({
     id: seatIds[i]! as SeatRecord['id'], session: { runtime: member.runtime, sessionId: member.id }, role: i === 2 ? 'judge' : 'competitor', openedAt: 0, closed: null, agent: null, seatLabel: member.nickname,
-    briefDigest: null, seat: { runtime: member.runtime, model: member.model }, passedOver: [], standing: { kind: 'unknown' }, ceiling: null,
+    briefDigest: null, seat: { runtime: member.runtime, model: member.model }, ran: { on: [{ model: member.model ?? null, effort: null }], workedMs: 60_000 }, passedOver: [], standing: { kind: 'unknown' }, ceiling: null,
     checkout: { cwd: scene === 'combined' ? snapshot.sessions.get(SIDE_BY_SIDE_KEYS[i]!)!.cwd : '/workspace/demo-client', project: '/workspace/demo-client', branch: `attempt-${i + 1}`, head: null }, board: PREVIEW_ROOM,
   }))
   // `&open-findings`: a Run that keeps findings, asked for its answer while two are still open.

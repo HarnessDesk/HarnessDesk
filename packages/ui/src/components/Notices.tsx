@@ -82,14 +82,16 @@ export const Notices = () => {
           ...(notice.place ? { body: notice.place.text, place: { label: notice.place.label, onSelect: () => notice.place?.run() } } : {}),
         },
         notice.working ? { persist: true, stay: true }
-          : notice.level === 'info' ? { expiresAt: notice.action?.expiresAt }
-          // An action is something to answer: it stays until closed.
-          : notice.action ? { persist: true, stay: true } : { persist: true },
+          : notice.level === 'info' ? { expiresAt: notice.action?.expiresAt, ...(notice.growing ? { growing: notice.growing } : {}) }
+          // An action is something to answer: it stays until closed, or until its own time runs out.
+          : notice.action ? { persist: true, stay: true, ...(notice.action.expiresAt === undefined ? {} : { expiresAt: notice.action.expiresAt }),
+            ...(notice.action.onGone ? { onGone: notice.action.onGone } : {}) } : { persist: true },
       )
       // A failure that leaves on its own is still readable in the inbox,
-      // unless its kind was muted. One that waits for an answer is not copied.
+      // unless its kind was muted. One that waits for an answer is not copied;
+      // one whose button has a deadline does not wait, and is.
       const kind = `toast:${notice.level}`
-      if (notice.level !== 'info' && !notice.action && !store.getSnapshot().noticePolicy.muted.includes(kind)) {
+      if (notice.level !== 'info' && (!notice.action || notice.action.expiresAt !== undefined) && !store.getSnapshot().noticePolicy.muted.includes(kind)) {
         store.keep({ id: notice.subject ?? `toast:${notice.level}:${notice.message}`, kind, tone: TOAST_TONE[notice.level] ?? 'neutral', title: shortenNoticeText(notice.message, store.getSnapshot().home), at: Date.now() })
       }
       store.dismissNotice(notice.id)

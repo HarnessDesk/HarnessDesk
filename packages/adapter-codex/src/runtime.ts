@@ -81,6 +81,8 @@ import {
   type CodexProfile,
 } from './profiles.js'
 import { CodexTasks } from './tasks.js'
+import { CODEX_NAME } from './name.js'
+import { keyedService, ROUTE_PROVIDER } from './service.js'
 import { loginParamsFor, mapAccount, mapLoginStart, signInMethods } from './mapping/account.js'
 import { mapThrown } from './mapping/errors.js'
 import { threadIdsOf } from './mapping/items.js'
@@ -117,7 +119,7 @@ import { holderOf, isBusyRefusal, sessionStoreOf } from './writer-lock.js'
 import { codexEnvironmentConfig } from './lane-environment.js'
 import { VENDOR_SURFACES_OFF } from './vendor-surfaces.js'
 import { CodexManager, MANAGER_CONTROL } from './manager.js'
-import { codexProvider, launchOverridesProvider } from './provider.js'
+import { codexProvider, codexSetup, launchOverridesProvider } from './provider.js'
 
 /**
  * `AgentRuntime` over `codex app-server`.
@@ -258,7 +260,7 @@ const CAPABILITIES = {
 const PRESENTATION = {
   // The installed CLI's observed trailer and its cited source are recorded in docs/decisions.md.
   coAuthor: { name: 'Codex', email: 'noreply@openai.com' },
-  name: 'Codex',
+  name: CODEX_NAME,
   brand: 'codex',
   tagline: "OpenAI's coding agent, running locally through the Codex CLI.",
   signIn: { command: 'codex login' },
@@ -451,6 +453,8 @@ export class CodexRuntime implements AgentRuntime {
   /** Resolved on construction and refreshed on start, unknown until then; see `RuntimeInfo.provider`. */
   #provider: string | null = null
   #providerRead: Promise<void>
+  /** Codex's configuration as last read with the account, for whose key a model service takes (`keyedService`). */
+  #config: unknown = null
 
   constructor(options: CodexRuntimeOptions = {}) {
     this.#gitEnvironment = options.gitEnvironment
@@ -527,7 +531,7 @@ export class CodexRuntime implements AgentRuntime {
             : undefined
           this.#track(seen, stoppedCommands)
           const childrenMoved = this.#noteChildWork(seen)
-          for (const event of mapNotification(seen, this.#id)) {
+          for (const event of mapNotification(seen, this.#id, id ? this.#serviceOf(id) : null)) {
             const ended = event.type === 'turn/completed' && stoppedCommands?.length
               ? { ...event, turn: { ...event.turn, interruptedItems: stoppedCommands } }
               : event
@@ -612,10 +616,28 @@ export class CodexRuntime implements AgentRuntime {
     return this.#resolveProvider().then((provider) => { this.#provider = provider }, () => { this.#provider = null })
   }
 
+  /** The model service this thread is on, or the open conversation a sub-agent's thread belongs to, when it has a key of its own. */
+  #serviceOf(threadId: string): string | null {
+    const session = this.#sessions.get(threadId) ?? this.#sessions.get(this.#rootOf(threadId) ?? '')
+    return this.#serviceNamed(session?.modelProvider, threadId)
+  }
+
+  /** `keyedService`, with the name of a service the desk routed a thread to: Codex's configuration does not hold that one. */
+  #serviceNamed(provider: string | null | undefined, threadId: string): string | null {
+    const service = keyedService(this.#config, provider)
+    if (provider !== ROUTE_PROVIDER) return service
+    return (this.#sessions.get(threadId) ?? this.#sessions.get(this.#rootOf(threadId) ?? ''))?.routeName ?? service
+  }
+
   /** `AgentRuntime.providerAt`: a project's own `.codex/config.toml` can point its sessions elsewhere. */
   async providerAt(cwd: string): Promise<string | null> {
     await this.#providerRead
     return this.#provider === null ? null : this.#resolveProvider(cwd)
+  }
+
+  /** `AgentRuntime.setupAt`: the Codex the person chose to run, and what its configuration says of its provider. */
+  async setupAt(cwd: string): Promise<string> {
+    return JSON.stringify([this.#binaryPath, await codexSetup(this.#codexHome, this.#launch.env, this.#launch.overrides, cwd)])
   }
 
   async start(): Promise<void> {
@@ -990,6 +1012,7 @@ export class CodexRuntime implements AgentRuntime {
   async #forcedLoginMethod(): Promise<CodexProtocol.ForcedLoginMethod | null> {
     try {
       const response = await this.#server.request('config/read', {})
+      this.#config = response.config
       return response.config.forced_login_method ?? null
     } catch {
       return null
@@ -1408,6 +1431,7 @@ export class CodexRuntime implements AgentRuntime {
     return { ...(archived === undefined ? {} : { archived }), ...mapSession(thread, {
       runtime: this.#id,
       skip: this.#automatic(),
+      service: (provider) => this.#serviceNamed(provider, thread.id),
       // Whole by construction when paged. A turn read whole says for itself,
       // and no Codex measured has answered one short.
       itemsLoaded: thread.turns.every((turn) => turn.itemsView === 'full'),
@@ -1481,11 +1505,11 @@ export class CodexRuntime implements AgentRuntime {
     } catch { return false }
   }
 
-  createSession(options: SessionOptions): Promise<AgentSession> {
-    return this.#opened(() => this.#createSession(options))
+  createSession(options: SessionOptions, created?: (id: SessionId) => void): Promise<AgentSession> {
+    return this.#opened(() => this.#createSession(options, created))
   }
 
-  async #createSession(options: SessionOptions): Promise<AgentSession> {
+  async #createSession(options: SessionOptions, created?: (id: SessionId) => void): Promise<AgentSession> {
     const projection = new ToolProjection()
     const dynamicTools = this.#projectTools(projection, { workspaceRoot: options.cwd }, options.withheldTools)
     const { start, after } = await this.#startParamsFor(options)
@@ -1509,6 +1533,7 @@ export class CodexRuntime implements AgentRuntime {
     }).catch((error: unknown) => { throw refusedToOpen(error) })
     const session = await this.#register(response.thread, stateFromStartResponse(response), projection, {
       created: true,
+      onCreated: created,
       route: options.route ?? null,
       environment: options.environment,
       runtimeServers: options.runtimeServers,
@@ -1916,6 +1941,7 @@ export class CodexRuntime implements AgentRuntime {
     opened: {
       /** Started here rather than resumed or forked — see `CodexSessionDeps.created`. */
       readonly created?: boolean
+      readonly onCreated?: ((id: SessionId) => void) | undefined
       /** The model route it was opened on, which a thread set up like it needs again. */
       readonly route?: ResolvedModelRoute | null
       readonly environment?: Readonly<Record<string, string>> | undefined
@@ -1988,11 +2014,13 @@ export class CodexRuntime implements AgentRuntime {
     this.#ownStatus.delete(thread.id)
     this.#outlasting.delete(thread.id)
     this.#knownCwds.add(state.cwd)
+    opened.onCreated?.(session.id)
     this.#emit({
       type: 'session/started',
       session: mapSession(thread, {
         runtime: this.#id,
         skip: this.#automatic(),
+        service: (provider) => keyedService(this.#config, provider),
         settings: settingsFromState(state),
         options: session.options(),
         // A thread we just started has no history to load, so its transcript
@@ -2917,7 +2945,6 @@ const turnIdOf = (value: string) => value as unknown as import('@harnessdesk/pro
  * option wins when both are given, because it is the newer, deliberate form.
  */
 /** The provider name injected routes appear under. Exists in no config file. */
-const ROUTE_PROVIDER = 'harnessdesk_route'
 
 type ConfigValue = Exclude<NonNullable<CodexProtocol.v2.ThreadStartParams['config']>[string], undefined>
 

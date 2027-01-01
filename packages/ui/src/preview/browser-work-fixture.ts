@@ -148,7 +148,7 @@ export const browserQuestion = (key: SessionKey, session: Session, kind: 'site' 
           ],
           browser: { kind: 'browser' },
           options: [
-            { id: BROWSER_ALLOW_TURN, label: 'Allow once', intent: 'approve', once: true },
+            { id: BROWSER_ALLOW_TURN, label: 'Allow for this turn', intent: 'approve', lasts: 'turn' },
             { id: BROWSER_ALLOW_CONVERSATION, label: 'Allow in this conversation', intent: 'approveAlways' },
             { id: BROWSER_REFUSE, label: "Don't allow", intent: 'deny' },
           ],
@@ -176,7 +176,7 @@ export const browserQuestion = (key: SessionKey, session: Session, kind: 'site' 
           facts: [{ label: 'Address', value: 'https://example.com/docs/start' }],
           browser: { kind: 'site', site: 'example.com' },
           options: [
-            { id: BROWSER_ALLOW_TURN, label: 'Allow once', intent: 'approve', once: true },
+            { id: BROWSER_ALLOW_TURN, label: 'Allow for this turn', intent: 'approve', lasts: 'turn' },
             { id: BROWSER_ALLOW_CONVERSATION, label: 'Allow in this conversation', intent: 'approveAlways' },
             { id: BROWSER_ALLOW_ALWAYS, label: 'Always allow example.com', intent: 'approveAlways', grant: 'permanent' },
             { id: BROWSER_REFUSE, label: "Don't allow", intent: 'deny' },

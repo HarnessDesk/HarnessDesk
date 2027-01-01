@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import { writeFile } from 'node:fs/promises'
-import { createServer } from 'node:net'
+import { connect, createServer, Socket } from 'node:net'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { Lane } from '@harnessdesk/protocol'
@@ -51,4 +51,68 @@ test('an unrelated listener makes its block unavailable and probes leave no hand
   const allocator = new LaneAllocator({ list: () => leases, save: async lane => { const i = leases.findIndex(one => one.id === lane.id); if (i < 0) leases.push(lane); else leases[i] = lane }, available: availablePorts, create: async () => ({ cwd: '/work/lane', branch: 'harnessdesk/lane' }), active: () => false, busy: () => false })
   const lane = await allocator.allocate('g1', 'a', { start: address.port, width: 1, browserProfile: true })
   assert.ok(lane.ports.start > address.port); assert.equal(await availablePorts(lane.ports, Date.now() + 5000), true)
+})
+
+test('a server bound to every address, as most dev servers are, is seen', async (t) => {
+  for (const options of [{ port: 0 }, { port: 0, host: '0.0.0.0' }, { port: 0, host: '::', ipv6Only: true }]) {
+    const server = createServer(); server.listen(options); await once(server, 'listening')
+    t.after(() => new Promise<void>(resolve => server.close(() => resolve())))
+    const address = server.address(); assert.ok(address && typeof address !== 'string')
+    assert.equal(await availablePorts({ start: address.port, end: address.port }, Date.now() + 5000), false, JSON.stringify(options))
+  }
+})
+
+/** A port something listens on where `host` says, closed with the test. */
+const listening = async (t: TestContext, host: string): Promise<{ start: number; end: number }> => {
+  const server = createServer(); server.listen({ port: 0, host }); await once(server, 'listening')
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())))
+  const address = server.address(); assert.ok(address && typeof address !== 'string')
+  return { start: address.port, end: address.port }
+}
+
+test('a server is still seen when the desk was too busy to hear it in time', async (t) => {
+  const ports = await listening(t, '0.0.0.0')
+  const asked = availablePorts(ports, Date.now() + 5000)
+  // The loop stalls past the wait for an answer, as on a busy machine: the timer is due before the answer is read.
+  const until = Date.now() + 400
+  while (Date.now() < until) { /* busy */ }
+  assert.equal(await asked.catch(() => false), false)
+})
+
+/** Windows is slow to refuse a closed port, so there silence is how an empty one sounds. */
+const HEARS_SILENCE = { skip: process.platform === 'win32' }
+
+test('a call nobody answers does not say the port is empty', HEARS_SILENCE, async (t) => {
+  const { start } = await listening(t, '127.0.0.1')
+  const free = { start: start + 1, end: start + 1 }
+  const silent = (): Socket => new Socket()
+  await assert.rejects(availablePorts(free, Date.now() + 5000, false, silent), /did not answer/)
+  // A new lane takes no block that loopback says nothing about.
+  assert.equal(await availablePorts(free, Date.now() + 5000, true, silent), false)
+})
+
+test('a new lane is not refused because a network address says nothing', async (t) => {
+  const { start } = await listening(t, '127.0.0.1')
+  const free = { start: start + 1, end: start + 1 }
+  // As a VPN that swallows calls to its own address does.
+  const mute = (options: { host: string; port: number }): Socket => ['127.0.0.1', '::1'].includes(options.host) ? connect(options) : new Socket()
+  assert.equal(await availablePorts(free, Date.now() + 5000, true, mute), true)
+})
+
+test('giving ports back stops at the first address that says nothing, and a new lane still asks every one', HEARS_SILENCE, async (t) => {
+  const { start } = await listening(t, '127.0.0.1')
+  const wide = { start: start + 1, end: start + 100 }
+  let calls = 0
+  // Whatever calls `::1` hears nothing back, and every other address answers that nobody is there.
+  const dial = (options: { host: string; port: number }): Socket => {
+    calls++
+    const socket = new Socket()
+    if (options.host !== '::1') queueMicrotask(() => socket.emit('error', Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })))
+    return socket
+  }
+  await assert.rejects(availablePorts(wide, Date.now() + 5000, false, dial), /did not answer/)
+  assert.ok(calls <= 32, `one round of calls, then the lane is kept: ${calls}`)
+  calls = 0
+  assert.equal(await availablePorts(wide, Date.now() + 5000, true, dial), false)
+  assert.ok(calls >= 200, `a block for a new lane is asked whole: ${calls}`)
 })

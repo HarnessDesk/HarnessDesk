@@ -32,6 +32,20 @@ export const MCP_INSTRUCTIONS = [
   'Work happens in the projects that are open: projects lists them, and open asks the person to add another folder.',
   'What the person has not allowed is refused, and only they can change that, in HarnessDesk. Do not use the command line instead. Their agents\' questions and approvals are theirs to answer there too.',
 ].join(' ')
+/** How long a call can wait for the person to allow the assistant, where its client lets a call run that long: long enough to come back from another room. */
+export const MCP_PERSON_WAIT_MS = 5 * 60_000
+/**
+ * How long this client lets a call wait. Most cut a call off at about a minute, and then nobody is told what the call
+ * waited for, so that is what is assumed. Claude Code has no such limit: a call of a local server may run for hours,
+ * and only one that says nothing for 30 minutes is ended (code.claude.com/docs/en/mcp, read 2026-12-30). For another
+ * client, whoever writes its configuration knows the limit set there and says so in `HARNESSDESK_MCP_WAIT_SECONDS`.
+ */
+export function personWaitMs(client: string, said: string | undefined): number {
+  if (said !== undefined && /^[1-9]\d{0,4}$/.test(said)) return Math.min(Number(said) * 1_000, MCP_PERSON_WAIT_MS)
+  return client === 'claude-code' ? MCP_PERSON_WAIT_MS : ASSISTANT_WAIT_MAX_MS
+}
+/** What a client that shows progress is told while a page waits. */
+const ASKING = 'HarnessDesk is asking the person whether to allow this assistant. Tell them to answer in HarnessDesk: this goes on by itself once they do.'
 /** What a peer that does not say who it is is called. */
 const UNNAMED = { name: 'mcp-client', version: '0' } as const
 /**
@@ -129,18 +143,23 @@ export async function serveMcp(argv: readonly string[]): Promise<number> {
 
     const meta = params['_meta'] && typeof params['_meta'] === 'object' ? params['_meta'] as Record<string, unknown> : {}
     const token = meta['progressToken']
-    const progressing = waits && (typeof token === 'string' || typeof token === 'number')
+    const reports = typeof token === 'string' || typeof token === 'number', progressing = waits && reports
     const total = Number(argv[argv.indexOf('--timeout') + 1])
     let state: string | null = null, last = 0
     const begun = Date.now()
-    const progress = (elapsedMs: number) => {
+    const report = (elapsedMs: number, message: string, of?: number) => {
       if (signal.aborted) return
       const at = Math.max(elapsedMs / 1000, last + 0.001)
       last = at
-      const run = String(input['run'] ?? '')
-      send({ method: 'notifications/progress', params: { progressToken: token, progress: at, total, message: state ? `Run ${run} is ${state}` : `Waiting for run ${run}` } })
+      send({ method: 'notifications/progress', params: { progressToken: token, progress: at, ...(of === undefined ? {} : { total: of }), message } })
     }
-    const ticker = progressing ? setInterval(() => progress(Date.now() - begun), MCP_PROGRESS_EVERY_MS) : undefined
+    const progress = (elapsedMs: number) => {
+      const run = String(input['run'] ?? '')
+      report(elapsedMs, state ? `Run ${run} is ${state}` : `Waiting for run ${run}`, total)
+    }
+    let asking = false
+    // While the person is asked, that is what the call waits for, and a run is not looked at yet.
+    const ticker = progressing ? setInterval(() => { if (!asking) progress(Date.now() - begun) }, MCP_PROGRESS_EVERY_MS) : undefined
     let out = ''
     // Kept as written: a failing command's own refusal is its last write, after any preview or warning.
     const err: string[] = []
@@ -153,7 +172,13 @@ export async function serveMcp(argv: readonly string[]): Promise<number> {
       surface: 'mcp',
       peer,
       // The call that needs something not yet allowed is the one that asks for it, and waits for the answer.
-      ask: { needs: tool.tier === 'run' ? ['start'] : tool.tier === 'settings' ? ['settings'] : [], waitMs: ASSISTANT_WAIT_MAX_MS },
+      ask: { needs: tool.tier === 'run' ? ['start'] : tool.tier === 'settings' ? ['settings'] : [], waitMs: personWaitMs(peer.name, process.env['HARNESSDESK_MCP_WAIT_SECONDS']) },
+      ...(reports ? { onAsking: () => {
+        const say = () => report(Date.now() - begun, ASKING), again = setInterval(say, MCP_PROGRESS_EVERY_MS)
+        asking = true
+        say()
+        return () => { clearInterval(again); asking = false }
+      } } : {}),
       ...(progressing ? { onProgress: (seen: string, elapsedMs: number) => { if (seen !== state) { state = seen; progress(elapsedMs) } } } : {}),
     }
     let exit: number

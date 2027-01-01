@@ -1,14 +1,16 @@
-import { execFile, execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { accessSync, constants, mkdirSync, writeFileSync, readFileSync, realpathSync } from 'node:fs'
-import { open, realpath, lstat } from 'node:fs/promises'
+import { open, readFile, realpath, lstat } from 'node:fs/promises'
 import { delimiter, join, resolve, relative, isAbsolute, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { promisify } from 'node:util'
-import { CREDENTIAL_READS, CREDENTIAL_REFUSAL, gitRepositoryOptions, gitWritePreferences, parseGitWrite, parseGitCommand, gitCommandUsesAbsoluteBinary, gitCommandDirectories, parseCompletedGitCommand, gitAliasResolver, redactGitCommand, type CredentialRead, type GitAliasResolver, type GitSteerMode, type GitWrite, type ToolResult, type TurnId } from '@harnessdesk/protocol'
+import { CREDENTIAL_READS, CREDENTIAL_REFUSAL, UNREAD_GIT_WRITE, gitRepositoryOptions, gitWritePreferences, parseGitWrite, parseGitCommand, gitCommandUsesAbsoluteBinary, gitCommandDirectories, gitCommandLine, gitCommandNamesPush, parseCompletedGitCommand, gitAliasResolver, redactGitCommand, type CredentialRead, type GitAliasResolver, type GitSteerMode, type GitWrite, type ToolResult, type TurnId } from '@harnessdesk/protocol'
 import type { HeldQuestion } from '../ceilings/gate.js'
 import type { GitGateway, GitRecordEntry } from './index.js'
 import { gitSteerContext } from './steer-context.js'
+import { gitReader } from './git-reader.js'
+import { PushLog, datedWithin, madeWhile, type PushTrace, type PushesSeen, type Ran } from './push-traces.js'
 const exec = promisify(execFile)
 const FORGE_OPERATIONS: Readonly<Record<string, GitRecordEntry['op']>> = { pr_create: 'pr.create', pr_update: 'pr.update', pr_merge: 'pr.merge', pr_comment: 'pr.comment', pr_review: 'pr.review', issue_comment: 'issue.comment' }
 export interface SteerScope { readonly runtime: string; readonly sessionId: string; readonly cwd: string; readonly root: string; readonly turn: string; readonly activeTurn?: TurnId; readonly name: string; readonly owner?: object }
@@ -36,6 +38,10 @@ export interface SteeringPort {
 }
 const quoted = (value: string) => /^[A-Za-z0-9_./:@%+=,-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`
 export const gitCommandText = (binary: string, argv: readonly string[]) => [binary, ...argv].map(quoted).join(' ')
+/** The branch a push went to, without its remote's name. */
+const branchOf = (trace: PushTrace): string => trace.branch.split('/').slice(1).join('/')
+/** Whether a push shown in the repository's log went to this branch of a remote. */
+const ownBranch = (trace: PushTrace, branch: string | undefined): boolean => branchOf(trace) === branch
 const find = (name: string, path: string): string => {
   for (const part of path.split(delimiter)) {
     const candidate = resolve(part, name)
@@ -43,25 +49,46 @@ const find = (name: string, path: string): string => {
   }
   return ''
 }
+/**
+ * The write a stand-in asks about, read again here. What the names in it stood
+ * for there comes with the call, since a variable of that process, which the
+ * host does not have, may say it. A stand-in asks only about what it took for a
+ * write, so one that is none read either way, or another one each way, is held.
+ */
+const steeredWrite = (params: Record<string, unknown>, own: GitAliasResolver | undefined): GitWrite | null => {
+  const binary = params['binary'], argv = params['argv'], aliases = params['aliases']
+  if (binary !== 'gh' && binary !== 'git' || !Array.isArray(argv) || !argv.every(value => typeof value === 'string')) return null
+  const write = parseGitWrite(binary, argv, own)
+  if (!aliases || typeof aliases !== 'object') return write
+  const there = new Map(Object.entries(aliases).map(([name, found]) => [name, [found].flat().filter((value): value is string => typeof value === 'string')]))
+  const asked = parseGitWrite(binary, argv, (verb, globals) => there.get(verb) ?? own?.(verb, globals)) ?? UNREAD_GIT_WRITE
+  if (!write || write === UNREAD_GIT_WRITE) return asked
+  // Read as two different writes, the question would show one and the command make the other.
+  return JSON.stringify(write) === JSON.stringify(asked) || write.kind === 'unmappable' ? write : asked.kind === 'unmappable' ? asked : UNREAD_GIT_WRITE
+}
 /** The read of a credential a call is about: what the stand-in was asked to run, or what the bridge's hook says it denied. */
 const credentialRead = (params: Record<string, unknown>, aliasesIn: (cwd: string) => GitAliasResolver): CredentialRead | undefined => {
   if (params['modeOnly'] === true) return CREDENTIAL_READS.find(read => read === params['credential'])
-  const binary = params['binary'], argv = params['argv'], cwd = params['cwd']
-  if (binary !== 'gh' && binary !== 'git' || !Array.isArray(argv) || !argv.every(value => typeof value === 'string')) return undefined
-  const write = parseGitWrite(binary, argv, typeof cwd === 'string' ? aliasesIn(cwd) : undefined)
+  const cwd = params['cwd'], write = steeredWrite(params, typeof cwd === 'string' ? aliasesIn(cwd) : undefined)
   return write?.kind === 'unmappable' ? write.credential : undefined
 }
 /** The single settings resolver, host environment installer and steering path. */
 export class GitSteering {
+  /** Commands steering answered, and those something was said of after they ended, by their turn. */
   readonly #seen = new Map<string, Set<string>>()
-  readonly #tickets = new Map<string, { expiresAt: number; scope: SteerScope; command: string; op: GitRecordEntry['op']; number?: number; branch?: string; sha?: string; repository: string | null }>()
+  readonly #told = new Map<string, Set<string>>()
+  readonly #tickets = new Map<string, { at: number; expiresAt: number; scope: SteerScope; command: string; op: GitRecordEntry['op']; number?: number; branch?: string; sha?: string; repository: string | null }>()
+  /** Pushes already said, or the person's own, each by its entry in the repository's log. */
+  readonly #traced = new Set<string>()
+  /** Pushes the person is making in the app now, by their repository. */
+  readonly #byPerson = new Set<{ readonly common: string; readonly at: number }>()
+  readonly #logs = new Map<string, PushLog>()
+  readonly #places = new Map<string, Promise<{ readonly common: string; readonly own: string }>>()
   readonly directory: string
   readonly #git: string
   readonly #gh: string
   #installed = false
-  readonly #aliases = gitAliasResolver(args => {
-    try { return execFileSync(this.#git, [...args], { encoding: 'utf8', timeout: 5000, maxBuffer: 2 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch { return undefined }
-  })
+  readonly #aliases = gitAliasResolver(args => gitReader(this.#git)(args))
   commandCwd(command: string, cwd: string): string { return gitCommandDirectories(command).reduce((base, path) => resolve(base, path), cwd) }
   parseCommand(command: string, cwd: string): GitWrite | null {
     return parseGitCommand(command, 0, (verb, globals) => this.#aliases(verb, ['-C', cwd, ...globals]))
@@ -86,11 +113,13 @@ export class GitSteering {
       for (const binary of ['git', 'gh']) {
         // The shell handles host paths containing spaces, and packaged Electron
         // must run as Node. No PATH lookup for the host interpreter.
-        const script = join(this.directory, `${binary}.mjs`)
-        writeFileSync(script, `import { runGitStandIn } from ${JSON.stringify(entry)}; await runGitStandIn(${JSON.stringify(binary)}, process.argv.slice(2));\n`, { mode: 0o600 })
+        const script = join(this.directory, `${binary}.mjs`), actual = binary === 'git' ? this.#git : this.#gh
+        writeFileSync(script, `import { runGitStandIn } from ${JSON.stringify(entry)}; await runGitStandIn(${JSON.stringify(binary)}, process.argv.slice(2), ${JSON.stringify(actual)});\n`, { mode: 0o600 })
         const reads = binary === 'git' ? '--version|status|diff|log|show|rev-parse|rev-list|ls-files|ls-tree|cat-file|for-each-ref|symbolic-ref|describe|blame|grep|help|version|check-ref-format|check-ignore' : 'version|help'
         const realVar = binary === 'git' ? 'HD_GIT_REAL_GIT' : 'HD_GIT_REAL_GH'
-        writeFileSync(join(this.directory, binary), `#!/bin/sh\n# HARNESSDESK_GIT_STAND_IN\ncase "$1" in ${reads})\n  real="$${realVar}"\n  case "$real" in */git-steer-bin/*|"") echo 'HarnessDesk: refusing recursive or unavailable git stand-in.' >&2; exit 1;; esac\n  if LC_ALL=C /usr/bin/head -c 256 \"$real\" | /usr/bin/grep -q HARNESSDESK_GIT_STAND_IN; then echo 'HarnessDesk: refusing recursive git stand-in.' >&2; exit 1; fi\n  unset HD_TOOLS_SOCKET HD_TOOLS_CALLER HD_GIT_CALLER\n  exec "$real" "$@";;\nesac\n${process.versions.electron ? 'ELECTRON_RUN_AS_NODE=1 ' : ''}exec ${quoted(process.execPath)} ${quoted(script)} "$@"\n`, { mode: 0o700 })
+        // Where the real one is stands in the file as well: a program that starts Git with a small environment
+        // of its own, as a project's tests do, still finds it.
+        writeFileSync(join(this.directory, binary), `#!/bin/sh\n# HARNESSDESK_GIT_STAND_IN\ncase "$1" in ${reads})\n  real="$${realVar}"\n  [ -n "$real" ] || real=${quoted(actual)}\n  case "$real" in */git-steer-bin/*|"") echo 'HarnessDesk: refusing recursive or unavailable git stand-in.' >&2; exit 1;; esac\n  if LC_ALL=C /usr/bin/head -c 256 \"$real\" | /usr/bin/grep -q HARNESSDESK_GIT_STAND_IN; then echo 'HarnessDesk: refusing recursive git stand-in.' >&2; exit 1; fi\n  unset HD_TOOLS_SOCKET HD_TOOLS_CALLER HD_TOOLS_AGENT HD_GIT_CALLER\n  exec "$real" "$@";;\nesac\n${process.versions.electron ? 'ELECTRON_RUN_AS_NODE=1 ' : ''}exec ${quoted(process.execPath)} ${quoted(script)} "$@"\n`, { mode: 0o700 })
       }
       // Restore PATH after login profiles without replacing the user's files. Not below Git: it puts its own
       // directory first on the PATH of everything it starts, and names it in GIT_EXEC_PATH, so a zsh hook finds
@@ -102,9 +131,9 @@ export class GitSteering {
     return { PATH: `${this.directory}${delimiter}${path}`, HD_GIT_REAL_GIT: this.#git, HD_GIT_REAL_GH: this.#gh, HD_GIT_STEER: mode, HD_GIT_CALLER: caller, HD_GIT_STARTED_BY_GIT: '', ZDOTDIR: this.directory, HD_GIT_USER_ZDOTDIR: process.env['HD_GIT_USER_ZDOTDIR'] ?? process.env['ZDOTDIR'] ?? '' }
   }
   #key(scope: SteerScope): string { return `${scope.runtime}\0${scope.sessionId}\0${scope.turn}` }
-  #mark(scope: SteerScope, command: string): void {
-    const key = this.#key(scope), seen = this.#seen.get(key) ?? new Set<string>(); seen.add(command); this.#seen.set(key, seen)
-    if (this.#seen.size > 2000) this.#seen.delete(this.#seen.keys().next().value!)
+  #mark(scope: SteerScope, command: string, kept = this.#seen): void {
+    const key = this.#key(scope), commands = kept.get(key) ?? new Set<string>(); commands.add(command); kept.set(key, commands)
+    if (kept.size > 2000) kept.delete(kept.keys().next().value!)
   }
   async #gitRead(scope: SteerScope, args: readonly string[]): Promise<string> {
     return (await exec(this.#git, ['-C', scope.cwd, '--no-pager', '-c', 'core.fsmonitor=false', ...args], { timeout: 10_000, maxBuffer: 2 * 1024 * 1024 })).stdout.trim()
@@ -158,7 +187,14 @@ export class GitSteering {
   #aliasesIn = (cwd: string): GitAliasResolver => (verb, globals) => this.#aliases(verb, ['-C', cwd, ...globals])
   async handle(runtime: string, sessionId: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<SteerReply> {
     const read = credentialRead(params, this.#aliasesIn)
-    if (!read) return this.#answer(await this.port.scope(runtime, sessionId), params, signal)
+    if (!read) {
+      let scope: SteerScope | null
+      // A chat with no place to work: the agent reads which, and what to do about it.
+      try { scope = await this.port.scope(runtime, sessionId) } catch (error) {
+        return { action: 'done', ok: false, output: `HarnessDesk: ${error instanceof Error ? error.message : String(error)}` }
+      }
+      return this.#answer(scope, params, signal)
+    }
     // The audit line is written before anything that can fail, since whatever fails the command is refused.
     // The one way it still runs is steering switched off for the project, which only a live conversation can say.
     const record = () => this.port.audit?.(runtime, sessionId, { command: read, reason: CREDENTIAL_REFUSAL })
@@ -185,10 +221,10 @@ export class GitSteering {
     if (params['modeOnly'] === true) return { action: this.steerFor(scope.root) === 'off' ? 'own' : 'done' }
     if (typeof params['ticket'] === 'string') return this.#finishOwn(scope, params['ticket'], params['exitCode'])
     if (params['binary'] !== 'git' && params['binary'] !== 'gh' || !Array.isArray(params['argv']) || !params['argv'].every(value => typeof value === 'string')) return { action: 'done', ok: false, output: 'HarnessDesk: invalid steering request.' }
-    if (typeof params['cwd'] === 'string' && !await this.inside(scope.cwd, params['cwd'])) return { action: 'done', ok: false, output: 'HarnessDesk: this command is outside the conversation checkout; use the git_push tool.' }
+    if (typeof params['cwd'] === 'string' && !await this.inside(scope.cwd, params['cwd']) && !await this.sameCheckout(scope.cwd, params['cwd'])) return { action: 'done', ok: false, output: 'HarnessDesk: this command is outside the conversation checkout; use the git_push tool.' }
     if (this.port.available?.(scope) === false) return { action: 'done', ok: false, output: 'HarnessDesk: this caller has no live conversation.' }
     const cwd = typeof params['cwd'] === 'string' ? params['cwd'] : scope.cwd
-    const command = gitCommandText(params['binary'], params['argv']), write = parseGitWrite(params['binary'], params['argv'], (verb, globals) => this.#aliases(verb, ['-C', cwd, ...globals]))
+    const command = gitCommandText(params['binary'], params['argv']), write = steeredWrite(params, this.#aliasesIn(cwd))
     if (!write) return { action: 'own' }
     if (!await this.sameCheckout(scope.cwd, cwd)) return { action: 'done', ok: false, output: 'HarnessDesk: this command is in a different repository; use its own conversation.' }
     return this.steer(scope, command, write, true, signal, cwd, typeof params['caller'] === 'string' ? params['caller'] : undefined,
@@ -197,11 +233,12 @@ export class GitSteering {
   async inside(root: string, cwd: string): Promise<boolean> {
     try { const path = relative(await realpath(root), await realpath(cwd)); return path === '' || !path.startsWith('../') && path !== '..' && !isAbsolute(path) } catch { return false }
   }
+  /** `root` can be a folder of its checkout. Git works on all of it from there, so a command from anywhere in it is the same one. */
   async sameCheckout(root: string, cwd: string): Promise<boolean> {
-    if (!await this.inside(root, cwd)) return false
     try {
       const top = async (path: string) => realpath((await exec(this.#git, ['-C', path, 'rev-parse', '--show-toplevel'], { timeout: 5000 })).stdout.trim())
-      return await top(root) === await top(cwd)
+      const here = await top(root)
+      return here === await top(cwd) && await this.inside(here, cwd)
     } catch { return false }
   }
   /**
@@ -250,9 +287,12 @@ export class GitSteering {
         const repository = pinned ?? await this.gateway.proposedRepository(scope.cwd)
         const becomes = translated.branch ? `Push ${translated.branch} to ${repository ?? 'the project repository'} · ${translated.sha?.slice(0, 7)}` : translated.tool
         const push = translated.tool === 'git_push'
+        // Whether this push may make the branch: none of the desk's own went there before. It says so, as the desk's own question does.
+        const makes = push && !(pinned && (await this.gateway.record({ repository: pinned, branch: translated.branch!, limit: 1000 }).catch(() => [])).some(row => row.op === 'push' && row.outcome === 'ok'))
+        const lasts = !push ? undefined : !pinned ? 'project' as const : makes ? 'conversation' as const : undefined
         const answer = await this.port.ask(scope, { gateway: true, summary: `${scope.name} wants to run ${translated.tool === 'git_push' ? 'git push' : 'a forge write'} itself`,
-          reason: `${!pinned && push ? 'Approve and pin this repository for the project. ' : ''}Through HarnessDesk the write is recorded and runs without this checkout’s git settings. Its own command is not recorded as HarnessDesk’s.`, facts: [{ label: 'Repository', value: `${repository ?? 'Not pinned'}${!pinned && push ? ' (pinned on approval)' : ''}` }, ...(translated.branch ? [{ label: 'Branch', value: translated.branch }, { label: 'Head', value: translated.sha! }] : []), { label: 'Command', value: command }, { label: 'Becomes', value: becomes }],
-          options: [{ id: 'allow', label: push ? 'Push through HarnessDesk' : 'Write through HarnessDesk', intent: 'approve' }, ...(allowOwn ? [{ id: 'own', label: push ? 'Let it use its own git' : 'Let it use its own gh', intent: 'alternative' as const }] : []), { id: 'refuse', label: push ? "Don't push" : "Don't write", intent: 'deny' }] }, signal)
+          reason: `${!pinned && push ? 'Approve and pin this repository for the project. ' : ''}${makes ? 'Where this makes the branch, later pushes to it from this conversation go through without asking. ' : ''}Through HarnessDesk the write is recorded and runs without this checkout’s git settings. Its own command is not recorded as HarnessDesk’s.`, facts: [{ label: 'Repository', value: `${repository ?? 'Not pinned'}${!pinned && push ? ' (pinned on approval)' : ''}` }, ...(translated.branch ? [{ label: 'Branch', value: translated.branch }, { label: 'Head', value: translated.sha! }] : []), { label: 'Command', value: command }, { label: 'Becomes', value: becomes }],
+          options: [{ id: 'allow', label: push ? 'Push through HarnessDesk' : 'Write through HarnessDesk', intent: 'approve', ...(lasts ? { lasts } : {}) }, ...(allowOwn ? [{ id: 'own', label: push ? 'Let it use its own git' : 'Let it use its own gh', intent: 'alternative' as const }] : []), { id: 'refuse', label: push ? "Don't push" : "Don't write", intent: 'deny' }] }, signal)
         signal?.throwIfAborted()
         if (this.port.available?.(scope) === false) throw new Error('This conversation is still completing its reopen.')
         if (answer === 'standing' && allowOwn) {
@@ -261,7 +301,7 @@ export class GitSteering {
           if (!repository) throw new Error('The project repository could not be identified for the outside record. Use git_push to approve the repository first.')
           if (this.#tickets.size >= 2000) throw new Error('Too many own-git commands are waiting for a result.')
           this.#expireTickets()
-          this.#tickets.set(ticket, { expiresAt: Date.now() + 10 * 60_000, scope, command, op: translated.tool === 'git_push' ? 'push' : FORGE_OPERATIONS[translated.tool] ?? 'observed', ...(typeof translated.args['number'] === 'number' ? { number: translated.args['number'] } : {}), repository, ...(translated.branch ? { branch: translated.branch } : {}), ...(translated.sha ? { sha: translated.sha } : {}) })
+          this.#tickets.set(ticket, { at: Date.now(), expiresAt: Date.now() + 10 * 60_000, scope, command, op: translated.tool === 'git_push' ? 'push' : FORGE_OPERATIONS[translated.tool] ?? 'observed', ...(typeof translated.args['number'] === 'number' ? { number: translated.args['number'] } : {}), repository, ...(translated.branch ? { branch: translated.branch } : {}), ...(translated.sha ? { sha: translated.sha } : {}) })
           this.port.say(scope, `Own git allowed · ${command}`, false, 'Own git allowed')
           return { action: 'own', ticket }
         }
@@ -305,6 +345,7 @@ export class GitSteering {
     const pending = this.#tickets.get(ticket)
     if (!Number.isInteger(exitCode) || !pending || pending.scope.runtime !== scope.runtime || pending.scope.sessionId !== scope.sessionId) return { action: 'done', ok: false, output: 'HarnessDesk: invalid own-git receipt.' }
     this.#tickets.delete(ticket)
+    if (pending.op === 'push') for (const trace of await this.#traces(scope.cwd, { startedAt: pending.at })) if (ownBranch(trace, pending.branch)) this.#trace(trace)
     // A receipt is only a hint to re-read the pinned remote, never proof of
     // what the caller wrote. Outside recording includes person-allowed git.
     if (this.recordOutside && pending.repository && pending.branch) {
@@ -313,18 +354,100 @@ export class GitSteering {
     }
     return { action: 'done', ok: exitCode === 0, output: 'HarnessDesk: own git result recorded as Outside (own-git-allowed).' }
   }
-  async completed(scope: SteerScope, command: string, exitCode: number | null | undefined, cwd = scope.cwd): Promise<void> {
-    if (exitCode !== 0) return
+  #trace(trace: PushTrace): void {
+    this.#traced.add(trace.key)
+    if (this.#traced.size > 5000) this.#traced.delete(this.#traced.keys().next().value!)
+  }
+  /** Where the checkout's repository keeps what all its worktrees share, and what is this one's alone. */
+  #place(cwd: string): Promise<{ readonly common: string; readonly own: string }> {
+    const kept = this.#places.get(cwd)
+    if (kept) return kept
+    const place = exec(this.#git, ['-C', cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir', '--git-dir'], { timeout: 5000 }).then(async ({ stdout }) => {
+      const [common, own] = stdout.trim().split('\n')
+      return { common: await realpath(common!), own: own! }
+    })
+    this.#places.set(cwd, place)
+    place.catch(() => this.#places.delete(cwd))
+    if (this.#places.size > 500) this.#places.delete(this.#places.keys().next().value!)
+    return place
+  }
+  async #pushes(cwd: string): ReturnType<PushLog['read']> {
+    const { common } = await this.#place(cwd), log = this.#logs.get(common) ?? new PushLog(common)
+    this.#logs.set(common, log)
+    if (this.#logs.size > 200) this.#logs.delete(this.#logs.keys().next().value!)
+    return log.read()
+  }
+  async #traces(cwd: string, ran: Ran): Promise<readonly PushTrace[]> {
+    try { return (await this.#pushes(cwd)).pushes.filter(push => madeWhile(push, ran)) } catch { return [] }
+  }
+  /** What the log of pushes shows as a command begins, `at` being when it did. Null where it could not be read. */
+  async pushesSeen(cwd: string, at = Date.now()): Promise<PushesSeen | null> {
+    try { return { at, keys: (await this.#pushes(cwd)).keys } } catch { return null }
+  }
+  /** Runs a push the person makes in the app. No command that runs meanwhile is told to have made it. */
+  async personPushes<T>(root: string, push: () => Promise<T>): Promise<T> {
+    const place = await this.#place(root).catch(() => null)
+    if (!place) return push()
+    const at = Date.now(), own = { common: place.common, at }
+    this.#byPerson.add(own)
+    try {
+      const before = await this.pushesSeen(root, at)
+      try { return await push() } finally { for (const trace of await this.#traces(root, { startedAt: at, before })) this.#trace(trace) }
+    } finally { this.#byPerson.delete(own) }
+  }
+  /** Whether steering already answered this command in this turn, in these words or in others that mean the same. */
+  #answered(scope: SteerScope, command: string, cwd: string, parsed: GitWrite | null): boolean {
+    const seen = this.#seen.get(this.#key(scope))
+    if (!seen) return false
+    // Match normalized argv too: the command item may use different quoting.
+    return seen.has(command) || !gitCommandUsesAbsoluteBinary(command) && [...seen].some(one => JSON.stringify(this.parseCommand(one, cwd)) === JSON.stringify(parsed))
+  }
+  /**
+   * The pushes made while a command ran that nobody was asked about. An entry says that a push was made, not by
+   * whom: worktrees share the log, and the person has a terminal. `its` are those the command itself names, where it
+   * ended well; the others are said as what is known, where the commit was this checkout's or the line names a push.
+   * `known` are those it names that were said already or are the person's.
+   */
+  async #unasked(scope: SteerScope, command: string, exitCode: number | null | undefined, cwd: string, ran: Ran): Promise<{ readonly its: readonly PushTrace[]; readonly others: readonly PushTrace[]; readonly known: readonly PushTrace[] }> {
+    const traces = await this.#traces(scope.cwd, ran)
+    if (!traces.length) return { its: [], others: [], known: [] }
+    const { common, own } = await this.#place(scope.cwd), here = await readFile(join(own, 'logs', 'HEAD'), 'utf8').catch(() => '')
+    const alias: GitAliasResolver = (verb, globals) => this.#aliases(verb, ['-C', cwd, ...globals])
+    const names = gitCommandNamesPush(command, alias), parsed = names ? parseCompletedGitCommand(command, alias) : null
+    const ended = names && exitCode === 0 && !this.#answered(scope, command, cwd, parsed)
+    const its = (trace: PushTrace): boolean => ended && datedWithin(trace, ran) &&
+      (parsed?.kind === 'push' && parsed.branch ? ownBranch(trace, parsed.branch) : here.includes(trace.sha) || command.includes(branchOf(trace)))
+    // From here on nothing waits, so of two commands that end together only one says a push.
+    const since = (trace: PushTrace, at: number): boolean => trace.at >= Math.floor(at / 1000) * 1000
+    const accounted = (trace: PushTrace): boolean => this.#traced.has(trace.key) || [...this.#byPerson].some(one => one.common === common && since(trace, one.at))
+    const known = traces.filter(accounted), fresh = traces.filter(trace => !accounted(trace) && (names || here.includes(trace.sha)) &&
+      // One the person has just let run is known when it ends.
+      ![...this.#tickets.values()].some(ticket => ticket.op === 'push' && ticket.scope.root === scope.root && ownBranch(trace, ticket.branch) && since(trace, ticket.at)))
+    for (const trace of fresh) this.#trace(trace)
+    return { its: fresh.filter(its), others: fresh.filter(trace => !its(trace)), known: known.filter(its) }
+  }
+  /** A command has ended. `ran` says when it ran and what the log showed as it began, where the agent or the host knows. */
+  async completed(scope: SteerScope, command: string, exitCode: number | null | undefined, cwd = scope.cwd, ran?: Ran): Promise<void> {
     cwd = this.commandCwd(command, cwd)
+    const { its, others, known } = ran ? await this.#unasked(scope, command, exitCode, cwd, ran) : { its: [], others: [], known: [] }
+    if (its.length || others.length || known.length) this.#mark(scope, command, this.#told)
+    if (its.length || others.length) {
+      if (this.steerFor(scope.root) !== 'off') {
+        if (its.length) this.port.say(scope, `A push went around HarnessDesk · ${gitCommandLine(command)}`, true)
+        if (others.length) this.port.say(scope, `A push was made while this command ran · ${[...new Set(others.map(trace => trace.branch))].join(', ')} · ${gitCommandLine(command)}`, true)
+      }
+      const repository = this.recordOutside ? await this.gateway.pins.pinned(scope.root) : null
+      if (repository) for (const branch of new Set([...its, ...others].map(branchOf))) await this.gateway.remoteHead(repository, branch)
+      return
+    }
+    // What it names was said already, by a command that ran at the same time or of this one, or was the person's.
+    if (exitCode !== 0 || this.#told.get(this.#key(scope))?.has(command)) return
     const parsed = parseCompletedGitCommand(command, (verb, globals) => this.#aliases(verb, ['-C', cwd, ...globals]))
-    if (!parsed || parsed.kind === 'unmappable' || !await this.sameCheckout(scope.cwd, cwd)) return
+    if (!parsed || parsed.kind === 'unmappable' && !parsed.push || !await this.sameCheckout(scope.cwd, cwd)) return
     if (this.steerFor(scope.root) !== 'off') {
-      const seen = this.#seen.get(this.#key(scope))
-      if (seen?.has(command)) return
-      // Match normalized argv too: the command item may use different quoting.
-      if (!gitCommandUsesAbsoluteBinary(command) && seen && [...seen].some(one => JSON.stringify(this.parseCommand(one, cwd)) === JSON.stringify(parsed))) return
-      this.#mark(scope, command)
-      this.port.say(scope, `${parsed.kind === 'push' ? 'A push' : 'A forge write'} went around HarnessDesk · ${redactGitCommand(command)}`, true)
+      if (this.#answered(scope, command, cwd, parsed)) return
+      this.#mark(scope, command, this.#told)
+      this.port.say(scope, `${parsed.kind === 'forge' ? 'A forge write' : 'A push'} went around HarnessDesk · ${gitCommandLine(command)}`, true)
     }
     if (!this.recordOutside || parsed.kind !== 'push' || !await this.inside(scope.cwd, cwd)) return
     const branch = parsed.branch ?? await this.#gitRead(scope, ['branch', '--show-current'])

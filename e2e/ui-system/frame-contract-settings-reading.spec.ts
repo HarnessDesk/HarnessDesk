@@ -20,7 +20,7 @@ for (const theme of ['light', 'dark'] as const) {
   for (const width of [2200, 1440, 1100, 720]) {
     test(`E2 Settings skills redirects to the wide Customize page at ${width} in ${theme}`, async ({ page }) => {
       await measureDestination(page, 'frame-wall=settings&frame-section=skills', 'wide', theme, width)
-      await expect(page.locator('[data-page-destination="library"]:visible h1')).toHaveText('Customize')
+      await expect(page.locator('[data-slot="top-bar"]:visible').getByRole('heading', { level: 1 })).toHaveText('Customize')
       await expect(page.locator('[data-page-destination="settings"]:visible')).toHaveCount(0)
       await expect(page.locator('[data-slot="top-bar"]:visible [data-topbar-title]')).toHaveCount(0)
       await expect(page.getByRole('searchbox', { name: 'Search skills', exact: true })).toBeVisible()
@@ -34,7 +34,13 @@ for (const theme of ['light', 'dark'] as const) {
     const pane = page.locator('[data-frame-region="right"]')
     const terminal = pane.locator('[data-terminal-id]').first()
     await expect(transcript).toBeVisible()
-    await transcript.evaluate(el => { el.dataset.retentionWitness = 'transcript'; el.scrollTop = 120 })
+    await transcript.evaluate(el => { el.dataset.retentionWitness = 'transcript' })
+    // Scrolled as a person does: a chat leaves its end for a gesture only, and goes back to it when it is laid out again.
+    const end = await transcript.evaluate(el => el.scrollTop)
+    await transcript.hover()
+    await page.mouse.wheel(0, -900)
+    await expect.poll(() => transcript.evaluate(el => el.scrollTop)).toBeLessThanOrEqual(end - 900)
+    await expect(transcript).not.toHaveAttribute('data-following-end')
     const scroll = await transcript.evaluate(el => el.scrollTop)
     await terminal.evaluate(el => { el.dataset.retentionWitness = 'terminal' })
     const terminalId = await terminal.getAttribute('data-terminal-id')

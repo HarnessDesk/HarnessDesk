@@ -1,7 +1,10 @@
-import { HANDOFF_PREFIX, isHandoffSource, splitContextContent, wrapContext, type AgentItem, type Turn } from '@harnessdesk/protocol'
+import { basename } from 'node:path'
+
+import { deskContextContent, HANDOFF_PREFIX, isAgentMessageSource, isHandoffSource, isLeadMessageSource, limitReachedText, splitContextContent, wrapContext, type AgentItem, type SpentLimit, type Turn, type UserContent } from '@harnessdesk/protocol'
 
 import { MOVE_TEXT_CHARS } from '../lead/chats.js'
-import { CONTINUE_TEXT } from './decide.js'
+import { JOB_NOTICE_SOURCE } from '../job-notices.js'
+import { CONTINUE_SOURCE, CONTINUE_TEXT } from './decide.js'
 
 /**
  * What another agent is given when a conversation moves to it: the packet.
@@ -41,6 +44,27 @@ export interface PacketMeta {
   readonly manualSwitch?: boolean
   /** The account was refused for its billing or balance, not a usage window (`CarryOnCause`). */
   readonly billing?: boolean
+  /** What ran out, where the refusal said. */
+  readonly limit?: SpentLimit
+  /** The person's last message is sent right after the packet, as theirs: it is pointed at, not quoted. */
+  readonly follows?: PassedOn
+}
+
+/** What the person last asked, with nothing having answered it. */
+export interface UnansweredMessage {
+  readonly text: string
+  /** The blocks the person put with it, such as a page's notes or a referenced conversation, each in its envelope. */
+  readonly notes: readonly string[]
+  /** Its files, pictures and skills. */
+  readonly parts: readonly Exclude<UserContent, { type: 'text' }>[]
+}
+
+/** That message as another agent can take it. */
+export interface PassedOn {
+  /** What is sent, in the order the composer sends it; empty when nothing of it can be. */
+  readonly content: readonly UserContent[]
+  /** What could not go along, named for the person and for the agent. */
+  readonly lost: readonly string[]
 }
 
 const quote = (text: string): string => text.split('\n').map(line => `> ${line}`).join('\n')
@@ -51,6 +75,44 @@ const typed = (item: AgentItem): string | null => {
   if (item.type !== 'userMessage') return null
   const text = splitContextContent(item.content).text
   return text.trim() === CONTINUE_TEXT ? null : text
+}
+/**
+ * The person's last message, when the turn it began and every one since ended
+ * unfinished. One that was answered is history: sent again it would be done
+ * twice, as when a turn the agent began itself is the one that ran out.
+ */
+export const unansweredMessage = (turns: readonly Turn[], automatic: (label: string) => boolean = () => false): UnansweredMessage | null => {
+  for (const turn of [...turns].reverse()) {
+    if (turn.status === 'completed') return null
+    for (const item of [...turn.items].reverse()) {
+      if (item.type !== 'userMessage') continue
+      const blocks = splitContextContent(item.content).injections.filter(({ label }) => label !== CONTINUE_SOURCE && label !== JOB_NOTICE_SOURCE && !automatic(label))
+      const others = (label: string): boolean => isHandoffSource(label) || isLeadMessageSource(label) || isAgentMessageSource(label)
+      const text = typed(item)?.trim() ? typed(item)! : ''
+      const notes = blocks.filter(({ label }) => !others(label)).map(({ label, text }) => wrapContext(label, text))
+      const parts = item.content.filter((part): part is UnansweredMessage['parts'][number] => part.type !== 'text')
+      // Whatever it holds, it is the last message: what was asked before it is never sent in its place.
+      if (text || notes.length || parts.length) return { text, notes, parts }
+      // The Lead, another agent or a hand-off asked last. The desk's own lines asked nothing.
+      if (blocks.length) return null
+    }
+  }
+  return null
+}
+
+/**
+ * What of a message another agent can be sent. A file is only a path, in the folder both work in or where the person
+ * picked it; a picture goes to an agent that takes one; the notes are text. A skill belongs to the agent it was picked
+ * from, so it is named instead.
+ */
+export const passOn = (message: UnansweredMessage, can: { readonly images: boolean; readonly exists: (path: string) => boolean }): PassedOn => {
+  const lost: string[] = [], kept: UserContent[] = []
+  for (const part of message.parts) {
+    const goes = part.type === 'mention' ? can.exists(part.path) : part.type === 'image' ? can.images : part.type === 'localImage' && can.images && can.exists(part.path)
+    if (goes) kept.push(part)
+    else lost.push(part.type === 'skill' ? `the skill “${part.name}”` : part.type === 'image' ? part.name ? `“${part.name}”` : 'a picture' : `“${part.type === 'mention' && part.name || basename(part.path)}”`)
+  }
+  return { content: [...message.notes.map(deskContextContent), ...kept, ...(message.text ? [{ type: 'text' as const, text: message.text }] : [])], lost }
 }
 const ORIGIN = /^Originally handed off from .*$/m
 const REQUEST = /The request:\n((?:>.*(?:\n|$))+)/
@@ -90,12 +152,17 @@ export const buildCarryOnPacket = (turns: readonly Turn[], meta: PacketMeta, cap
   const said = turns.flatMap(turn => turn.items.flatMap(item => { const text = typed(item); return text !== null && text.trim() ? [text] : [] }))
   const origin = inherited(turns)
   let first = origin?.request ?? said[0] ?? ''
-  let last = said.length > (origin ? 0 : 1) && said.at(-1) !== first ? said.at(-1)! : null
+  let last = !meta.follows && said.length > (origin ? 0 : 1) && said.at(-1) !== first ? said.at(-1)! : null
   const from = meta.fromAccount ? `${meta.fromName} · ${meta.fromAccount}` : meta.fromName
   const why = meta.manualSwitch ? `The person switched from ${from} to another agent in this conversation.`
-    : `Continued here because ${from} ${meta.billing ? 'was refused for its account’s billing or balance' : 'reached its usage limit'} at ${new Date(meta.at).toISOString()}.`
+    : `Continued here because ${meta.billing ? `${from} was refused for its account’s billing or balance` : limitReachedText(from, meta.limit)} at ${new Date(meta.at).toISOString()}.`
   const back = `Full history: “${meta.title}” on ${meta.fromName}.`
-  const instruction = meta.manualSwitch ? 'Use this as background for the person’s next message. Check the working tree before repeating any action.' : 'Continue the request above from where it stopped. Check the working tree before redoing anything.'
+  const lost = meta.follows?.lost.join(', ')
+  const instruction = meta.follows ? [
+    ...(meta.follows.content.length ? ['The person’s last message comes right after this. Its turn did not finish: go on with it from where it stopped.', ...(lost ? [`Not passed on with it: ${lost}.`] : [])]
+      : [`The person’s last message was only this, which could not be passed on: ${lost}. Say so, and ask for what is needed.`]),
+    'Check the working tree before redoing anything.',
+  ].join(' ') : meta.manualSwitch ? 'Use this as background for the person’s next message. Check the working tree before repeating any action.' : 'Continue the request above from where it stopped. Check the working tree before redoing anything.'
 
   const recent = meta.blind ? [] : turns.slice(-RECENT)
   const turnSections: Section[] = recent.flatMap((turn, at) => {

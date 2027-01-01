@@ -14,7 +14,6 @@ import {
   type SideBySideState,
 } from '../lib/side-by-side'
 import { KeyboardHereContext, PaneProvider, useIsFocusedPane } from '../state/context'
-import { Approvals } from './Approvals'
 import type { SeatCeilingShown } from '../lib/ceilings'
 import { BrandMark } from './BrandIcons'
 import { CeilingChip } from './CeilingChip'
@@ -28,7 +27,6 @@ import {
   CommentIcon,
 } from './Icons'
 import {
-  Bar,
   Button,
   Chip,
   ComposerDock,
@@ -41,8 +39,13 @@ import {
   Tabs,
   TabsList,
   TabsTrigger,
-  Text,
   Dot,
+  Text,
+  SplitBody,
+  SplitHead,
+  SplitNames,
+  SplitState,
+  SplitWho,
   useComposerHeightVar,
   PaneColumn,
 } from '../design'
@@ -90,6 +93,19 @@ export const sideBySideTileEntry = (
 })
 type ConversationProps = ComponentProps<typeof HeldConversation>
 
+const TileFace = ({ entry }: { readonly entry: TileEntry | null }) => <IconTile size="sm" shape="face" tint={entry?.tint ?? 'blue'}>
+  {entry?.brand ? <BrandMark brand={entry.brand} size={13} /> : <AgentIcon />}
+</IconTile>
+/** How one chat of the split stands: its state, a race's outcome, what it may do unasked, a message that waits. */
+const tileFacts = (entry: TileEntry | null): ReactNode => entry && <>
+  {(entry.waitingForYou || entry.busy || entry.ended) && <SplitState tone={entry.waitingForYou ? 'warning' : entry.busy ? 'success' : 'neutral'} pulse={Boolean(entry.busy && !entry.waitingForYou)}>
+    {entry.waitingForYou ? 'Waiting' : entry.busy ? 'Working' : entry.ended === 'done' ? 'Done' : 'Stopped'}
+  </SplitState>}
+  {entry.keep && <Chip tone={entry.keep === 'kept' ? 'success' : 'neutral'} size="sm">{entry.keep === 'kept' ? 'Picked' : 'Not kept'}</Chip>}
+  {entry.ceiling && <CeilingChip compact ceiling={entry.ceiling.ceiling} note={entry.ceiling.note} />}
+  {entry.queued && <Chip tone="neutral" size="sm" title="Queued — next after this turn">Queued</Chip>}
+</>
+
 export const SideBySide = ({
   state,
   onChange,
@@ -98,7 +114,6 @@ export const SideBySide = ({
   entryOf,
   onOpenMember,
   conversationProps,
-  notice,
   composer,
   decision,
   card = (_key, who) => who,
@@ -111,7 +126,6 @@ export const SideBySide = ({
   entryOf: (key: SessionKey) => TileEntry | null
   onOpenMember: (key: SessionKey) => void
   conversationProps: ConversationProps
-  notice?: React.ReactNode
   /** The comparison decision clears tile content together with the shared dock. */
   decision?: ReactNode
   /** The room's shared composer addresses exactly the members displayed by the grid. */
@@ -193,16 +207,20 @@ export const SideBySide = ({
       if (!pane) return []
       const bars = [...pane.children]
         .filter(child => child.getAttribute('data-slot') !== 'tool-pane-body')
-      return [body.previousElementSibling ? [body.previousElementSibling, ...bars] : bars]
+      return [bars]
     })
     const measure = (): void => {
       const tokens = getComputedStyle(grid)
-      // The embedded browser has a tile header, slim address bar and footer.
-      // Keep a usable page below them even before its live surface mounts.
-      const fallbackChrome = 2 * parseFloat(tokens.getPropertyValue('--hd-bar-h')) + parseFloat(tokens.getPropertyValue('--hd-control-h'))
+      // The embedded browser has a slim address bar and a footer, under the
+      // chat's own head. Keep a usable page below them even before its live
+      // surface mounts. The head is counted by its token, not measured: the
+      // names stand in for it when the grid gives way, and a need that fell
+      // with it would bring the grid back, and the head, without end.
+      const head = parseFloat(tokens.getPropertyValue('--hd-bar-h-sm')) || 0
+      const fallbackChrome = parseFloat(tokens.getPropertyValue('--hd-bar-h')) + parseFloat(tokens.getPropertyValue('--hd-control-h'))
       const mountedChrome = chromeRows().map(rows =>
         rows.reduce((height, row) => height + row.getBoundingClientRect().height, 0))
-      const chrome = mountedChrome.length ? Math.max(...mountedChrome) : fallbackChrome || 0
+      const chrome = head + (mountedChrome.length ? Math.max(...mountedChrome) : fallbackChrome || 0)
       const browserTile = chrome + 80
       setRoom(was => {
         // Hiding the shared dock for the fallback must not immediately bring
@@ -214,7 +232,8 @@ export const SideBySide = ({
         const next = {
           height,
           dock: dock.hidden ? was.dock : dock.offsetHeight,
-          box: dock.hidden ? was.box : Math.min(shell?.offsetHeight ?? 0, dock.offsetHeight),
+          // At rest the air it opens into counts as the box: opening it is no news for a page over it.
+          box: dock.hidden ? was.box : Math.min((shell?.offsetHeight ?? 0) + (Number.parseFloat(dock.style.getPropertyValue('--box-air')) || 0), dock.offsetHeight),
           browserTile,
         }
         return next.height === was.height && next.dock === was.dock && next.box === was.box && next.browserTile === was.browserTile ? was : next
@@ -299,6 +318,7 @@ export const SideBySide = ({
   const clear = browserAtBottom ? 'var(--browser-clear-h, var(--composer-h, 0px))' : 'var(--composer-h, 0px)'
   const gridStyle = {
     ...(sharedComposer && clearance > 0 ? { '--browser-clear-h': `${clearance}px` } : {}),
+    ...(sharedComposer && room.box > 0 ? { '--tile-review-clearance': `calc(${room.box}px + var(--hd-space-2))` } : {}),
     gridTemplateColumns: track(columns),
     gridTemplateRows: sharedComposer && rows === 2
       ? `minmax(0, calc((100% - ${clear} - var(--hd-space-px)) / 2)) var(--hd-space-px) minmax(0, calc((100% + ${clear} - var(--hd-space-px)) / 2))`
@@ -312,7 +332,7 @@ export const SideBySide = ({
     const inRow = Math.min(columns, shown.shown.length - row * columns)
     const lastOfShortRow = inRow < columns && column === inRow - 1
     return {
-      gridRow: row * 2 + 1,
+      gridRow: `var(--tile-review-rows, ${row * 2 + 1})`,
       gridColumn: lastOfShortRow ? `${column * 2 + 1} / -1` : column * 2 + 1,
     }
   }
@@ -325,28 +345,60 @@ export const SideBySide = ({
     if (row > 0) seams.push({ key: `h${row}`, orientation: 'horizontal', style: { gridRow: row * 2, gridColumn: '1 / -1' } })
   }
 
+  /* What can be done to one chat of the split, at the end of its head. */
+  const tileDoors = (key: SessionKey): ReactNode => {
+    const name = memberOf(key)?.displayName ?? memberOf(key)?.nickname ?? 'Member', isExpanded = state.expanded === key
+    return <>
+      <Button type="button" variant="muted" size="icon-sm"
+        aria-label={state.modes[key] === 'browser' ? 'Back to the conversation' : 'Show the browser'}
+        title={state.modes[key] === 'browser' ? 'Conversation' : 'Browser'}
+        onClick={event => {
+          event.stopPropagation()
+          onChange(was => setTileMode(focusTile(was, key), key, was.modes[key] === 'browser' ? 'conversation' : 'browser'))
+        }}>
+        {state.modes[key] === 'browser' ? <CommentIcon /> : <GlobeIcon />}
+      </Button>
+      <DropdownMenu icons="none">
+        <DropdownMenuTrigger render={<Button type="button" variant="muted" size="icon-sm" aria-label={`${name} actions`} title="Tile actions"><MoreIcon /></Button>} />
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${name}`} onClick={event => {
+            event.stopPropagation()
+            onChange(was => expandTile(was, isExpanded ? null : key))
+          }} label={isExpanded ? 'Return to the grid' : 'Expand tile'} />
+          <DropdownMenuItem onClick={(event) => { event.stopPropagation(); onOpenMember(key) }} label={"Open conversation"} />
+          <DropdownMenuItem onClick={(event) => {
+            event.stopPropagation()
+            onChange((was) => pinTile(was, key, !was.pinned.includes(key)))
+          }} label={state.pinned.includes(key) ? 'Unpin' : 'Pin to the grid'} />
+          <DropdownMenuItem onClick={(event) => { event.stopPropagation(); onChange((was) => removeTile(was, key)) }} label={"Take off the grid"} />
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </>
+  }
+
   return (
     <div className={styles.root} onKeyDown={onKeyDown}>
-      {notice}
-      {!sharedComposer && decision && <PaneColumn inset="bars">{decision}</PaneColumn>}
+      {!sharedComposer && decision && <PaneColumn inset="docked">{decision}</PaneColumn>}
       {/* One tile at a time when the room cannot fit the grid: the system's
-          tabs pick which, with their arrow keys and roving focus. */}
-      {narrow && (
-        <div ref={stripRef} className={styles.strip}>
-          <Tabs value={state.focused ?? state.tiles[0] ?? ''} onValueChange={(next) => focus(next as SessionKey)}>
-            <TabsList aria-label="Side by side tiles">
-              {state.tiles.map((key) => (
-                <TabsTrigger key={key} value={key} title={memberOf(key)?.nickname}>
-                  {memberOf(key)?.displayName ?? memberOf(key)?.nickname ?? 'Member'}
-                  {/* The tab is all a narrow room shows of a member it is not
-                      showing, so a member waiting on the person says so here. */}
-                  {entryOf(key)?.waitingForYou && <Dot tone="warning" aria-label="waiting for you" />}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
-        </div>
-      )}
+          tabs pick which, with their arrow keys and roving focus. The names
+          are the head then, and carry what the shown chat's own head would. */}
+      {narrow && <div ref={stripRef}><SplitNames shown={state.focused ?? state.tiles[0] ?? ''} facts={shown.shown[0] && tileFacts(entryOf(shown.shown[0]))} doors={shown.shown[0] && tileDoors(shown.shown[0])}>
+        <Tabs value={state.focused ?? state.tiles[0] ?? ''} onValueChange={(next) => focus(next as SessionKey)}>
+          <TabsList aria-label="Side by side tiles" data-look="quiet" scrollable>
+            {state.tiles.map((key) => {
+              const entry = entryOf(key), member = memberOf(key)
+              return <TabsTrigger key={key} value={key} title={[member?.nickname, member?.model].filter(Boolean).join(' · ') || undefined}>
+                {/* A race's card speaks of A and B, so its names say which is which. */}
+                {entry?.label && <Text role="meta" ink="primary" weight="semibold">{entry.label}</Text>}
+                {card(key, <SplitWho face={<TileFace entry={entry} />} name={member?.displayName ?? member?.nickname ?? 'Member'} title={[member?.nickname, member?.model].filter(Boolean).join(' · ')} />)}
+                {/* The tab is all a narrow room shows of a member it is not
+                    showing, so a member waiting on the person says so here. */}
+                {entry?.waitingForYou && <Dot tone="warning" aria-label="waiting for you" />}
+              </TabsTrigger>
+            })}
+          </TabsList>
+        </Tabs>
+      </SplitNames></div>}
       <div ref={gridRef} data-slot="side-by-side-grid" className={styles.grid} style={gridStyle}>
         {state.tiles.map((key) => {
           const member = memberOf(key)
@@ -379,52 +431,9 @@ export const SideBySide = ({
                  click: Tab into its composer and the keys are its keys. */
               onFocusCapture={() => { setComposing(false); focus(key) }}
             >
-              <Bar as="header" rule="bottom" active={isFocused && shown.shown.length > 1} className={styles.header}>
-                <Chip tone={(letter.charCodeAt(0) - 65) % 2 ? 'info' : 'brand'} size="sm" title={`Attempt ${letter}`}>{letter}</Chip>
-                {card(key, (
-                  <span className={styles.member}>
-                    <span className={styles.mark}>
-                      <IconTile size="sm" shape="face" tint={entry?.tint ?? 'blue'}>
-                        {entry?.brand ? <BrandMark brand={entry.brand} size={13} /> : <AgentIcon />}
-                      </IconTile>
-                    </span>
-                    <Text role="row" className={styles.nickname} truncate title={member?.nickname ?? nickname}>{nickname}</Text>
-                    {model && <Text role="meta" className={styles.model} truncate>{model}</Text>}
-                  </span>
-                ))}
-                {(entry?.waitingForYou || entry?.busy || entry?.ended) && <span className={styles.state}>
-                  <Dot tone={entry.waitingForYou ? 'warning' : entry.busy ? 'success' : 'neutral'} pulse={entry.busy && !entry.waitingForYou} aria-hidden />
-                  <Text role="meta">{entry.waitingForYou ? 'Waiting' : entry.busy ? 'Working' : entry.ended === 'done' ? 'Done' : 'Stopped'}</Text>
-                </span>}
-                {entry?.keep && <Chip tone={entry.keep === 'kept' ? 'success' : 'neutral'} size="sm">{entry.keep === 'kept' ? 'Picked' : 'Not kept'}</Chip>}
-                {entry?.ceiling && <CeilingChip compact ceiling={entry.ceiling.ceiling} note={entry.ceiling.note} />}
-                {entry?.queued && <Chip tone="neutral" size="sm" title="Queued — next after this turn">Queued</Chip>}
-                <span className={styles.view}><Button type="button" variant="ghost" size="icon-sm"
-                  aria-label={state.modes[key] === 'browser' ? 'Back to the conversation' : 'Show the browser'}
-                  title={state.modes[key] === 'browser' ? 'Conversation' : 'Browser'}
-                  onClick={event => {
-                    event.stopPropagation()
-                    onChange(was => setTileMode(focusTile(was, key), key, was.modes[key] === 'browser' ? 'conversation' : 'browser'))
-                  }}>
-                  {state.modes[key] === 'browser' ? <CommentIcon /> : <GlobeIcon />}
-                </Button></span>
-                <DropdownMenu icons="none">
-                  <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon-sm" aria-label={`${nickname} actions`} title="Tile actions"><MoreIcon /></Button>} />
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${nickname}`} onClick={event => {
-                      event.stopPropagation()
-                      onChange(was => expandTile(was, isExpanded ? null : key))
-                    }} label={isExpanded ? 'Return to the grid' : 'Expand tile'} />
-                    <DropdownMenuItem onClick={(event) => { event.stopPropagation(); onOpenMember(key) }} label={"Open conversation"} />
-                    <DropdownMenuItem onClick={(event) => {
-                      event.stopPropagation()
-                      onChange((was) => pinTile(was, key, !was.pinned.includes(key)))
-                    }} label={state.pinned.includes(key) ? 'Unpin' : 'Pin to the grid'} />
-                    <DropdownMenuItem onClick={(event) => { event.stopPropagation(); onChange((was) => removeTile(was, key)) }} label={"Take off the grid"} />
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </Bar>
-              <div className={styles.body} data-mode={state.modes[key] ?? 'conversation'} {...(clearsComposer ? { 'data-clear-composer': '' } : {})}>
+              {!narrow && <SplitHead letter={letter} active={isFocused && shown.shown.length > 1} facts={tileFacts(entry)} doors={tileDoors(key)}
+                who={card(key, <SplitWho face={<TileFace entry={entry} />} name={nickname} title={member?.nickname ?? nickname} model={model} />)} />}
+              <SplitBody mode={state.modes[key] ?? 'conversation'} clears={clearsComposer}>
                 {/* One tile has the keyboard. The others read as unfocused
                     panes to everything inside them — their composers take
                     no compose events, their approvals answer no keys and
@@ -437,14 +446,11 @@ export const SideBySide = ({
                     {state.modes[key] === 'browser' ? (
                       <SeatBrowser paneId={paneId} session={key} onFocus={focus} />
                     ) : (
-                      <>
-                        <HeldConversation {...conversationProps} header={false} composer={shown.shown.length < 2} />
-                        <Approvals />
-                      </>
+                      <HeldConversation {...conversationProps} header={false} composer={shown.shown.length < 2} />
                     )}
                   </PaneProvider>
                 </KeyboardHereContext.Provider>
-              </div>
+              </SplitBody>
             </section>
           )
         })}
@@ -453,7 +459,7 @@ export const SideBySide = ({
         ))}
         <ComposerDock floating="bare" ref={attachComposer} data-shared-composer="" data-decision={decision ? '' : undefined} hidden={!sharedComposer} className={styles.dock} onFocusCapture={() => setComposing(true)}>
           {sharedComposer && composer && (
-            <ComposerDock>
+            <ComposerDock edge="page">
               <div className={styles.composer}>{decision}{composer(shown.shown)}</div>
             </ComposerDock>
           )}

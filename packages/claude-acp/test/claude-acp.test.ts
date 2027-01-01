@@ -1677,6 +1677,14 @@ test('a conversation without a name is called by the first thing asked in it, no
   // A name it has, the agent's own or a person's, stays, also where it says the same as the last prompt.
   assert.equal(nameOfStored('The failing build', transcript([...unnamed, { type: 'ai-title', aiTitle: 'The failing build' }])), 'The failing build')
   assert.equal(nameOfStored('Continue', transcript([...unnamed, { type: 'custom-title', customTitle: 'Continue' }])), 'Continue')
+  const retry = [asked('Count to 7 for me'), last('Count to 7 for me')]
+  for (const entry of [
+    { type: 'ai-title', aiTitle: 'Show the price with tax on phones' },
+    { type: 'custom-title', customTitle: 'Show the price with tax on phones' },
+  ]) {
+    assert.equal(nameOfStored('Count to 7 for me', transcript([...unnamed, entry, ...retry])),
+      'Show the price with tax on phones', 'the last-prompt fallback does not replace a stored name')
+  }
   // One that is on its way to the file, and a file nobody can read.
   assert.equal(nameOfStored('The failing build', transcript(unnamed)), 'The failing build')
   assert.equal(nameOfStored('Continue', join(tmpdir(), 'claude-acp-missing', 'nope.jsonl')), 'Continue')

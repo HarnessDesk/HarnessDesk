@@ -1,7 +1,6 @@
 import { useMemo } from 'react'
 import { runtimeId, sessionKey, type AgentItem, type Approval, type Session, type SessionId, type SessionKey, type Turn } from '@harnessdesk/protocol'
 
-import { Approvals } from '../components/Approvals'
 import { Conversation } from '../components/Conversation'
 import { PaneProvider, StoreProvider } from '../state/context'
 import { useTheme } from '../state/theme'
@@ -86,11 +85,10 @@ const networkStore = (theme: 'light' | 'dark') => {
   return previewStore({ sessions: sessions as never, runtimes: [previewPrimaryRuntime()], approvals: APPROVALS as never, theme })
 }
 
-const Pane = ({ id, sessionKey: key, card }: { id: string; sessionKey: SessionKey; card: boolean }) => (
+const Pane = ({ id, sessionKey: key }: { id: string; sessionKey: SessionKey }) => (
   <PaneProvider scope={{ paneId: id as never, view: { kind: 'conversation', session: key }, sessionKey: key }}>
     <ConversationFrame>
       <Conversation onChooseProject={() => {}} onSignIn={() => {}} onOpenUsage={() => {}} onOpenRuntimes={() => {}} />
-      {card && <Approvals />}
     </ConversationFrame>
   </PaneProvider>
 )
@@ -99,10 +97,10 @@ const NetworkAccessPanes = () => {
   useTheme()
   return <main className="grid gap-4 p-4">
     <Frame id="network-access-waiting" title="A blocked site — the card names it, and the row waits">
-      <div className="relative flex h-[520px] min-h-0 flex-col"><Pane id="network-access-waiting-pane" sessionKey={KEYS.waiting} card /></div>
+      <div className="relative flex h-[520px] min-h-0 flex-col"><Pane id="network-access-waiting-pane" sessionKey={KEYS.waiting} /></div>
     </Frame>
     <Frame id="network-access-settled" title="A finished turn — one site allowed, one denied">
-      <div className="relative flex h-[520px] min-h-0 flex-col"><Pane id="network-access-settled-pane" sessionKey={KEYS.settled} card={false} /></div>
+      <div className="relative flex h-[520px] min-h-0 flex-col"><Pane id="network-access-settled-pane" sessionKey={KEYS.settled} /></div>
     </Frame>
   </main>
 }

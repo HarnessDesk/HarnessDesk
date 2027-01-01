@@ -3,6 +3,7 @@ import type { RuntimeId, SessionId } from '@harnessdesk/protocol'
 import { HomeFileReadError, readSavedFile, savedRecord, writeHomeFile } from './home-file.js'
 import type { RemoteEventsSource } from './ledger/remote.js'
 import type { UsageRow } from './ledger/store.js'
+import { NAMES_LIMIT, NAME_LENGTH_LIMIT } from './names.js'
 
 /** What one question for a name used, as the agent counted it. */
 export interface NamingUse {
@@ -25,7 +26,12 @@ interface Entry {
   readonly name?: string
   /** The person named the chat, so no agent is asked about it. */
   readonly settled?: true
+  /** The words somebody chose for it, whoever keeps the name: a title that is these words is a name, however it reads. */
+  readonly given?: string
 }
+
+/** Words somebody chose for a chat, as a backup carries them. */
+interface Given { readonly runtime: string; readonly sessionId: string; readonly name: string }
 
 const FORMAT = 1
 /** The questions kept for the usage pages: longer than any of them looks back. */
@@ -35,14 +41,16 @@ const count = (value: unknown): number => typeof value === 'number' && Number.is
 
 /**
  * The names chats got from their own agents (`<state>/chat-names.json`), how often each agent was asked, and what the
- * questions used. A name the person gave is in `SessionNames` or with the agent, never here: this file is what lets the
- * desk tell its own naming from theirs.
+ * questions used. A name the person gave is kept in `SessionNames` or by the agent; here are only the words they chose, to
+ * know them by: this file is what lets the desk tell its own naming from theirs.
  */
 export class ChatNames {
   readonly #path: string
   readonly #entries = new Map<string, Entry>()
   #uses: NamingUse[] = []
   #loaded = false
+  /** The last write failed, so what is here is not in the file yet. */
+  #unwritten = false
   #loading: Promise<void> | null = null
   #writes: Promise<void> = Promise.resolve()
 
@@ -62,7 +70,8 @@ export class ChatNames {
       for (const one of Array.isArray(raw?.entries) ? raw.entries as Partial<Entry>[] : []) {
         if (typeof one?.runtime !== 'string' || typeof one.sessionId !== 'string') continue
         this.#entries.set(keyOf(one.runtime, one.sessionId), { runtime: one.runtime, sessionId: one.sessionId, tries: count(one.tries),
-          ...(typeof one.name === 'string' && one.name ? { name: one.name } : {}), ...(one.settled === true ? { settled: true } : {}) })
+          ...(typeof one.name === 'string' && one.name ? { name: one.name } : {}), ...(one.settled === true ? { settled: true } : {}),
+          ...(typeof one.given === 'string' && one.given ? { given: one.given } : {}) })
       }
       for (const one of Array.isArray(raw?.uses) ? raw.uses as Partial<NamingUse>[] : []) {
         if (typeof one?.runtime !== 'string' || !count(one.at)) continue
@@ -77,18 +86,24 @@ export class ChatNames {
   nameOf(runtime: RuntimeId, id: SessionId): string | null { return this.#entries.get(keyOf(runtime, id))?.name ?? null }
   tries(runtime: RuntimeId, id: SessionId): number { return this.#entries.get(keyOf(runtime, id))?.tries ?? 0 }
   settled(runtime: RuntimeId, id: SessionId): boolean { return this.#entries.get(keyOf(runtime, id))?.settled === true }
+  given(runtime: RuntimeId, id: SessionId): string | null { return this.#entries.get(keyOf(runtime, id))?.given ?? null }
   uses(runtime: string): readonly NamingUse[] { return this.#uses.filter(one => one.runtime === runtime) }
+
+  #person(runtime: RuntimeId, id: SessionId): Pick<Entry, 'settled' | 'given'> {
+    const { settled, given } = this.#entries.get(keyOf(runtime, id)) ?? {}
+    return { ...(settled ? { settled } : {}), ...(given ? { given } : {}) }
+  }
 
   async asking(runtime: RuntimeId, id: SessionId): Promise<void> {
     await this.#read()
-    this.#entries.set(keyOf(runtime, id), { runtime, sessionId: id, tries: this.tries(runtime, id) + 1, ...(this.settled(runtime, id) ? { settled: true } : {}) })
+    this.#entries.set(keyOf(runtime, id), { runtime, sessionId: id, tries: this.tries(runtime, id) + 1, ...this.#person(runtime, id) })
     await this.#write()
   }
 
   async keep(runtime: RuntimeId, id: SessionId, name: string): Promise<void> {
     await this.#read()
     if (this.settled(runtime, id)) return
-    this.#entries.set(keyOf(runtime, id), { runtime, sessionId: id, tries: this.tries(runtime, id), name })
+    this.#entries.set(keyOf(runtime, id), { runtime, sessionId: id, tries: this.tries(runtime, id), ...this.#person(runtime, id), name })
     await this.#write()
   }
 
@@ -96,8 +111,49 @@ export class ChatNames {
   async settle(runtime: RuntimeId, id: SessionId): Promise<void> {
     await this.#read()
     if (this.settled(runtime, id)) return
-    this.#entries.set(keyOf(runtime, id), { runtime, sessionId: id, tries: this.tries(runtime, id), settled: true })
+    this.#entries.set(keyOf(runtime, id), { runtime, sessionId: id, tries: this.tries(runtime, id), ...this.#person(runtime, id), settled: true })
     await this.#write()
+  }
+
+  /**
+   * The words chats were just named with. An empty name takes them back, and so does one nobody chose (`null`). Known from
+   * this call on, before the list says the new name, and written after it.
+   */
+  async give(names: readonly { readonly runtime: RuntimeId; readonly id: SessionId; readonly name: string | null }[]): Promise<void> {
+    if (!this.#loaded) await this.#read()
+    let changed = false
+    for (const { runtime, id, name } of names) {
+      const given = name?.trim() || null
+      if (given === this.given(runtime, id)) continue
+      changed = true
+      this.#entries.set(keyOf(runtime, id), { runtime, sessionId: id, tries: this.tries(runtime, id), settled: true, ...(given ? { given } : {}) })
+    }
+    if (changed || this.#unwritten) await this.#write()
+  }
+
+  /** The words somebody chose, for a backup: those of chats whose agent keeps the name too. */
+  async chosen(): Promise<Given[]> {
+    await this.#read()
+    return [...this.#entries.values()].flatMap(({ runtime, sessionId, given }) => given ? [{ runtime, sessionId, name: given }] : [])
+  }
+
+  /**
+   * Adds those a backup carried, never over words chosen here. They say nothing by themselves, only a title that is these
+   * words is a name, so what is known of the chat here stays.
+   */
+  async restore(raw: unknown): Promise<void> {
+    await this.#read()
+    let changed = false
+    for (const one of Array.isArray(raw) ? raw.slice(0, NAMES_LIMIT) : []) {
+      const { runtime, sessionId, name } = (one ?? {}) as Partial<Record<keyof Given, unknown>>, given = typeof name === 'string' ? name.trim() : ''
+      if (typeof runtime !== 'string' || !runtime || runtime.includes(' ') || typeof sessionId !== 'string' || !sessionId ||
+        !given || given.length > NAME_LENGTH_LIMIT) continue
+      const key = keyOf(runtime, sessionId), known = this.#entries.get(key)
+      if (known?.given) continue
+      changed = true
+      this.#entries.set(key, { ...(known ?? { runtime, sessionId, tries: 0 }), given })
+    }
+    if (changed) await this.#write()
   }
 
   async used(use: NamingUse): Promise<void> {
@@ -116,7 +172,7 @@ export class ChatNames {
     const current = this.#writes.then(() =>
       writeHomeFile(this.#path, `${JSON.stringify({ version: FORMAT, entries: [...this.#entries.values()], uses: this.#uses }, null, 2)}\n`))
     this.#writes = current.catch(() => {})
-    await current
+    try { await current; this.#unwritten = false } catch (error) { this.#unwritten = true; throw error }
   }
 }
 

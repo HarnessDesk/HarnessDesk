@@ -1,3 +1,4 @@
+import { leadInbox } from '../src/lead/inbox.js'
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -56,7 +57,7 @@ interface Fixture {
   readonly done: () => Promise<void>
 }
 
-const fixture = async (): Promise<Fixture> => {
+const fixture = async (now: () => number = () => NOW): Promise<Fixture> => {
   const root = await mkdtemp(join(tmpdir(), 'hd-phone-workspace-'))
   const file = join(root, 'sessions.sqlite')
   const index = new SessionIndex(file)
@@ -67,7 +68,7 @@ const fixture = async (): Promise<Fixture> => {
   }
   const workspace = new PhoneWorkspace({
     accountState: () => state.signedIn === undefined ? {} : { signedIn: state.signedIn },
-    now: () => NOW,
+    now,
     sessions: {
       page: options => index.phoneList(options),
       isOwn: (runtime, id) => index.isOwn(runtime, id),
@@ -196,6 +197,7 @@ test('a session row carries only the redacted fields, and the live figure beats 
     assert.equal(running!.startedAt, NOW - 30 * HOUR, 'the phone reads how long a session has been open from when it began')
     f.index.completed(agent, sessionId('running'), NOW - 5 * 60_000, 'later-turn')
     assert.equal(f.workspace.sessionsList({}).rows[0]!.lastActivityAt, NOW - 5 * 60_000, 'a turn that ended on the desk is its last activity')
+    assert.equal((await f.workspace.deskSummary({ limit: 20 })).recent.find(one => one.id === running!.id)?.updatedAt, NOW - 5 * 60_000, 'for the Lead too')
     assert.equal(waiting!.state, 'needs-you')
     assert.equal(waiting!.cost, null, 'no figure is zero, not invented')
     assert.equal(doneNew!.cost, 0.4, 'a finished session shows what the desk stored for it')
@@ -1332,7 +1334,7 @@ for (const [verb, params] of [
   } as unknown as HostContext['sessionIndex'], registry: { get: () => undefined } as unknown as HostContext['registry'], conversations: { read: at => f.index.conversations.read(at) } as HostContext['conversations'], runtimes: {
     resolve: () => ({ info: { id: agent, capabilities: { deleteHistory: 'erase' }, presentation: { name: 'Agent' } } }),
     ensureStarted: async () => {},
-  } as unknown as HostContext['runtimes'], names: { set: async () => {} } as unknown as HostContext['names'], chatNames: { settle: async () => {} } as unknown as HostContext['chatNames'],
+  } as unknown as HostContext['runtimes'], names: { set: async () => {} } as unknown as HostContext['names'], chatNames: { settle: async () => {}, give: async () => {} } as unknown as HostContext['chatNames'],
     archive: { requireReadable: async () => {}, set: async () => {} } as unknown as HostContext['archive'],
     servers: { close: async () => {} } as unknown as HostContext['servers'], sessionWorktrees: {
       remember: async () => {}, prepare: async () => ({}), comeBack: async () => ({}), endingFolder: () => null, cleanup: async () => ({}),
@@ -1784,7 +1786,6 @@ test('a Team whose card just began waiting on its person is listed first in the 
     assert.equal(desk.needsYou[0]?.id, 'line-tally', 'the Team that just began to wait is the newest wait')
     assert.match(desk.needsYou[0]?.detail ?? '', /^Card #2 is waiting for you: Need the release note text from the owner in /)
     assert.equal(desk.needsYou.slice(1).some(item => item.detail !== undefined), false, 'a Team with nothing to say says nothing')
-    const { leadInbox } = await import('../src/lead/inbox.js')
     const row = leadInbox({ window: null, desk, kept: [], now: NOW }).items.find(item => item.id === 'team:line-tally')
     assert.match(row?.detail ?? '', /^Card #2 is waiting for you: /)
     // The phone's own Team row says the same thing.
@@ -1838,7 +1839,6 @@ test('Flow consent with no seat or Lead needs attention once, independently of a
     assert.equal(item.stage, 'you-answer')
     assert.match(item.team!.waiting!, /Continue on desktop/)
     const consent = [{ id: 'abc', team: 'release', sentence: 'Upload', createdAt: NOW }]
-    const { leadInbox } = await import('../src/lead/inbox.js')
     const read = async () => leadInbox({ window: null, desk: await f.workspace.deskSummary({}), kept: [], now: NOW, consent })
     assert.equal((await f.workspace.deskSummary({})).totals.teams.needsYou, 1)
     assert.equal((await read()).needsYou, 1)
@@ -1851,5 +1851,63 @@ test('Flow consent with no seat or Lead needs attention once, independently of a
     const summary = await f.workspace.deskSummary({})
     assert.equal(summary.needsYouMore, 3)
     assert.equal(leadInbox({ window: null, desk: summary, kept: [], now: NOW, consent: all }).needsYou, 23)
+  } finally { await f.done() }
+})
+
+test('only the Inbox dates chats and Teams by their open requests', async () => {
+  const f = await fixture()
+  try {
+    for (const [id, updatedAt, requestAt] of [
+      ['older-chat', NOW - HOUR, NOW - 1_000],
+      ['newer-chat', NOW - 20_000, NOW - 10_000],
+    ] as const) {
+      f.index.upsert(summary(id, { updatedAt }))
+      f.live.push({ runtime: agent, id: sessionId(id), running: true, waiting: true, asking: true, cost: null, requestAt })
+    }
+    const seat = { seat: 'reviewer', session: { runtime: agent, id: sessionId('team-seat') }, title: 'Review the importer', role: 'code-reviewer', model: null, holding: true, cost: null, waiting: true, requestAt: NOW - HOUR }
+    f.teams = [{ ...team('team-ask', { activity: 'needs-you', updatedAt: NOW - 500 }), members: [
+      seat, { ...seat, seat: 'second', requestAt: NOW - 5_000 },
+    ] }]
+    const desk = await f.workspace.deskSummary({})
+    assert.deepEqual(desk.recent.filter(one => one.state === 'needs-you').map(one => [one.id, one.updatedAt]), [
+      ['team-ask', NOW - 500], [`${agent}:newer-chat`, NOW - 20_000], [`${agent}:older-chat`, NOW - HOUR],
+    ])
+    const rows = leadInbox({ window: null, desk, kept: [], now: NOW }).items
+    assert.deepEqual(rows.map(one => [one.target, one.at]), [
+      [`${agent}:older-chat`, NOW - 1_000], [`${agent}:newer-chat`, NOW - 10_000], ['team-ask', NOW - HOUR],
+    ])
+  } finally { await f.done() }
+})
+
+test('undated waits keep the earlier activity date while a dated Seat request comes and goes', async () => {
+  let now = NOW
+  const f = await fixture(() => now)
+  try {
+    const changedAt = NOW - HOUR
+    f.index.upsert(summary('paused', { updatedAt: changedAt }))
+    f.live = [{ runtime: agent, id: sessionId('paused'), queued: true, queuePaused: true, running: false, waiting: false, cost: null }]
+    const base = team('release', { activity: 'needs-you', updatedAt: changedAt })
+    const blocker = { id: 1, title: 'Write the release note', state: 'blocked', blockedBy: 'hand', updatedAt: changedAt,
+      blockedByAgent: { runtime: agent, sessionId: 'seat', forPerson: true } }
+    const blocked = { ...base, view: { ...base.view, board: { ...base.view.board, intents: [blocker] } } as unknown as GoalView }
+    f.teams = [blocked]
+    const dates = async () => (await f.workspace.deskSummary({})).inboxDates!
+    assert.equal((await dates()).get('team:release'), changedAt)
+    assert.equal((await dates()).get(`chat:${agent}:paused`), changedAt)
+
+    now += 60_000
+    f.teams = [{ ...blocked, members: [{ seat: 'reviewer', session: { runtime: agent, id: sessionId('reviewer') },
+      title: 'Review', role: 'reviewer', model: null, holding: true, cost: null, waiting: true, requestAt: now }] }]
+    assert.equal((await dates()).get('team:release'), changedAt)
+    now += 60_000
+    f.teams = [{ ...blocked, view: { ...blocked.view, goal: { ...blocked.view.goal, updatedAt: now } } }]
+    assert.equal((await dates()).get('team:release'), changedAt)
+
+    const request = { runtime: agent, id: sessionId('ask'), running: false, waiting: true, cost: null }
+    f.index.upsert(summary('ask', { updatedAt: changedAt }))
+    f.live = [request]
+    assert.equal((await dates()).get(`chat:${agent}:ask`), changedAt)
+    f.live = [{ ...request, requestAt: now }]
+    assert.equal((await dates()).get(`chat:${agent}:ask`), changedAt, 'a date learned later cannot move a continuing wait forward')
   } finally { await f.done() }
 })

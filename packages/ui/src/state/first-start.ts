@@ -29,8 +29,7 @@ export class StartStopped extends Error {}
 /** How long a stopped start may stay without an answer before the person is told what it still holds. */
 export const STOP_PATIENCE_MS = 10_000
 
-/** How long a worktree may be in the making before the pane says what is being waited for. */
-export const SLOW_WORKTREE_MS = 4_000
+export const MESSAGE_RETURNED = 'Your message is back in the box.'
 
 /** How the store clears up behind a stopped start. */
 export interface ClearingUp {
@@ -85,12 +84,23 @@ export class FirstStart {
   record: FailedStart | null = null
   /** The place this start put on the page: the worktree it is making, then the one it made. */
   put: DraftPlace | null = null
-  /** The worktree this start asked for could not be made. */
-  noWorktree = false
   /** Asked of the composer it was sent from: will the words go back into its box by themselves? */
   returnsToBox?: () => boolean
+  /** The name of its message, at the desk and among the worktrees kept for drafts. */
+  readonly id = crypto.randomUUID()
+  /** How it ended, once it has: true where a chat or the Inbox has the message, false where it came back. */
+  outcome: boolean | undefined
+  #end!: (knows: boolean) => void
+  readonly ended = new Promise<boolean>((resolve) => { this.#end = resolve })
+  /** After Stop: ends once what the start made has been taken away, or nothing more will be heard of it. */
+  cleared: Promise<void> | undefined
 
   constructor(readonly page: StartPage) {}
+
+  end(knows: boolean): void {
+    this.outcome = knows
+    this.#end(knows)
+  }
 
   get stopped(): boolean { return this.#stop.signal.aborted }
 
@@ -110,10 +120,10 @@ export class FirstStart {
     this.#stop.abort()
     for (const back of this.#back.splice(0)) back()
     const late = setTimeout(() => clear.unanswered(this.#made, false), STOP_PATIENCE_MS)
-    void this.#last.then((lost) => {
+    this.cleared = this.#last.then(async (lost) => {
       clearTimeout(late)
       if (lost) clear.unanswered(this.#made, true)
-      else if (this.#made.chat || this.#made.worktree) void clear.takeAway(this.#made)
+      else if (this.#made.chat || this.#made.worktree) await clear.takeAway(this.#made)
     })
   }
 

@@ -454,14 +454,14 @@ it('shows the net change of a file edited three times, not the sum (#2297)', asy
   expect(container.querySelector('[data-slot="card"] [data-slot="change-stats"]')?.textContent).toBe('+1−1reported edits')
 })
 
-it('says so when a shell command changed files the card does not list, and what Undo covers (#2298)', async () => {
+it('keeps what Undo will not put back on Undo itself, with no warning on the card (#2298)', async () => {
   gitStatus = { root: '/work/storefront', ahead: 0, behind: 0, files: [
     { path: 'src/cart.ts', status: 'modified', staged: false },
     { path: 'scripts/seed.sh', status: 'untracked', staged: false },
   ] }
   await rig([], THREE_EDITS, SHELL_TURN)
-  expect(container.textContent).toContain('1 more file changed by shell commands in this turn')
-  expect(container.textContent).toContain('Undo puts back only the edits listed here')
+  expect(container.textContent).not.toContain('shell command')
+  expect(button('Undo')!.title).toContain('A shell command also changed seed.sh, which stays as it is.')
 })
 
 it('counts a file once when it is both staged and unstaged (#2298)', async () => {
@@ -470,27 +470,27 @@ it('counts a file once when it is both staged and unstaged (#2298)', async () =>
     { path: 'scripts/seed.sh', status: 'modified', staged: false },
   ] }
   await rig([], THREE_EDITS, SHELL_TURN)
-  expect(container.textContent).toContain('1 more file changed by shell commands in this turn')
+  expect(button('Undo')!.title).toContain('seed.sh')
 })
 
 it('does not charge earlier dirty files to a turn whose command wrote elsewhere (#2298)', async () => {
   gitStatus = { root: '/work/storefront', ahead: 0, behind: 0, files: ['a.ts', 'b.ts', 'c.ts', 'd.ts', 'e.ts'].map((path) => ({ path, status: 'modified', staged: false })) }
   const turn: Turn = { ...SHELL_TURN, items: [{ ...(SHELL_TURN.items[0] as object), command: 'rm tmp.log' } as never] }
   await rig([], THREE_EDITS, turn)
-  expect(container.textContent).not.toContain('shell commands')
+  expect(button('Undo')!.title).not.toContain('shell command')
 })
 
 it('stays quiet when the tree is dirty but no command in the turn could have written it', async () => {
   gitStatus = { root: '/work/storefront', ahead: 0, behind: 0, files: [{ path: 'notes.md', status: 'modified', staged: false }] }
   await rig([], THREE_EDITS)
-  expect(container.textContent).not.toContain('shell commands')
+  expect(button('Undo')!.title).not.toContain('shell command')
 })
 
 it('lists a file a shell command wrote when the turn carries its own diff, and needs no note', async () => {
   const diff = 'diff --git a/scripts/seed.sh b/scripts/seed.sh\nnew file mode 100644\n--- /dev/null\n+++ b/scripts/seed.sh\n@@ -0,0 +1,2 @@\n+echo a\n+echo b\n'
   await rig([], THREE_EDITS, { ...SHELL_TURN, diff })
   expect(container.textContent).toContain('Edited 2 files')
-  expect(container.textContent).not.toContain('shell commands')
+  expect(button('Undo')!.title).not.toContain('shell command')
 })
 
 it('names a file a shell command wrote from the repository root when the conversation runs below it', async () => {
@@ -553,6 +553,8 @@ const file = (path: string, added: number | null, removed: number | null, more: 
   ({ path, status: 'modified', added, removed, ...more })
 const stats = () => container.querySelector('[data-slot="card"] [data-slot="change-stats"]')?.textContent
 const rows = () => [...container.querySelectorAll('li')].map((row) => row.textContent)
+/** What the card says to look at, each a press away from its files. */
+const sentences = () => [...container.querySelectorAll('[data-turn-note]')].map((note) => note.textContent)
 
 it('counts every file of the commit once the work is committed, and Review opens on all of them', async () => {
   const turn: Turn = { ...SHELL_TURN, items: [{ ...(SHELL_TURN.items[0] as object), command: 'echo a > src/retry.test.ts; echo b > src/wait.test.ts' } as never] }
@@ -563,19 +565,24 @@ it('counts every file of the commit once the work is committed, and Review opens
   expect(stats()).toBe('+45−2this commit')
   expect(container.textContent).toContain('Committed 5616410')
   // Each of them was written by this turn: an edit, or a command that names the file.
-  expect(container.textContent).not.toContain('not among')
+  expect(sentences()).toEqual([])
   expect(rows()).toEqual(['src/retry.ts+6−2', 'src/retry.test.tsnew+25−0', 'src/wait.test.tsnew+14−0'])
   expect(button('Undo')).toBeUndefined()
   await act(async () => button('Review')!.click())
-  expect(review).toHaveBeenCalledWith(KEY, ['src/retry.ts', 'src/retry.test.ts', 'src/wait.test.ts'], true)
+  expect(review).toHaveBeenCalledWith(KEY, ['src/retry.ts', 'src/retry.test.ts', 'src/wait.test.ts'], true, [SHA])
 })
 
-it('does not claim the turn edited what else the commit holds', async () => {
+it('does not claim the turn edited what else the commit holds, and does not warn of it', async () => {
   await committedRig({ [SHA]: [file('docs/notes.md', 3, 1), file('src/retry.ts', 1, 1)] })
   expect(container.textContent).toContain('2 files')
   expect(container.textContent).not.toContain('Edited')
-  expect(container.textContent).toContain('1 of these files is not among the edits this turn reported.')
+  expect(sentences()).toEqual([])
   expect(stats()).toBe('+4−2this commit')
+  // Whose it is, the desk cannot tell: said under a hover, on that file alone.
+  expect([...container.querySelectorAll<HTMLElement>('li button')].map((row) => row.title)).toEqual([
+    'Open src/retry.ts',
+    'Open docs/notes.md. The desk cannot tell whether this turn changed it.',
+  ])
 })
 
 it('adds up a turn committed in several commits, each file once', async () => {
@@ -588,18 +595,59 @@ it('adds up a turn committed in several commits, each file once', async () => {
   // A file one of them made and the next removed is in none of the result.
   expect(rows()).toEqual(['src/retry.ts+7−3', 'src/new.tsrenamed+2−0'])
   expect(stats()).toBe('+9−3these commits')
-  expect(container.querySelector('button[title="Open src/new.ts, renamed from src/older.ts"]')).not.toBeNull()
+  expect(container.querySelector('button[title^="Open src/new.ts, renamed from src/older.ts"]')).not.toBeNull()
   await act(async () => button('Review')!.click())
-  expect(review).toHaveBeenCalledWith(KEY, ['src/retry.ts', 'src/new.ts'], true)
+  expect(review).toHaveBeenCalledWith(KEY, ['src/retry.ts', 'src/new.ts'], true, [SHA, NEXT])
 })
 
-it('says what a partly committed turn left uncommitted, and offers no Undo', async () => {
-  const { answer } = await committedRig({ [SHA]: [file('src/retry.ts', 1, 1)] })
-  expect(container.textContent).not.toContain('not committed')
+it('says what a partly committed turn left out, opens it, and offers no Undo', async () => {
+  const { answer, review } = await committedRig({ [SHA]: [file('src/retry.ts', 1, 1)] })
+  expect(sentences()).toEqual([])
   await answer({ sha: SHA, commits: [SHA], uncommitted: ['src/wait.ts'] })
-  expect(container.textContent).toContain('1 file this turn edited has edits that are not committed.')
+  expect(sentences()).toEqual(['Not in the commit: wait.ts'])
   expect(container.textContent).toContain('Edited retry.ts')
   expect(button('Undo')).toBeUndefined()
+  await act(async () => button('Not in the commit: wait.ts')!.click())
+  // What is not committed, not the commit's files.
+  expect(review).toHaveBeenLastCalledWith(KEY, ['src/wait.ts'])
+})
+
+it('names what the commit holds from before the turn, and opens it', async () => {
+  const { answer, review } = await committedRig({ [SHA]: [file('src/retry.ts', 1, 1), file('notes.md', 2, 0)] })
+  await answer({ sha: SHA, commits: [SHA], before: ['notes.md'] })
+  expect(sentences()).toEqual(['In the commit, changed before this turn: notes.md'])
+  await act(async () => button('In the commit, changed before this turn: notes.md')!.click())
+  expect(review).toHaveBeenLastCalledWith(KEY, ['notes.md'], true, [SHA])
+  // Known to be from before, so nothing is left unknown under its row's hover.
+  expect([...container.querySelectorAll<HTMLElement>('li button')].map((row) => row.title)).toEqual(['Open src/retry.ts', 'Open notes.md'])
+})
+
+it('reads the answer once the desk says it has worked the turn out, without the person doing anything', async () => {
+  const { store, refresh } = await rig([])
+  expect(container.textContent).not.toContain('Committed')
+  vi.mocked(store.transport.request).mockImplementation((async (method: string) =>
+    method === 'session/turnCommit' ? { sha: SHA, uncommitted: ['src/wait.ts'] } : null) as never)
+  await act(async () => refresh({ answeredTurns: new Map([[closedTurnFilesKey(KEY, TURN.id), 1]]) }))
+  expect(container.textContent).toContain('Committed 5616410')
+  expect(sentences()).toEqual(['Not in the commit: wait.ts'])
+
+  // Told again, after a reset took the commit away: the card follows.
+  vi.mocked(store.transport.request).mockImplementation((async (method: string) =>
+    method === 'session/turnCommit' ? { sha: null } : null) as never)
+  await act(async () => refresh({ answeredTurns: new Map([[closedTurnFilesKey(KEY, TURN.id), 2]]) }))
+  expect(container.textContent).not.toContain('Committed')
+  expect(button('Undo')).toBeDefined()
+})
+
+it('names three files and counts the rest, and one press opens all of them', async () => {
+  const before = ['a/one.ts', 'b/one.ts', 'two.ts', 'three.ts', 'four.ts']
+  const { answer, review } = await committedRig({ [SHA]: [file('src/retry.ts', 1, 1)] })
+  await answer({ sha: SHA, commits: [SHA], before })
+  // Two files share a name, so each is given by its whole path.
+  const says = 'In the commit, changed before this turn: a/one.ts, b/one.ts, two.ts and 2 more'
+  expect(sentences()).toEqual([says])
+  await act(async () => button(says)!.click())
+  expect(review).toHaveBeenLastCalledWith(KEY, before, true, [SHA])
 })
 
 it('names renames, deletions and binary files of a commit for what they are', async () => {
@@ -627,10 +675,10 @@ it('names the files from the repository root when the conversation runs below it
   expect(rows()).toEqual(['storefront/src/retry.ts+1−1', 'docs/retry.md+4−0'])
   // A file of the same commit above the conversation's folder is not an edit that strayed.
   expect(container.textContent).not.toContain('Outside')
-  await act(async () => container.querySelector<HTMLButtonElement>('button[title="Open docs/retry.md"]')!.click())
+  await act(async () => container.querySelector<HTMLButtonElement>('button[title^="Open docs/retry.md"]')!.click())
   expect(store.openFile).toHaveBeenCalledWith('/work/docs/retry.md')
   await act(async () => button('Review')!.click())
-  expect(review).toHaveBeenCalledWith(KEY, ['storefront/src/retry.ts', 'docs/retry.md'], true)
+  expect(review).toHaveBeenCalledWith(KEY, ['storefront/src/retry.ts', 'docs/retry.md'], true, [SHA])
 })
 
 it('follows an amended commit, and goes back to the edits of the turn when the commit is gone or cannot be read', async () => {
@@ -679,7 +727,7 @@ it('never lists less than the edits of the turn: one in none of the commits keep
   // The figures are not all of the commit's, and do not say they are.
   expect(stats()).toBe('+16−3')
   await act(async () => button('Review')!.click())
-  expect(review).toHaveBeenCalledWith(KEY, ['src/retry.ts', 'src/wait.ts', '/tmp/check.js', 'README.md'], true)
+  expect(review).toHaveBeenCalledWith(KEY, ['src/retry.ts', 'src/wait.ts', '/tmp/check.js', 'README.md'], true, [SHA])
 })
 
 it('a turn from the folder that was here before stays readable and offers nothing that would write or read this one', async () => {
@@ -695,4 +743,46 @@ it('a turn from the folder that was here before stays readable and offers nothin
   expect(button('Review')).toBeUndefined()
   expect(container.textContent).not.toContain('Committed')
   expect(asked()).toEqual([])
+})
+
+it('on a chat whose worktree is gone, offers no Undo or Review and says why', async () => {
+  const two: readonly FileChange[] = [...CHANGES, { path: '/work/storefront/src/queue.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-a\n+b\n' }]
+  const { refresh, store } = await rig([], two)
+  expect(button('Undo')).toBeDefined()
+  await act(async () => refresh({
+    sessions: new Map([[KEY, { runtime: runtimeId('codex'), id: 's1' as SessionId, cwd: '/work/storefront', status: { type: 'idle' } }]]),
+    foldersGone: new Map([['/work/storefront', 'This conversation’s folder is gone.']]),
+  } as unknown as Partial<AppSnapshot>))
+  expect([button('Undo'), button('Redo'), button('Review')]).toEqual([undefined, undefined, undefined])
+  expect(container.textContent).toContain('Undo and Review need this chat’s folder, which is gone.')
+  // Still read, and no longer pressed: there is no file to open.
+  expect(container.textContent).toContain('queue.ts')
+  await act(async () => [...container.querySelectorAll('li button')].forEach(one => (one as HTMLButtonElement).click()))
+  expect(store.openFile).not.toHaveBeenCalled()
+})
+
+it('offers no Undo or Review where the agent still has the chat open and its folder is gone', async () => {
+  const { refresh } = await rig([])
+  // The message box stays, since the agent goes on; the files are gone all the same.
+  await act(async () => refresh({
+    sessions: new Map([[KEY, { runtime: runtimeId('codex'), id: 's1' as SessionId, cwd: '/work/storefront', status: { type: 'idle' } }]]),
+    foldersGone: new Map([['/work/storefront', 'This conversation’s folder is gone.']]),
+    retainedFolderSessions: new Set([KEY]),
+  } as unknown as Partial<AppSnapshot>))
+  expect([button('Undo'), button('Review')]).toEqual([undefined, undefined])
+  expect(container.textContent).toContain('Undo and Review need this chat’s folder, which is gone.')
+})
+
+it('on a gone chat, still says what a commit left out, with nothing there to press', async () => {
+  const { answer, refresh, review } = await committedRig({ [SHA]: [file('src/retry.ts', 1, 1)] })
+  await answer({ sha: SHA, commits: [SHA], uncommitted: ['src/wait.ts'] })
+  await act(async () => refresh({
+    sessions: new Map([[KEY, { runtime: runtimeId('codex'), id: 's1' as SessionId, cwd: '/work/storefront', status: { type: 'idle' } }]]),
+    foldersGone: new Map([['/work/storefront', 'This conversation’s folder is gone.']]),
+  } as unknown as Partial<AppSnapshot>))
+  // What was said of the commit is kept by the desk and still true; Changes has no folder to open it in.
+  expect(container.textContent).toContain('Not in the commit: wait.ts')
+  expect(button('Not in the commit: wait.ts')).toBeUndefined()
+  expect(review).not.toHaveBeenCalled()
+  expect(container.textContent).toContain('Undo and Review need this chat’s folder, which is gone.')
 })

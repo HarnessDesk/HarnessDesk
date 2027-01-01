@@ -288,6 +288,11 @@ export class QuestionDeadline {
     return this.#expired.has(`${key}\u0000${question}`)
   }
 
+  /** Whether a run waits on this question, or stopped on it: it still hears an answer once the turn that asked is over. */
+  awaited(key: string, question: string): boolean {
+    return this.#waiting.get(key)?.question === question || this.expired(key, question)
+  }
+
   /** Clears every timer: the desk is closing. */
   close(): void {
     for (const waiting of this.#waiting.values()) this.#port.clearTimer(waiting.timer)

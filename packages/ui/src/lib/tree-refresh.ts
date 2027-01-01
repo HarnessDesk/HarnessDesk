@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { editOf, type GitStatus, type Turn } from '@harnessdesk/protocol'
 
-import { useStore } from '../state/context'
+import { useSnapshotSelector, useStore } from '../state/context'
 import { isGitNotInstalled } from './git-view'
 
 /**
@@ -81,6 +81,9 @@ export const landedEdits = (turn: Turn | undefined): number => {
 /** The earlier read when the new one says the same thing, so a quiet tree redraws nothing. */
 export const keepIfSame = <T,>(before: T, next: T): T => JSON.stringify(before) === JSON.stringify(next) ? before : next
 
+/** Which comparison is read: the unstaged changes, the staged ones, or both against the last commit. */
+export type TreeView = boolean | 'uncommitted'
+
 export interface WorkingTree {
   /** `undefined` until asked, `null` when it is not a repository or the first read failed. */
   readonly git: GitStatus | null | undefined
@@ -89,7 +92,7 @@ export interface WorkingTree {
   readonly statusPending: boolean
   readonly treeDiff: string
   /** Which view `treeDiff` was read for. */
-  readonly diffStaged: boolean
+  readonly diffStaged: TreeView
   readonly diffState: 'reading' | 'read' | 'unavailable'
   /**
    * Moves at each moment the diff is read again however the status looks:
@@ -112,15 +115,18 @@ export interface WorkingTree {
  */
 export const useWorkingTree = (
   root: string | null,
-  staged: boolean,
+  staged: TreeView,
   enabled: boolean,
   trigger: unknown,
   polling = true,
 ): WorkingTree => {
   const store = useStore()
   const { tick, back, sweep } = useTreeRefresh(enabled && root !== null && polling)
+  // Read again after every merge, commit and removal the desk makes. The committed half of Changes follows it too
+  // (`useBranchChanges`), so the two never disagree about where a file is.
+  const worktrees = useSnapshotSelector(snapshot => snapshot.worktrees)
   const [statusRead, setStatusRead] = useState<{ root: string; key: string; back: number; status: GitStatus | null; gitNotInstalled?: boolean } | null>(null)
-  const [diff, setDiff] = useState<{ root: string; staged: boolean; text: string | null; pending: boolean } | null>(null)
+  const [diff, setDiff] = useState<{ root: string; staged: TreeView; text: string | null; pending: boolean } | null>(null)
   const last = useRef<{ root: string; status: GitStatus | null; force: string } | null>(null)
   const statusKey = JSON.stringify([root, trigger])
   const force = JSON.stringify([statusKey, staged, back, sweep])
@@ -157,7 +163,7 @@ export const useWorkingTree = (
         root, staged, pending: true, text: before?.root === root && before.staged === staged ? before.text : null,
       }))
       try {
-        const result = await store.transport.request('git/diff', { root, ...(staged ? { staged: true } : {}) })
+        const result = await store.transport.request('git/diff', { root, ...(staged === 'uncommitted' ? { uncommitted: true } : staged ? { staged: true } : {}) })
         if (cancelled) return
         const next = { root, staged, text: result.diff, pending: false }
         setDiff(before => keepIfSame(before, next))
@@ -169,8 +175,8 @@ export const useWorkingTree = (
     }
     void run()
     return () => { cancelled = true }
-    // `tick` is a reason to look again; `force` decides whether the diff follows.
-  }, [enabled, root, staged, store, tick, force, statusKey, back])
+    // `tick` and `worktrees` are reasons to look again; `force` decides whether the diff follows.
+  }, [enabled, root, staged, store, tick, worktrees, force, statusKey, back])
 
   const currentDiff = diff?.root === root ? diff : null
   const statusPending = root !== null && (statusRead?.key !== statusKey || statusRead.back !== back)

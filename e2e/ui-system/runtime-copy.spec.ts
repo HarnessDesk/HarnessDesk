@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
+import { ownPageName } from './bar-places'
 import { openFrame } from './frame-contract-helpers'
 import { RUNTIME_COPY_SCENES } from '../../packages/ui/src/preview/runtime-copy-fixture'
 
@@ -33,7 +34,9 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(groups).toHaveText(['Preferences', 'Agents', 'Conversations', 'Access'])
     await expect(page.getByRole('navigation', { name: 'Settings navigation' })
       .getByRole('group', { name: 'Agents', exact: true }).getByRole('button', { name: 'Runtimes', exact: true })).toBeVisible()
-    await expect(page.getByText('What your Agents run on: the runtimes HarnessDesk can start, and the accounts each is signed in as.')).toBeVisible()
+    // What the page is for is on its name's hover.
+    await expect(ownPageName(page).and(page.getByRole('heading', { name: 'Runtimes', exact: true, level: 1 })))
+      .toHaveAttribute('title', 'Runtimes — What your Agents run on: the runtimes HarnessDesk can start, and the accounts each is signed in as.')
   })
   test(`Library counts the agents that load a skill apart from Agent declarations in ${theme}`, async ({ page }) => {
     await openFrame(page, RUNTIME_COPY_SCENES.library, theme)

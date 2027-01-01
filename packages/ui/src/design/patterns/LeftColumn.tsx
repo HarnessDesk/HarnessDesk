@@ -181,7 +181,7 @@ export interface LeftColumnTopProps {
  */
 export const LeftColumnTop = (props: LeftColumnTopProps) => {
   const layout = useContext(LeftColumnLayout)
-  return <div data-left-top data-floating={props.floating || undefined} className={styles.top}>
+  return <div data-left-top data-floating={props.floating || undefined} data-with-history={props.settings ? undefined : ''} className={styles.top}>
     <Bar inset="rail" corner className="hd-drag">
       <div className={styles.lead}>
         <Button variant="ghost" size="pattern" className={`${styles.topButton} hd-no-drag`}

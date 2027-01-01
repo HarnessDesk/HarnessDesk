@@ -10,11 +10,12 @@ const edge = async (locator: Locator) => {
 test('Dashboard reserves the scroll gutter and Plans aligns the filter with its table', async ({ page }) => {
   await openFrame(page, 'frame-wall=dashboard&frame-view=overview', 'light', 1240)
   const dashboard = page.locator('[data-page-destination="dashboard"]:visible')
-  const options = dashboard.locator('[data-page-head]')
+  const bar = page.locator('[data-slot="top-bar"]:visible')
+  const options = bar.locator('[data-bar-act]')
   const before = await edge(options)
   await expect(dashboard).toHaveCSS('scrollbar-gutter', 'stable')
   for (const name of ['Plans', 'Spend', 'Activity', 'Projects', 'Overview']) {
-    await dashboard.getByRole('tab', { name, exact: true }).click()
+    await bar.getByRole('tab', { name, exact: true }).click()
     expect(await edge(options)).toBeCloseTo(before, 0)
     if (name === 'Activity') {
       await choosePage(dashboard, 'Show by', 'By hour')
@@ -28,7 +29,8 @@ test('Dashboard reserves the scroll gutter and Plans aligns the filter with its 
 })
 
 test('Dashboard tabs draw their whole focus ring at 125%', async ({ page }) => {
-  await openFrame(page, 'frame-wall=dashboard&frame-view=overview', 'light', 1050)
+  // Wide enough at 125% for the bar to keep all five views.
+  await openFrame(page, 'frame-wall=dashboard&frame-view=overview', 'light', 1500)
   await page.evaluate(() => { document.documentElement.style.zoom = '1.25' })
   const tabs = page.getByRole('tablist', { name: 'Dashboard views' })
   await page.keyboard.press('Tab')
@@ -39,10 +41,14 @@ test('Dashboard tabs draw their whole focus ring at 125%', async ({ page }) => {
   const { painted, fits } = await focused.evaluate(tab => {
     const style = getComputedStyle(tab)
     const reach = (parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset)) * 1.25
-    const box = tab.getBoundingClientRect()
-    const clip = tab.closest('[data-slot="tabs"]')!.getBoundingClientRect()
+    const box = tab.getBoundingClientRect(), bar = tab.closest('[data-slot="top-bar"]')!.parentElement!.getBoundingClientRect()
+    // The ring reaches past its strip into the bar: whatever clips the tab must leave the bar whole.
+    let clip = tab.parentElement
+    while (clip && getComputedStyle(clip).overflow === 'visible') clip = clip.parentElement
+    const cut = clip?.getBoundingClientRect() ?? bar
+    const top = Math.max(cut.top, bar.top), bottom = Math.min(cut.bottom, bar.bottom)
     return { painted: parseFloat(style.outlineWidth) > 0,
-      fits: box.top - reach >= clip.top - 0.5 && box.bottom + reach <= clip.bottom + 0.5 }
+      fits: box.top - reach >= top - 0.5 && box.bottom + reach <= bottom + 0.5 }
   })
   expect(painted && fits).toBe(true)
 })

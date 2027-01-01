@@ -1,3 +1,9 @@
 .toaster [data-sonner-toast][data-styled='true'] [data-close-button] {
   border-radius: var(--hd-radius-full);
 }
+
+/* A toast that will say more grows upward, from the bottom of the window. Sonner centres its buttons on the words,
+   which would take each one half of that growth up, from under a pointer on its way to it: here they stay at the foot. */
+.toaster [data-sonner-toast][data-styled='true'].hd-toast-grows [data-button] {
+  align-self: flex-end;
+}

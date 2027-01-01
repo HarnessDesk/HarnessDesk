@@ -25,6 +25,7 @@ import { beginWalk, recordRecent, stepWalk, type RecentWalk } from '../lib/recen
 import { answersAt, shortcutFor } from '../lib/shortcuts'
 import { focusComposer } from '../lib/compose'
 import { overlayOpen } from '../lib/overlays'
+import { emptyEditor, textKeepsUndo, watchTyping } from '../lib/text-undo'
 import { FIND_EVENT } from '../lib/transcript-find'
 import { PROMPT_STEP_EVENT } from '../lib/prompt-outline'
 import { effectiveWindowMode, requestAskInChat } from '../editor'
@@ -91,8 +92,7 @@ const LANDING_MS = 3000
  * The application shell.
  *
  * Global shortcuts live here rather than in individual views so they work no
- * matter what has focus — the approval dialog is the one exception, and it
- * claims its own keys while open.
+ * matter what has focus. The request card claims its own keys while open.
  */
 
 export const App = () => {
@@ -115,7 +115,7 @@ export const App = () => {
   // The sidebar's order, for the keys that walk it. Read from the model rather
   // than the drawn list, so the keys work with the sidebar folded away.
   const order = useConversationOrder()
-  const titleSession = session ? { title: session.title, preview: session.preview } : null
+  const titleSession = session ? { title: session.title, named: session.named, preview: session.preview } : null
   // A worktree gone from the list since ⌘K asked has nothing left to confirm.
   const removingWorktree = removeWorktreeFor ? snapshot.worktrees.find(entry => entry.path === removeWorktreeFor) ?? null : null
   const leadName = useLeadName()
@@ -141,7 +141,7 @@ export const App = () => {
   const [frontDoorRoot, setFrontDoorRoot] = useState<string | null>(null)
   const openFrontDoor = useCallback((root: string) => { setFrontDoorRoot(root) }, [])
   // `true` opens the sign-in page where it thinks best; a runtime id pins it.
-  const [signInOpen, setSignInOpen] = useState<boolean | RuntimeId>(false)
+  const [signInOpen, setSignInOpen] = useState<boolean | RuntimeId | { readonly again: RuntimeId }>(false)
   const [installAsked, setInstallAsked] = useState<{ readonly id: string; readonly source: string } | null>(null)
   useAssistantPage(useCallback(page => {
     if (page.page === 'signIn') setSignInOpen(page.runtime)
@@ -162,7 +162,7 @@ export const App = () => {
   const openTeams = useCallback(()=>openPage({kind:'teams',filter:'active'}),[openPage])
   const openUsage = useCallback((runtime?:RuntimeId)=>openPage({kind:'dashboard',...dashboardRouteFor(runtime)}),[openPage])
   useEffect(()=>{
-    const open=():void=>{ store.openReview() }
+    const open=(event: Event):void=>{ const asked = (event as CustomEvent<{ readonly key: SessionKey | null; readonly whole: boolean; readonly commit?: { readonly root: string; readonly sha: string } } | null>).detail; store.openReview(asked?.key, asked?.whole, asked?.commit) }
     window.addEventListener('harnessdesk:review',open)
     return ()=>window.removeEventListener('harnessdesk:review',open)
   },[store])
@@ -311,6 +311,9 @@ export const App = () => {
           else store.notice('warning', 'Open a folder to start one.')
           return
         }
+        case 'take-back':
+          store.takeBackLast()
+          return
         case 'new-session':
           store.newProjectDraft()
           return
@@ -465,7 +468,7 @@ export const App = () => {
     if (!asked) return
     store.askSeatFix(null)
     const route = routeFor(asked.fix, asked.agent)
-    if (route.kind === 'signIn') setSignInOpen(route.runtime)
+    if (route.kind === 'signIn') setSignInOpen({ again: route.runtime })
     else if (route.kind === 'usage') openUsage(route.runtime)
     else if (route.kind === 'agent') openAgents(route.agent)
     else openSettingsAt(route.section, route.focus)
@@ -598,7 +601,10 @@ export const App = () => {
   // shortened here rather than left to overrun the menu.
   useEffect(() => {
     setWindowTitle(windowTitleOf(workbench.navigation.current, leadName, titleSession))
-  }, [titleSession?.title, titleSession?.preview, workbench.navigation.current, leadName])
+  }, [titleSession?.title, titleSession?.named, titleSession?.preview, workbench.navigation.current, leadName])
+
+  // Watched from the start: ⌘Z has to know what was typed before it was pressed.
+  useEffect(() => watchTyping(), [])
 
   // One table decides which chords exist; this dispatches from it, and the
   // Keyboard shortcuts page prints the same rows. Two lists is the
@@ -609,6 +615,13 @@ export const App = () => {
   // file editor outdents; without that check it would outdent *and* navigate
   // away from the file being edited.
   useEffect(() => {
+    // ⌘Z is taken only when there is something to take back. Under a dialog or menu that is only one still on
+    // its way: archiving a whole project keeps its menu open until it is done.
+    const takeBack = (event: KeyboardEvent): boolean => {
+      if (event.repeat || event.isComposing || !store.takeBackLast(overlayOpen())) return false
+      event.preventDefault()
+      return true
+    }
     // The shell keeps Ctrl+J. Take Command+J before xterm can consume it.
     const beforeFocusedControl = (event: KeyboardEvent): void => {
       const action = shortcutFor(event)?.action
@@ -616,6 +629,10 @@ export const App = () => {
         event.preventDefault()
         event.stopPropagation()
         run(action)
+        return
+      }
+      if (action === 'take-back' && emptyEditor(event.target) && takeBack(event)) {
+        event.stopPropagation()
         return
       }
       // Reset the window before a focused editor or terminal claims the key.
@@ -635,6 +652,11 @@ export const App = () => {
         if (!walk.current && (inTerminal(event) || overlayOpen())) return
         if (event.repeat) { event.preventDefault(); return }
       }
+      // Text with something to undo keeps the key, and so does a press with nothing to take back.
+      if (shortcut.action === 'take-back') {
+        if (!textKeepsUndo(event.target)) takeBack(event)
+        return
+      }
       if (shortcut.action === 'ask-in-chat') {
         if (requestAskInChat()) event.preventDefault()
         return
@@ -648,7 +670,7 @@ export const App = () => {
       window.removeEventListener('keydown', beforeFocusedControl, true)
       document.removeEventListener('keydown', onKeyDown)
     }
-  }, [run])
+  }, [run, store])
 
   const [leftFilter, setLeftFilter] = useState('')
   const current=workbench.navigation.current
@@ -794,7 +816,7 @@ export const App = () => {
       )}
       {signInOpen && (
         <SignIn
-          {...(typeof signInOpen === 'string' ? { runtime: signInOpen } : {})}
+          {...(typeof signInOpen === 'string' ? { runtime: signInOpen } : typeof signInOpen === 'object' ? { runtime: signInOpen.again, again: true } : {})}
           onClose={() => setSignInOpen(false)}
         />
       )}

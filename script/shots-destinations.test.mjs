@@ -88,7 +88,7 @@ test('native Agents opens initially folded sources before verifying the shadowed
   assert.equal(open, true, 'repeating the scene keeps an already open source disclosure open')
 })
 
-for (const initialLayout of ['Together', 'Split']) test(`native room chooses Split from the current ${initialLayout} body control`, async () => {
+for (const initialLayout of ['Together', 'Split']) test(`native room chooses Split from the current ${initialLayout} control in the bar`, async () => {
   const from = shoot.indexOf('    room: { leaveOverlay: true,')
   const to = shoot.indexOf('    /**\n     * Creating a Goal', from)
   assert.ok(from >= 0 && to > from)
@@ -99,8 +99,9 @@ for (const initialLayout of ['Together', 'Split']) test(`native room chooses Spl
   const document = {
     querySelector: selector => {
       if (selector === '[data-slot="side-by-side-grid"]') return chat && layout === 'Split' ? grid : null
-      if (selector === 'button[aria-label="Send to"]') return chat && layout === 'Split' && composer ? visible : null
-      if (selector.includes('[data-slot="page-options"]') && selector.includes(`[aria-label="${layout}"]`)) return chat ? visible : null
+      // The tiles' box rests as one line, its tools out of sight; its words are what stands on it.
+      if (selector === '[data-shared-composer] [data-slot="composer-text"]') return chat && layout === 'Split' && composer ? visible : null
+      if (selector.includes('[data-slot="top-bar"] [data-bar-act]') && selector.includes(`[aria-label="${layout}"]`)) return chat ? visible : null
       return null
     },
     querySelectorAll: selector => selector === '[role="menuitemradio"]' && menu ? ['Together', 'Split'].map(textContent => ({ textContent })) : [],
@@ -110,7 +111,7 @@ for (const initialLayout of ['Together', 'Split']) test(`native room chooses Spl
   const presses = []
   const press = async target => {
     presses.push(target)
-    if (target.selector?.includes('[data-team-page="room"]')) { chat = true; return true }
+    if (target.selector?.includes('[data-slot="top-bar"] [role="tab"][data-bar-tab="room"]')) { chat = true; return true }
     if (target.selector && document.querySelector(target.selector)) { menu = true; return true }
     if (target.text === 'Split' && menu) { layout = 'Split'; menu = false; return true }
     return false

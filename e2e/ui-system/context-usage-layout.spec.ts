@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 
+import { openBox } from './composer-box'
+
 /** Give the real composer a cache verdict, so the context panel draws the
  * value-and-note row this test measures. The fixture module is intercepted at
  * its boundary, as the other UI-system usage tests do; the production panel,
@@ -26,6 +28,7 @@ test('the context information plate keeps fact columns aligned and its note whol
   await stageContextUsage(page)
   await page.goto('/preview.html?frame-wall=conversation')
   const composer = page.locator('[data-frame-id="frame-wall"] [data-slot="composer-dock"]')
+  await openBox(composer)
   await composer.locator('[data-info-source="context"]').focus()
   await page.keyboard.press('Enter')
   const panel = page.locator('[data-popup-kind="info-card"]').filter({ hasText: 'cold cache' })

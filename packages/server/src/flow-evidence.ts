@@ -2,6 +2,7 @@ import {
   WAITING_FINDINGS,
   WAITING_EXCEPTION,
   WAITING_LEDGER,
+  NO_COMMITTED_CHANGE,
   checkPassed,
   ciVerdict,
   type EvidenceRecord,
@@ -126,7 +127,8 @@ export interface FlowEvidenceContext {
 export type FlowGuardResult =
   | { readonly state: 'matched'; readonly evidence: readonly string[]; readonly subjects: readonly FlowSubject[] }
   /** `reason`, when there is one, says which fact contradicted the guard — for a run that ends on it. */
-  | { readonly state: 'no-match'; readonly reason?: string }
+  /** `unchanged`: the card a `diff:` guard failed at, because it has no committed change. */
+  | { readonly state: 'no-match'; readonly reason?: string; readonly unchanged?: number }
   | { readonly state: 'waiting'; readonly reason: string; readonly pullRequest?: { readonly subject: FlowSubject; readonly state: 'open' | 'merged' } }
 
 export const MISSING_EVIDENCE = 'The evidence this card needs is missing or ambiguous. Observe it again.'
@@ -265,7 +267,7 @@ const failedFor = (guard: FlowEvidenceGuard, subject: FlowSubject): string =>
   'check' in guard ? `the check "${guard.check}" did not pass at card #${subject.card}'s revision`
     : 'ci' in guard ? `CI did not go green at card #${subject.card}'s revision`
       : 'pr' in guard ? `the pull request at card #${subject.card}'s revision is not ${guard.pr}`
-          : `card #${subject.card}'s checkout has no committed change since its step began, so there is no diff`
+          : `card #${subject.card}'s ${NO_COMMITTED_CHANGE}, so there is no diff`
 
 /**
  * The facts this context lets speak (rule 2 and 3's scope: a card of the
@@ -335,7 +337,7 @@ const everySubject = (guard: FlowEvidenceGuard, context: FlowEvidenceContext, su
     else if (verdict.state === 'fail') failed ??= subject
     else missing ??= subject
   }
-  if (failed) return { state: 'no-match', reason: failedFor(guard, failed) }
+  if (failed) return { state: 'no-match', reason: failedFor(guard, failed), ...('diff' in guard ? { unchanged: failed.card } : {}) }
   if (missing) {
     const wait = waitingFor(guard, missing)
     if ('pr' in guard) {

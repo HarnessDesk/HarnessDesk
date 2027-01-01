@@ -327,6 +327,18 @@ it('keeps the commit head on one line, Close at its end, in a narrow pane (kenji
   expect(bar.lastElementChild).toBe(close)
 })
 
+it('opens the picked commit on the review page with one press', async () => {
+  const sha = 'aaaa1111111'
+  await mount({ log: [commit(sha, 'tip')] })
+  await act(async () => container.querySelector<HTMLElement>('[role="row"][aria-selected]')?.click())
+  const asked: unknown[] = []
+  const take = (event: Event): void => { asked.push((event as CustomEvent).detail) }
+  window.addEventListener('harnessdesk:review', take)
+  try { await act(async () => [...container.querySelectorAll('button')].find(one => one.textContent === 'Open review')!.click()) }
+  finally { window.removeEventListener('harnessdesk:review', take) }
+  expect(asked).toEqual([{ key: null, whole: false, commit: { root: '/repo/app', sha: DETAIL.sha } }])
+})
+
 it('refreshes selected provenance detail from a successful newer batch', async () => {
   const sha = 'aaaa1111111'
   const original = { sha, state: 'attributed' as const, coverage: 'complete' as const, seats: [], via: 'observed' as const, reason: null, explanation: 'Original evidence.', evidenceIds: [], cards: [], observedAt: 1 }

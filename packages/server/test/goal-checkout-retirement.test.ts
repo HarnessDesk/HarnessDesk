@@ -260,7 +260,8 @@ for (const accepted of [false, true]) {
 
 test('a launch assignment reads an older desk’s discarded checkout journal before rooms are projected', async t => {
   const r = await rig(t), a = await r.create('Resume after relaunch')
-  const { closed: _closed, ...opening } = await a.assign()
+  // As it was staged: a Seat is opened before it ran, or closed.
+  const { closed: _closed, ran: _ran, ...opening } = await a.assign()
   await r.dirty()
   await a.act('release')
   await r.host.host.teamPlane.awaitStops(a.room)

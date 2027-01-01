@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { connect } from 'node:net'
 import { randomUUID } from 'node:crypto'
 import { chmodSync, closeSync, fstatSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs'
@@ -29,7 +29,7 @@ import {
 import { resolveSettings } from '@anthropic-ai/claude-agent-sdk'
 import type { CanUseTool, ResolvedSettings, ResolveSettingsOptions, SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
 import { ClaudeAcpAgent, nodeToWebReadable, nodeToWebWritable, v1AgentApp } from '@agentclientprotocol/claude-agent-acp'
-import { parseGitCommand, gitCommandDirectories, gitAliasResolver, testRunTool, COMPACTION_NOTICE, DESK_TOOL_CEILINGS, isCompactionSummary, peelDeskContextPrefix, withoutCompaction } from '@harnessdesk/protocol'
+import { parseGitCommand, gitCommandDirectories, gitAliasResolver, testRunTool, COMPACTION_NOTICE, DESK_TOOL_CEILINGS, isCompactionSummary, peelDeskContextPrefix, readLimitRefusal, withoutCompaction } from '@harnessdesk/protocol'
 
 import { sessionFiles, sourceOf, trash } from './store.js'
 import { DELEGATION_CAPABILITY, DELEGATION_LIST, DELEGATION_NOTIFICATION } from './delegation-wire.js'
@@ -43,7 +43,10 @@ import { FIRST_TOOL, FIRST_TOOL_CAPABILITY, FirstToolWatch } from './first-tool.
 import { TaskRegistry } from './tasks.js'
 import { backgroundReport, oneLine, tagContents, userTexts } from './background-report.js'
 import { OwnTurns, storedOwnTurns, type StoredOwnTurn } from './own-turns.js'
+import { apiRetryOf, gaveUpLine, RETRY_NOTIFICATION, SIGNED_OUT_GRACE_MS, SignInRefusals, type GaveUpLine } from './api-retry.js'
+import { AGENT_WORD_NOTICE, noAnswerMessage, noConnectionMessage } from '@harnessdesk/protocol'
 import { OWN_TURN_CAPABILITY, OWN_TURN_NOTIFICATION } from './own-turn-wire.js'
+import { MODEL_NOTIFICATION, modelFallbackOf, modelRowOf, plainLine } from './model-wire.js'
 import {
   ATTACHMENT_CAPABILITY_VALUE,
   ATTACHMENT_RECEIPT,
@@ -59,6 +62,7 @@ import { SESSION_SOURCE, SESSION_SOURCE_CAPABILITY } from './session-source-wire
 import { SESSION_LOADOUT, SESSION_LOADOUT_CAPABILITY } from './loadout-wire.js'
 import { ManagerDoor, MANAGER_MIN_CLAUDE_CODE } from './manager.js'
 import { MANAGER_CAPABILITY, MANAGER_OPEN, MANAGER_TURN } from './manager-wire.js'
+import { spentLimit } from './spent-limit.js'
 import { USAGE_READ, USAGE_CAPABILITY, UsageReader } from './usage.js'
 
 /**
@@ -281,7 +285,7 @@ export const nameOfStored = (title: string, path: string): string => {
     if (entry.type !== 'last-prompt' || typeof entry.lastPrompt !== 'string') continue
     const last = entry.lastPrompt.replace(/\s+/g, ' ').trim(), said = title.trim()
     const same = last !== '' && (said === last || said.endsWith('…') && last.startsWith(said.slice(0, -1)))
-    return same && storedTitle(path) === null ? firstPromptOf(path) ?? title : title
+    return same ? storedTitle(path) ?? firstPromptOf(path) ?? title : title
   }
   return title
 }
@@ -801,7 +805,11 @@ export const gitSteeringHook = async (input: { readonly tool_name: string; reado
   const command = input.tool_name === 'Bash' && input.tool_input && typeof input.tool_input === 'object' ? (input.tool_input as Record<string, unknown>)['command'] : undefined
   const alias = gitAliasResolver(args => {
     const cwd = typeof command === 'string' ? gitCommandDirectories(command).reduce((base, path) => resolve(base, path), process.cwd()) : process.cwd()
-    try { return execFileSync(environment['HD_GIT_REAL_GIT'] || 'git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch { return undefined }
+    // `GIT_CONFIG` moves what `git config` reads and nothing else Git does.
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== 'GIT_CONFIG' && !name.startsWith('GIT_TRACE')))
+    const done = spawnSync(environment['HD_GIT_REAL_GIT'] || 'git', ['-C', cwd, ...args], { encoding: 'utf8', env, timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'] })
+    if ((done.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') return { code: 127, stdout: '', stderr: '' }
+    return done.error || done.status === null ? undefined : { code: done.status, stdout: done.stdout, stderr: done.stderr }
   })
   const write = typeof command === 'string' ? parseGitCommand(command, 0, alias) : null
   if (!write) return {}
@@ -1063,6 +1071,13 @@ const withHarnessdesk = (choice: { _meta?: { [key: string]: unknown } | null }, 
   return { ...(choice._meta ?? {}), harnessdesk: { ...(typeof own === 'object' && own !== null ? own : {}), ...keys } }
 }
 
+/** A turn refused over a limit, with what ran out beside it (`spentLimit`). */
+const withSpentLimit = (error: unknown): unknown => {
+  const data = error instanceof RequestError ? error.data as { errorKind?: unknown; rateLimit?: unknown } | null | undefined : undefined
+  if (!(error instanceof RequestError) || data?.errorKind !== 'rate_limit') return error
+  const limit = spentLimit(data.rateLimit, error.message.replace(/^internal error:\s*/i, ''))
+  return limit ? new RequestError(error.code, error.message, { ...data, limit }) : error
+}
 export const namedDefaultRow = <R extends { value: string; name: string; description?: string | null; _meta?: { [key: string]: unknown } | null }>(
   rows: readonly R[],
   modelInfos: readonly ModelInfo[],
@@ -1192,6 +1207,8 @@ type LoadReplay = {
   readonly noticed: Set<string>
   /** How many of Claude Code's own fillers (`FILLER`) are still to be replayed. */
   fillers: number
+  /** The desk's sentence for each message it wrote as a turn gave up (`gaveUpLine`), by that message's id. */
+  readonly gaveUp: ReadonlyMap<string, string>
   /** The turns Claude Code started itself that are still to be replayed, in order. */
   readonly own: StoredOwnTurn[]
   /** The replay sent any part of the history: the history is its, and the bridge sends none. */
@@ -1276,6 +1293,24 @@ const rereadReplayed = (params: SessionNotification, loading: LoadReplay): Sessi
   return { ...params, update: { ...update, content: { ...update.content, text: replay.text }, ...meta } }
 }
 
+/** A turn that gave up: how, and Claude Code's words for why, which the desk cleans before anything shows them. */
+const givenUp = ({ how, words }: GaveUpLine): RequestError =>
+  RequestError.internalError({ errorKind: how, reason: words.replace(/^API Error:\s*/, '') })
+
+/** The name the agent wears where the bridge has to say it. */
+const AGENT_TITLE = 'Claude Code'
+
+/**
+ * The sentences a replay puts where Claude Code wrote that it gave up. A failure only its own words explain is left
+ * as it wrote it: the desk keeps no sentence to put its failure back by.
+ */
+const gaveUpSentences = (entries: readonly Record<string, unknown>[]): ReadonlyMap<string, string> =>
+  new Map(entries.flatMap((entry): (readonly [string, string])[] => {
+    const line = gaveUpLine(entry)
+    if (!line || line.how === 'own_words') return []
+    return [[line.id, line.how === 'no_answer' ? noAnswerMessage(AGENT_TITLE) : noConnectionMessage(AGENT_TITLE)]]
+  }))
+
 /** What marks a replayed line as what a turn Claude Code started itself opened with. */
 const OWN_TURN_NOTICE = { harnessdesk: { notice: true, ownTurn: true } }
 
@@ -1314,6 +1349,21 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
   readonly #usageReader = new UsageReader()
   readonly #controls = new Map<string, StoredControlsWithRuntime>()
   readonly #optionChanges = new Map<string, Promise<unknown>>()
+  readonly #refusals = new Map<string, SignInRefusals>()
+  /** The words of a refusal that have still to come as a message; see `#followRefusal`. */
+  readonly #refusalWords = new Map<string, string>()
+  /** The ids of what the model wrote in each conversation's turn on the desk, to tell what a decline took back. One such turn can hold several results. */
+  readonly #wrote = new Map<string, Set<string>>()
+  /** Conversations whose next answer chunk is Claude Code's word about the turn and not the model's answer; see `#followModel`. */
+  readonly #beside = new Set<string>()
+  /** Conversations whose wait on a refused sign-in this bridge ended: the turn that ends now was refused, not stopped by anybody. */
+  readonly #signedOut = new Set<string>()
+  readonly #signedOutTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  /**
+   * What Claude Code wrote in the answer's place as a turn gave up, until it says something of its own again.
+   * `ended` once the turn's result came: a process that dies before it did not give up, it died.
+   */
+  readonly #gaveUp = new Map<string, GaveUpLine & { ended: boolean }>()
   /** Prompts Claude Code has not answered yet, by conversation: one sent into a running turn counts beside the turn's own. */
   readonly #prompting = new Map<string, number>()
   readonly #rawToolResults = new Map<string, Map<string, RawToolResult>>()
@@ -1418,6 +1468,10 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
             const own = this.#ownTurns.get(sessionId) ?? new OwnTurns()
             this.#ownTurns.set(sessionId, own)
             own.observe(payload.message)
+            await this.#followModel(sessionId, payload.message, extNotify)
+            await this.#followRetries(sessionId, payload.message, extNotify)
+            this.#followRefusal(sessionId, payload.message)
+            this.#followGivingUp(sessionId, payload.message)
             const tasks = this.#tasks.get(sessionId) ?? new TaskRegistry()
             const delegations = this.#delegations.get(sessionId) ?? new DelegationRegistry()
             this.#tasks.set(sessionId, tasks)
@@ -1454,6 +1508,21 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
         }
       }
       const update = next.update
+      if (!loading && update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text' && this.#beside.delete(params.sessionId)) {
+        // Said beside the answer, so that no model is said to have written it.
+        return notify({ ...next, update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: plainLine(update.content.text) }, _meta: { ...update._meta, harnessdesk: { notice: true, kind: AGENT_WORD_NOTICE } } } })
+      }
+      if (!loading && update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text' && update.content.text === this.#refusalWords.get(params.sessionId)) {
+        this.#refusalWords.delete(params.sessionId)
+        return
+      }
+      if (update.sessionUpdate === 'agent_message_chunk') {
+        // Not an answer. Live, the turn that ends now says it in the desk's words. Read back, the desk's sentence
+        // stands where it stood: with nothing there, a turn that had said nothing would run into the next one.
+        if (update.messageId != null && update.messageId === this.#gaveUp.get(params.sessionId)?.id) return
+        const sentence = update.messageId == null ? undefined : loading?.gaveUp.get(update.messageId)
+        if (sentence !== undefined) next = { ...next, update: { ...update, content: { type: 'text', text: sentence } } }
+      }
       if (update.sessionUpdate === 'tool_call_update' && typeof update.toolCallId === 'string' && (update.status === 'completed' || update.status === 'failed')) {
         const raw = this.#rawToolResults.get(params.sessionId)?.get(update.toolCallId)
         if (raw?.name === 'Read') next = { ...params, update: withRawReadResult(update, raw.content) } as SessionNotification
@@ -1478,6 +1547,104 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     if (!this.#skillShellGuarded) {
       this.#log(`claude-acp: Claude Code ${claudeCode ?? '(version unknown)'} predates ${SKILL_SHELL_MIN_CLAUDE_CODE}; skill shell lines run without being asked about.`)
     }
+  }
+  /** Keeps the id of a message the model wrote; false for any other message. */
+  #noteWritten(sessionId: string, message: unknown): boolean {
+    const at = (message ?? {}) as { type?: unknown; uuid?: unknown; parent_tool_use_id?: unknown; message?: { model?: unknown } }
+    if (at.type !== 'assistant' || at.parent_tool_use_id != null || at.message?.model === '<synthetic>' || typeof at.uuid !== 'string') return false
+    this.#wrote.set(sessionId, (this.#wrote.get(sessionId) ?? new Set<string>()).add(at.uuid))
+    return true
+  }
+  /**
+   * Follows what a declined turn does. Claude Code does it again on another
+   * model, says so, and takes back what the first one wrote of the reply it
+   * declined; the desk is told which turn moved, and to what. The line saying it,
+   * and the words a refusal with no model to fall back to is explained in, are
+   * sent by the adapter underneath while it handles the message that asks for
+   * them, before it reads the next: that chunk is marked as beside the answer.
+   */
+  async #followModel(sessionId: string, message: unknown, notify: (method: string, params: Record<string, unknown>) => Promise<void>): Promise<void> {
+    this.#beside.delete(sessionId)
+    if (this.#noteWritten(sessionId, message)) return
+    const at = (message ?? {}) as { type?: unknown; stop_reason?: unknown }
+    if (at.type === 'result') {
+      if (at.stop_reason === 'refusal') this.#beside.add(sessionId)
+      return
+    }
+    const fallback = modelFallbackOf(message)
+    if (!fallback) return
+    this.#beside.add(sessionId)
+    // A sub-agent's own switch: the conversation is still on its model.
+    if (!fallback.main) return
+    const wrote = this.#wrote.get(sessionId)
+    const takenBack = fallback.retracted !== null && [...wrote ?? []].every((id) => fallback.retracted!.includes(id))
+    for (const id of fallback.retracted ?? []) wrote?.delete(id)
+    const row = modelRowOf(this.sessions[sessionId]?.modelInfos ?? [], fallback.model)
+    await notify(MODEL_NOTIFICATION, { sessionId, model: row.model, ...(takenBack ? { takenBack: true } : {}), ...(row.effortless ? { effortless: true } : {}) })
+  }
+  /**
+   * Claude Code writes a request refused over a limit in the agent's place, and fails the turn with the same words.
+   * Those the desk says better are not passed on as a reply. Any other stay: they may be all there is to know why.
+   */
+  #followRefusal(sessionId: string, message: unknown): void {
+    const at = (message ?? {}) as { type?: unknown; error?: unknown; parent_tool_use_id?: unknown; message?: { model?: unknown; content?: unknown } }
+    if (at.type !== 'assistant' && at.type !== 'result') return
+    this.#refusalWords.delete(sessionId)
+    const [block, more] = Array.isArray(at.message?.content) ? at.message.content as { type?: unknown; text?: unknown }[] : []
+    if (at.type === 'assistant' && at.error === 'rate_limit' && at.parent_tool_use_id == null && at.message?.model === '<synthetic>' && !more && block?.type === 'text' && typeof block.text === 'string' && readLimitRefusal(block.text))
+      this.#refusalWords.set(sessionId, block.text)
+  }
+  /** Says each retry, and ends a wait that can only be refused again (`SignInRefusals`). */
+  async #followRetries(sessionId: string, message: unknown, notify: (method: string, params: Record<string, unknown>) => Promise<void>): Promise<void> {
+    const refusals = this.#refusals.get(sessionId) ?? new SignInRefusals()
+    this.#refusals.set(sessionId, refusals)
+    const retry = apiRetryOf(message), over = refusals.observe(message)
+    if (!retry || this.#signedOut.has(sessionId) || this.sessions[sessionId]?.cancelled === true) return
+    if (!over) {
+      await notify(RETRY_NOTIFICATION, { sessionId, attempt: retry.attempt, of: retry.of })
+      return
+    }
+    this.#signedOut.add(sessionId)
+    this.#log(`claude-acp: ${sessionId} was refused its sign-in twice in a row; the wait is ended`)
+    // Not awaited: the reply to the interrupt comes on the stream this call is reading.
+    void super.cancel({ sessionId }).catch((error: unknown) => this.#log(`claude-acp: could not end the wait of ${sessionId}: ${String(error)}`))
+    // A prompt's turn has the adapter's own floor under a cancel. A turn Claude
+    // Code started has none, so without an answer it is ended here.
+    const work = this as unknown as Partial<ForegroundWork>
+    if (!work.runsAutonomousCycle?.(sessionId)) return
+    const timer = setTimeout(() => {
+      this.#signedOutTimers.delete(sessionId)
+      if (this.#signedOut.has(sessionId) && work.runsAutonomousCycle?.(sessionId)) work.endAutonomousCycle?.(sessionId)
+    }, SIGNED_OUT_GRACE_MS)
+    timer.unref()
+    this.#signedOutTimers.set(sessionId, timer)
+  }
+  /** Holds what Claude Code wrote as it gave up, and lets it go once a request gets through after all. */
+  #followGivingUp(sessionId: string, message: unknown): void {
+    const line = gaveUpLine(message)
+    if (line !== null) {
+      this.#gaveUp.set(sessionId, { ...line, ended: false })
+      this.#log(`claude-acp: ${sessionId} gave up: ${line.how}`)
+      return
+    }
+    const at = (message ?? {}) as { type?: unknown; parent_tool_use_id?: unknown }
+    // What a helper says is not this conversation getting through.
+    if (at.parent_tool_use_id != null) return
+    const held = this.#gaveUp.get(sessionId)
+    if (at.type === 'result' && held) held.ended = true
+    else if (at.type === 'stream_event' || at.type === 'assistant') this.#gaveUp.delete(sessionId)
+  }
+  /** The failure of a turn that gave up, and nothing for one that did not. */
+  #takeGivingUp(sessionId: string): RequestError | null {
+    const held = this.#gaveUp.get(sessionId)
+    this.#gaveUp.delete(sessionId)
+    return held?.ended ? givenUp(held) : null
+  }
+  /** The turn a refused sign-in ended is over, or another begins. True when there was one. */
+  #forgetSignedOut(sessionId: string): boolean {
+    clearTimeout(this.#signedOutTimers.get(sessionId))
+    this.#signedOutTimers.delete(sessionId)
+    return this.#signedOut.delete(sessionId)
   }
   /** A process can die with no turn open to say so, and what it ran in the background went with it. */
   #followProcessEnd(): void {
@@ -1519,14 +1686,27 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       void notify(OWN_TURN_NOTIFICATION, { sessionId, ...params }).catch(() => {})
     }
     const end = (sessionId: string): void => {
-      const { usage, ...ended } = this.#ownTurns.get(sessionId)?.ended(this.sessions[sessionId]?.cancelled === true) ?? { stopReason: 'end_turn' }
+      const { usage, ...result } = this.#ownTurns.get(sessionId)?.ended(this.sessions[sessionId]?.cancelled === true) ?? { stopReason: 'end_turn' }
+      const gaveUp = this.#takeGivingUp(sessionId)
+      const ended = this.#forgetSignedOut(sessionId) ? { stopReason: 'end_turn', error: { message: RequestError.authRequired().message } }
+        : gaveUp && result.stopReason !== 'cancelled' ? { stopReason: 'end_turn', error: { message: gaveUp.message, data: gaveUp.data } }
+        : result
       say(sessionId, { state: 'ended', ...ended, ...(usage ? { usage, inputTokensAreUncached: true } : {}) })
     }
     const [starts, ends, takes] = [work.startAutonomousCycle.bind(this), work.endAutonomousCycle.bind(this), work.startForeground.bind(this)]
     work.startAutonomousCycle = (sessionId, ...rest) => {
       const running = work.runsAutonomousCycle(sessionId)
       starts(sessionId, ...rest)
-      if (!running && work.runsAutonomousCycle(sessionId)) say(sessionId, { state: 'started', notices: this.#ownTurns.get(sessionId)?.started() ?? [] })
+      if (running || !work.runsAutonomousCycle(sessionId)) return
+      // A turn of its own on the desk, unless a prompt still waits: then this is that turn going on, held open.
+      // The message that started it was read before this, and is the new turn's.
+      if (!this.#prompting.has(sessionId)) {
+        this.#wrote.delete(sessionId)
+        this.#noteWritten(sessionId, rest[1])
+      }
+      this.#forgetSignedOut(sessionId)
+      this.#gaveUp.delete(sessionId)
+      say(sessionId, { state: 'started', notices: this.#ownTurns.get(sessionId)?.started() ?? [] })
     }
     work.endAutonomousCycle = (sessionId) => {
       const running = work.runsAutonomousCycle(sessionId)
@@ -1657,6 +1837,12 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
       const stored = this.#controls.get(params.sessionId)
       if (stored) delete stored.resumeBeforePrompt
       this.#rawToolResults.delete(params.sessionId)
+      this.#refusals.delete(params.sessionId)
+      this.#refusalWords.delete(params.sessionId)
+      this.#wrote.delete(params.sessionId)
+      this.#beside.delete(params.sessionId)
+      this.#gaveUp.delete(params.sessionId)
+      this.#forgetSignedOut(params.sessionId)
       this.#suppliedMcpServers.delete(params.sessionId)
       // What the person allowed for good was for this session, as the agent's own answers are.
       this.#skillShellAllowed.delete(params.sessionId)
@@ -1859,7 +2045,7 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     // once (#2090).
     const entries = storedEntries(request.sessionId)
     const own = storedOwnTurns(entries, isInterruption)
-    const loading: LoadReplay = { kinds: storedKinds(entries), noticed: new Set(), fillers: entries.filter(isFiller).length, own: leftOut(own), heard: false }
+    const loading: LoadReplay = { kinds: storedKinds(entries), noticed: new Set(), fillers: entries.filter(isFiller).length, gaveUp: gaveUpSentences(entries), own: leftOut(own), heard: false }
     this.#loading.set(request.sessionId, loading)
     let response: LoadSessionResponse
     try {
@@ -2136,10 +2322,22 @@ export class HarnessDeskClaudeAgent extends ClaudeAcpAgent {
     if (stored?.mode) await this.#askAsChosen(params.sessionId, stored, stored.mode)
     let response: Awaited<ReturnType<ClaudeAcpAgent['prompt']>>
     try {
+      this.#forgetSignedOut(params.sessionId)
+      this.#refusals.delete(params.sessionId)
+      this.#refusalWords.delete(params.sessionId)
+      this.#wrote.delete(params.sessionId)
+      this.#beside.delete(params.sessionId)
+      this.#gaveUp.delete(params.sessionId)
       response = await super.prompt(params)
     } catch (error) {
-      throw await this.#explainProcessDeath(params.sessionId, error)
+      const gaveUp = this.#takeGivingUp(params.sessionId)
+      const explained = await this.#explainProcessDeath(params.sessionId, error)
+      // A process that died says so, whatever it had written first. A limit goes with what ran out.
+      throw explained === error && gaveUp ? gaveUp : withSpentLimit(explained)
     }
+    const gaveUp = this.#takeGivingUp(params.sessionId)
+    if (gaveUp && response.stopReason !== 'cancelled') throw gaveUp
+    if (response.stopReason === 'cancelled' && this.#signedOut.has(params.sessionId)) throw RequestError.authRequired()
     if (!response.usage) return response
     return {
       ...response,

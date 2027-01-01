@@ -8,21 +8,22 @@ import {
   TurnWorkHeaderLabel,
   TurnWorkLive,
 } from '../design'
-import { useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 
 import { currentTurn, type AgentItem, type Turn } from '@harnessdesk/protocol'
 
-import { useSnapshot, useSessionKey, useStore } from '../state/context'
+import { useActiveSession, useSnapshot, useSessionKey, useStore } from '../state/context'
 import { activeSegmentKey } from '../state/conversation'
 import { waitsForApproval } from '../lib/approval-wait'
 import { groupItems, isSilentReasoning } from '../lib/group-items'
-import { planOf, turnPlan } from '../lib/todos'
-import { useFindReveal } from '../lib/transcript-find'
+import { stoppedSteps, useFindHolds, useItemScope } from '../lib/item-scope'
+import { pathLabels } from '../lib/item-words'
+import { DOT, WORK_PAUSED, liveLine, receiptParts, turnWorkShape, workWords } from '../lib/turn-words'
 import { useSettledHold } from '../lib/fold-hold'
 import { useWriting } from '../lib/use-writing'
 import { elapsedSince } from '../lib/clock'
 import { quietDuration } from '../lib/quiet-runs'
-import { describeTurnWork, formatElapsed, liveActivity, liveActivitySince, stripsCommand } from '../lib/turn-view'
+import { formatElapsed, liveActivitySince, stripsCommand } from '../lib/turn-view'
 import { ItemView, PlanSteps, StepNameScope, StoppedStepsScope, StripNamedScope } from './Items'
 import { StepGroup } from './StepGroup'
 import { BrowserStretch } from './BrowserStretch'
@@ -114,6 +115,9 @@ const useStepClock = (key: string | null, now: number, began: number | undefined
   return ran >= STEP_CLOCK_AFTER_MS ? `· ${formatElapsed(ran)}` : undefined
 }
 
+/** The turn whose work the reader had unfolded when they went to a file from it: it is unfolded when they are back. */
+export const OpenedWork = createContext<string | undefined>(undefined)
+
 export const TurnWork = ({
   turn,
   work,
@@ -144,29 +148,24 @@ export const TurnWork = ({
   const quietSince = !waiting && active === key && session && currentTurn(session)?.id === turn.id
     ? session.quietSince
     : undefined
-  const [choice, setChoice] = useState<boolean | null>(null)
-  const line = describeTurnWork(turn, work, now)
+  const openedIn = useContext(OpenedWork)
+  const [choice, setChoice] = useState<boolean | null>(openedIn === turn.id ? true : null)
+  // It stands there as it stood, and does not glide open under the line the reader comes back to.
+  const [back, setBack] = useState(openedIn === turn.id)
+  const { line, plan, drawn, standsOpen } = turnWorkShape(turn, work, now)
+  const receipt = receiptParts(line)
 
-  /*
-   * ACP's own `plan` update, preferred over a plan tool call's arguments —
-   * `lib/todos.ts`'s `turnPlan` is the same function the Tasks panel reads,
-   * so the two can never show a different plan for the same turn.
-   *
-   * Drawn here only when nothing else in this turn already draws it: an
-   * agent whose `TodoWrite` (or equivalent) call is *also* mirrored as an
-   * ACP plan update already gets that checklist from the described step
-   * below, and a second copy from `turn.plan` would say the same list twice.
-   *
-   * `planOf(item.args) !== null` is the one reading of "this call wrote to
-   * the plan" — the same one `Items.tsx`'s own sentence for a plan tool
-   * call uses — so the two can never disagree about a call that cleared the
-   * plan (`{todos: []}`) or wrote it under a key the other would have missed.
-   */
-  const plan = turnPlan(turn)
-  const planShownByAToolCall = work.some((item) => item.type === 'toolCall' && planOf(item.args) !== null)
-  const inlinePlan = plan && plan.length > 0 && !planShownByAToolCall ? plan : null
+  // The live line already says "Thinking"; the quiet line under it would say
+  // it twice. Once the turn ends the record keeps the thought.
+  const shown = useMemo(() =>
+    running && work.length > 0 && isSilentReasoning(work[work.length - 1] as AgentItem)
+      ? work.slice(0, -1)
+      : work, [running, work])
   // A find in the conversation opens the fold that holds its match.
-  const revealed = useFindReveal(work)
+  const scope = useItemScope(root)
+  const chat = useActiveSession()
+  const revealed = useFindHolds(
+    () => workWords(plan, shown, { ...scope, desk: snapshot, labels: pathLabels(shown, root), stopped: stoppedSteps(turn) }, chat), [turn, root, scope])
   // A turn ending folds its work, as decided — but not out from under someone
   // who scrolled back to read it: that fold took the output they were reading
   // and moved everything below it (blind test, 2026-12-15).
@@ -175,7 +174,7 @@ export const TurnWork = ({
   // long-running server folded into "· 1 failed" the moment the turn ended
   // (blind test, 2026-12-15), the same fold the step group already holds.
   const { held, bodyRef } = useSettledHold(box, running, { auto: choice === null, keep: line.failed > 0 })
-  const open = revealed || (choice ?? (running || held || line.failed > 0 || line.stands || inlinePlan !== null))
+  const open = revealed || (choice ?? (running || held || standsOpen))
 
   // Text arriving this second wears its own caret; anything else, with no
   // step in progress, is the agent thinking between steps — including a
@@ -185,25 +184,17 @@ export const TurnWork = ({
   // that no background task has taken over.
   const tasks = key ? snapshot.tasks.get(key) : undefined
   const shownElsewhere = commandStrip ? (item: AgentItem) => stripsCommand(item, tasks) : undefined
-  const activity = running ? waiting ? 'Waiting for approval' : liveActivity(work, { writing, ...(shownElsewhere ? { shownElsewhere } : {}) }) : null
+  const retry = running && !waiting && key ? snapshot.retries.get(active ?? key) : undefined
+  // While a request waits nothing goes on: the step it is for says so, and the request itself.
+  const activity = liveLine(turn, work, { waiting, writing, ...(retry ? { retry } : {}), ...(shownElsewhere ? { shownElsewhere } : {}) })
   // A hook, so before the early return below: hooks run in the same order
   // on every render.
   // From the whole turn, not the fold: an answer streamed after the last step
   // is outside `work`, and a pause after it began when it ended, not when
   // that step did.
-  const stepFor = useStepClock(running && !waiting ? activityKey(turn, activity) : null, now, liveActivitySince(turn.items))
+  const stepFor = useStepClock(running && !waiting && !retry ? activityKey(turn, activity) : null, now, liveActivitySince(turn.items))
 
-  // A turn with nothing else to show still has something to show when it is
-  // the plan itself — an ACP agent may send only that, with no tool call in
-  // the same turn to fold or describe.
-  if (work.length === 0 && !running && !inlinePlan) return null
-
-  // The live line already says "Thinking"; the quiet line under it would say
-  // it twice. Once the turn ends the record keeps the thought.
-  const shown =
-    running && work.length > 0 && isSilentReasoning(work[work.length - 1] as AgentItem)
-      ? work.slice(0, -1)
-      : work
+  if (!drawn) return null
 
   return (
     <section
@@ -219,26 +210,26 @@ export const TurnWork = ({
         type="button"
         variant="row" size="row" className={`${styles.head} gap-1.5`}
         aria-expanded={open}
-        onClick={() => setChoice(!open)}
+        onClick={() => { setChoice(!open); setBack(false) }}
         title={open ? 'Fold the work away' : 'Show what the runtime did'}
       >
-        <TurnWorkHeaderLabel middleTruncate={line.declinedTarget !== undefined} title={waiting ? undefined : line.headTitle} state={line.trouble ? 'trouble' : running && !waiting ? 'running' : 'done'}>{waiting ? 'Work paused' : line.head}</TurnWorkHeaderLabel>
+        <TurnWorkHeaderLabel middleTruncate={line.declinedTarget !== undefined} title={waiting ? undefined : line.headTitle} state={line.trouble ? 'trouble' : running && !waiting ? 'running' : 'done'}>{waiting ? WORK_PAUSED : line.head}</TurnWorkHeaderLabel>
         {/* The receipt stands in for the rows, so it shows when they do not:
             open, the rows say it themselves, and a line repeating them above
             is the same story told twice. */}
-        {!open && line.receipt.length > 0 && <Text role="muted" ink="muted" className={styles.headReceipt}>· {line.receipt}</Text>}
-        {!open && line.declined > 0 && (
-          <Text role="muted" tone={line.trouble ? 'warning' : 'neutral'} className={styles.declinedReceipt}>· {line.declined} declined</Text>
+        {!open && receipt.receipt && <Text role="muted" ink="muted" className={styles.headReceipt}>{DOT}{receipt.receipt}</Text>}
+        {!open && receipt.declined && (
+          <Text role="muted" tone={line.trouble ? 'warning' : 'neutral'} className={styles.declinedReceipt}>{DOT}{receipt.declined}</Text>
         )}
-        {!open && line.failed > 0 && (
-          <Text role="muted" tone={line.trouble ? 'danger' : 'neutral'} className={styles.failedReceipt}>· {line.failed} failed</Text>
+        {!open && receipt.failed && (
+          <Text role="muted" tone={line.trouble ? 'danger' : 'neutral'} className={styles.failedReceipt}>{DOT}{receipt.failed}</Text>
         )}
         <DisclosureChevron open={open} tone={line.trouble ? 'warning' : 'neutral'} />
         <Separator render={<span />} className={styles.rule} />
       </TurnWorkHeader>
       {open && (
-        <TurnWorkBody ref={bodyRef} reveal={choice === true} className={styles.body} data-register="light">
-          {inlinePlan && <PlanSteps todos={inlinePlan} surface="turn" />}
+        <TurnWorkBody ref={bodyRef} reveal={choice === true && !back} className={styles.body} data-register="light">
+          {plan && <PlanSteps todos={plan} surface="turn" />}
           <StoppedStepsScope turn={turn}>
           <StripNamedScope named={running ? shownElsewhere : undefined}>
           <StepNameScope items={shown} root={root}>
@@ -262,13 +253,13 @@ export const TurnWork = ({
             )}
             {/* The live line: what is happening this second, in the register of
                 a status rather than a record — faint, and moving. */}
-            {running && activity && <TurnWorkLive settled={waiting} trail={stepFor}>{activity}</TurnWorkLive>}
+            {running && activity && <TurnWorkLive trail={stepFor}>{activity}</TurnWorkLive>}
           </StepNameScope>
           </StripNamedScope>
           </StoppedStepsScope>
         </TurnWorkBody>
       )}
-      {!open && running && activity && <TurnWorkLive settled={waiting} trail={stepFor}>{activity}</TurnWorkLive>}
+      {!open && running && activity && <TurnWorkLive trail={stepFor}>{activity}</TurnWorkLive>}
       {active && quietSince !== undefined && <TurnWorkLive settled data-slot="conversation-quiet" role="group" aria-live="off" aria-label="Quiet conversation">
         <span>{quietDuration(quietSince, now)}</span>
         <Button type="button" variant="ghost" size="xs" onClick={() => void store.interrupt(active, turn.id)}>Stop</Button>

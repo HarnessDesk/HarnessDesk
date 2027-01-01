@@ -1,4 +1,5 @@
 import { activeSegmentKey, conversationRows, newestSegmentFinished, rowSegmentKey, segmentKey } from '../state/conversation'
+import { draftIdOf, type DraftStart } from '../state/snapshot'
 import { sessionVisible } from '../state/session-visible'
 import { isChatFolder, requiresWorkspaceOpen } from '../lib/chats'
 import { conversationOrder, type ConversationAttention } from '../lib/conversation-order'
@@ -16,6 +17,7 @@ import {
   Button,
   ConfirmDialog,
   Note,
+  NoteList,
   LeftColumnBulkBar,
   Chip,
   ContextMenu,
@@ -26,13 +28,13 @@ import {
   LeftColumnGroup,
   LeftColumnSectionHead,
   LeftColumnListOptions,
-  LeftColumnEmpty,
   LeftColumnRow,
   type LeftColumnTrail,
   Input,
   Menu,
   MenuItem,
   MenuLabel,
+  MenuNote,
   MenuSeparator,
   Popover,
   Separator,
@@ -43,9 +45,9 @@ import {
   buttonVariants,
   useContextMenu,
 } from '../design'
-import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState, type MouseEvent as ReactMouseEvent, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type MouseEvent as ReactMouseEvent, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 
-import { asksQuestion, isBusy, sessionKey, sessionId, runtimeId, sessionModel, type Session, type SessionId, type SessionKey, type SessionSummary, type TeamState, type WorkspaceEntry } from '@harnessdesk/protocol'
+import { asksQuestion, isBusy, sessionKey, sessionId, runtimeId, seatModelWords, sessionModel, type RuntimeInfo, type Session, type SessionId, type SessionKey, type SessionSummary, type TeamState, type WorkspaceEntry, type Titled } from '@harnessdesk/protocol'
 import { childrenOfSession } from '../lib/subagent-flow'
 
 import { agentGroups, agentKey, agentKeyOf } from '../lib/accounts'
@@ -54,7 +56,7 @@ import { currentIsWorktree, folderName, groupByProject, groupHolding, isWorktree
 import { backgroundFailureLabel } from '../lib/tasks'
 import { countOf, wentWithPackages } from '../lib/archived'
 import { whereNamesDiffer } from '../lib/name-cut'
-import { firstAsk, indexedSessionLabel, indexedSessionOpening, repeatedLabelNumbers } from '../lib/sessions'
+import { firstAsk, indexedSessionLabel, indexedSessionOpening, repeatedLabelNumbers, sessionLabel } from '../lib/sessions'
 import { recreatableWorktree } from '../lib/session-worktree'
 import { seatLabelsOf, teamKeysOf } from '../lib/seat-names'
 import { captureForRoot } from '../lib/provenance'
@@ -64,7 +66,9 @@ import { goalName } from '../lib/goals'
 import { selectedProjectRowIndex } from '../lib/sidebar-project-selection'
 import { quietDuration, quietSinceOf } from '../lib/quiet-runs'
 import { ACTIVE_STATES, TRACE_LABEL, traceOf } from '../lib/trace'
-import { panes } from '../state/layout'
+import { limitWords } from '../lib/turn-error'
+import { findPane, panes } from '../state/layout'
+import { sanitizeText } from '../lib/sanitize'
 
 import { useSnapshot, useSnapshotSelector, useStore } from '../state/context'
 import type { AppSnapshot, AppStore } from '../state/store'
@@ -94,6 +98,7 @@ import { SessionHoverCard } from './AgentCards'
 import { RuntimeMark } from './RuntimeBrandIcons'
 import { DeleteSession } from './DeleteSession'
 import { WorkspaceMenu } from './WorkspaceMenu'
+import { EmptyProject } from './EmptyProject'
 import { useTeamActions } from './TeamActions'
 import { useProjectRepositories } from './useProjectRepositories'
 import { useFolderWhereabouts } from './useFolderWhereabouts'
@@ -131,6 +136,7 @@ type SessionRowSlice = {
   runtime: AppSnapshot['runtimes'][number] | undefined
   pinned: boolean
   liveTitle: string | null | undefined
+  liveNamed: true | undefined
   livePreview: string | null | undefined
   deskCopy: boolean
   trace: ReturnType<typeof traceOf> | null
@@ -141,6 +147,7 @@ type SessionRowSlice = {
   active: boolean
   visible: boolean
   needsYou: boolean
+  mergeStopped: boolean
   /** An approval is what it waits on, or the answer to a question; false for a paused queue. */
   approval: 'approval' | 'answer' | false
   running: boolean
@@ -154,10 +161,10 @@ type SessionRowSlice = {
 const sameSessionRowSlice = (left: SessionRowSlice, right: SessionRowSlice): boolean =>
   left.runtime === right.runtime &&
   left.pinned === right.pinned &&
-  left.liveTitle === right.liveTitle && left.livePreview === right.livePreview &&
+  left.liveTitle === right.liveTitle && left.liveNamed === right.liveNamed && left.livePreview === right.livePreview &&
   left.deskCopy === right.deskCopy && left.trace === right.trace &&
   left.backgrounded === right.backgrounded && left.backgroundFailure === right.backgroundFailure && left.error === right.error && left.folderGone === right.folderGone &&
-  left.visible === right.visible && left.active === right.active && left.needsYou === right.needsYou && left.approval === right.approval && left.running === right.running && left.quietSince === right.quietSince &&
+  left.visible === right.visible && left.active === right.active && left.needsYou === right.needsYou && left.mergeStopped === right.mergeStopped && left.approval === right.approval && left.running === right.running && left.quietSince === right.quietSince &&
   left.seatLabel === right.seatLabel && left.workingChildren === right.workingChildren
 
 /** How many working sub-agents a row shows before it says how many more. */
@@ -193,6 +200,10 @@ const WorkingChildren = ({ lines, summary }: { lines: string; summary: SessionSu
   </LeftColumnSeats>
 }
 
+/** Why a row failed. A spent limit is said as the conversation says it, not in the provider's words. */
+const failedWords = (snapshot: AppSnapshot, runtime: string | undefined, message: string | undefined): string =>
+  message ? limitWords(message, snapshot.runtimes.find(one => String(one.id) === runtime)?.presentation.name ?? 'The agent') : 'Failed'
+
 const sessionActivity = (snapshot: AppSnapshot, rowKey: SessionKey, summary?: SessionSummary) => {
   const key = activeSegmentKey(snapshot.conversationLineages, rowKey)
   const live = snapshot.sessions.get(key)
@@ -205,14 +216,17 @@ const sessionActivity = (snapshot: AppSnapshot, rowKey: SessionKey, summary?: Se
   const backgrounded = tasks.filter(task => task.state === 'running').length
   const backgroundFailure = backgroundFailureLabel(tasks, live?.turns)
   const busy = live ? isBusy(live) : summary?.status.type === 'active'
-  const needsYou = waiting || (backgroundFailure === null && trace === 'waiting')
-  const running = !needsYou && (backgrounded > 0 || (trace !== null && ACTIVE_STATES.has(trace)) || busy)
+  // One the host could not make waits for the person. A turn that runs may be what mends it.
+  // Optional, for the preview pages that draw this list from a state of their own.
+  const mergeStopped = !busy && snapshot.merges?.get(key)?.phase === 'stopped'
+  const needsYou = waiting || mergeStopped || (backgroundFailure === null && trace === 'waiting')
+  const running = !needsYou && (snapshot.firstSends.has(key) || backgrounded > 0 || (trace !== null && ACTIVE_STATES.has(trace)) || busy)
   const status = live?.status ?? summary?.status
-  const error = status?.type === 'error' ? status.message ?? 'Failed' : null
+  const error = status?.type === 'error' ? failedWords(snapshot, live?.runtime ?? summary?.runtime, status.message) : null
   const folderGone = summary ? missingSessionFolder(summary, snapshot) : null
   const quietSince = needsYou || error !== null || trace === 'failed' || backgroundFailure || folderGone
     ? undefined : quietSinceOf(live, summary)
-  return { key, live, approval, trace, backgrounded, backgroundFailure, needsYou, running, error, folderGone, quietSince }
+  return { key, live, approval, trace, backgrounded, backgroundFailure, needsYou, mergeStopped, running, error, folderGone, quietSince }
 }
 
 const replyUnread = (summary: Pick<SessionSummary, 'lastCompletedAt' | 'lastOpenedAt'>): boolean =>
@@ -260,15 +274,16 @@ const SessionRow = memo(({
   const [draft, setDraft] = useState('')
   const key = sessionKey(summary.runtime, summary.id)
   const {
-    runtime, pinned, liveTitle, livePreview, deskCopy, trace, backgrounded, backgroundFailure, error,
-    folderGone, active, visible, needsYou, approval, running, quietSince, seatLabel, workingChildren,
+    runtime, pinned, liveTitle, liveNamed, livePreview, deskCopy, trace, backgrounded, backgroundFailure, error,
+    folderGone, active, visible, needsYou, mergeStopped, approval, running, quietSince, seatLabel, workingChildren,
   } = useSnapshotSelector((snapshot): SessionRowSlice => {
-    const { key: currentKey, live, approval, trace, backgrounded, backgroundFailure, running, needsYou, error, folderGone, quietSince } = sessionActivity(snapshot, key, summary)
+    const { key: currentKey, live, approval, trace, backgrounded, backgroundFailure, running, needsYou, mergeStopped, error, folderGone, quietSince } = sessionActivity(snapshot, key, summary)
     return {
       runtime: snapshot.runtimes.find((entry) => entry.id === (summary.conversation?.segments.at(-1)?.runtime ?? summary.runtime)),
       pinned: snapshot.listPrefs.pinnedSessions.includes(String(key)),
       liveTitle: live?.title,
-      livePreview: live ? live.preview ?? firstAsk(live) : undefined,
+      liveNamed: live?.named,
+      livePreview: live?.preview || (live ? firstAsk(live) : undefined) || snapshot.firstSends.get(currentKey)?.text,
       deskCopy: live?.deskCopy === true,
       trace,
       error,
@@ -279,6 +294,7 @@ const SessionRow = memo(({
       active: snapshot.activeSessionKey === currentKey,
       visible: sessionVisible(snapshot, currentKey),
       needsYou,
+      mergeStopped,
       approval,
       running,
       seatLabel: seatLabelsOf(snapshot).get(String(key)) ?? null,
@@ -293,6 +309,7 @@ const SessionRow = memo(({
     }
   }, sameSessionRowSlice, summary)
   const current = summary.conversation?.segments.at(-1)
+  const deleteRefusal = deletionRefusal(summary, runtime)
   const currentSummary = current ? { ...summary, id: current.sessionId, runtime: current.runtime } : summary
   const agentName = runtime?.presentation.name ?? 'This conversation’s runtime'
   const onlyCopy = deskCopy || runtime?.capabilities.readableHistory === false
@@ -300,11 +317,11 @@ const SessionRow = memo(({
      read can still carry that runtime's older title, so an indexed title wins;
      live titles fill in only before the index has one. */
   /* A Seat without a person's first message is named by its job and Team. */
-  const named = indexedSessionLabel(summary, { title: liveTitle, preview: livePreview }, seatLabel ?? undefined)
+  const named = indexedSessionLabel(summary, { title: liveTitle, named: liveNamed, preview: livePreview }, seatLabel ?? undefined)
   const shown = (name: string): string => `${summary.fromPhone ? 'Phone · ' : ''}${name}${repeat && !tell ? ` (${repeat})` : ''}`
   const label = shown(named)
   // A name the desk made short says the person's whole line on hover.
-  const opening = indexedSessionOpening(summary, { title: liveTitle, preview: livePreview })
+  const opening = indexedSessionOpening(summary, { title: liveTitle, named: liveNamed, preview: livePreview })
   const traceShown = trace !== null && (ACTIVE_STATES.has(trace) || trace === 'waiting' || trace === 'failed')
   const worktree = isWorktreeSession(summary)
   const rowRef = useRef<HTMLButtonElement>(null)
@@ -333,14 +350,15 @@ const SessionRow = memo(({
   const commitRename = useCallback(() => {
     const title = draft.trim()
     setRenaming(false)
-    if (title.length === 0 || title === summary.title || title === offered.current.trim()) return
+    // Against the name it shows, not the title it has: a title can be the first message again, which is shown shorter.
+    if (title.length === 0 || title === offered.current.trim()) return
     void store.renameSession(title, key)
-  }, [draft, key, store, summary.title])
+  }, [draft, key, store])
 
   /* An approval is said as one (M25): the orange dot alone named no reason,
      and "Needs you" did not say what for. */
-  const waitingWords = approval === 'answer' ? 'Waiting for your answer' : approval ? 'Waiting for your approval' : 'Needs you'
-  const waitingTitle = approval ? ROW_STATE_TITLE[approval] : ROW_STATE_TITLE.needsYou
+  const waitingWords = approval === 'answer' ? 'Waiting for your answer' : approval ? 'Waiting for your approval' : mergeStopped ? 'The merge you asked for stopped' : 'Needs you'
+  const waitingTitle = approval ? ROW_STATE_TITLE[approval] : mergeStopped ? ROW_STATE_TITLE.merge : ROW_STATE_TITLE.needsYou
   const quiet = quietSince === undefined ? undefined : quietMark(quietSince, now)
   const facts = [
     opening ? shown(opening) : label, agentName,
@@ -449,11 +467,9 @@ const SessionRow = memo(({
           icon={<TrashIcon size={13} />}
           label="Delete everywhere…"
           danger
-          disabled={Boolean(summary.conversation) || runtime?.capabilities.deleteHistory !== 'trash'}
-          hint={!summary.conversation && runtime?.capabilities.deleteHistory === 'trash' ? 'Moves it to the Trash' : undefined}
-          title={summary.conversation ? 'A chat that changed agents can’t be deleted yet.' : !runtime ? 'This conversation’s runtime is unavailable.' : runtime.capabilities.deleteHistory === 'erase'
-            ? `Delete permanently in ${agentName}.` : runtime.capabilities.deleteHistory !== 'trash'
-              ? `${agentName} doesn’t support deletion.` : undefined}
+          disabled={Boolean(deleteRefusal)}
+          hint={deleteRefusal ? undefined : 'Moves it to the Trash'}
+          title={deleteRefusal}
           onSelect={() => onDelete(summary)}
         />
       </ContextMenu>
@@ -566,6 +582,7 @@ const GroupHead = ({
   onToggle,
   onToggleAll,
   onNewWorktree,
+  onTaking,
   drag,
 }: {
   group: ProjectGroup
@@ -582,6 +599,7 @@ const GroupHead = ({
   /** ⌥-click on the chevron: the whole list, not this one folder. */
   onToggleAll: () => void
   onNewWorktree: (root: string) => void
+  onTaking: (root: string) => () => void
   drag: DragHandlers
 }) => {
   const store = useStore()
@@ -613,7 +631,9 @@ const GroupHead = ({
      can be listed twice, once per path: this is how the two tell apart. Nothing asks Git
      about a folder that is gone. */
   const located = useFolderWhereabouts([actualRoot])(actualRoot)
-  const absent = absentFolder(located)
+  const gone = snapshot.foldersGone.get(actualRoot)
+  const absent = absentFolder(located) ?? (gone && (!located || located.state === 'unknown')
+    ? { state: 'missing' as const, path: actualRoot, found: null, message: gone } : null)
   // The desk may already hold the folder that is there now, while conversations are still of the one before it.
   // A worktree that took a conversation's place is not this project's folder: its own row says so.
   const replaced = !absent && group.sessions.some(row => row.folderReplaced && !row.repo?.worktree)
@@ -648,6 +668,7 @@ const GroupHead = ({
         at={menu.at}
         onClose={menu.close}
         onNewWorktree={onNewWorktree}
+        onTaking={onTaking}
       />
     </div>
   )
@@ -775,7 +796,7 @@ const RoomRow = ({ room, state, news, now, open, onToggle, overview, historyByKe
       const record = records.get(seat.record.id)
       const label = labels.get(seat.record.id) ?? row.name
       const status = live?.status ?? summary?.status
-      const error = status?.type === 'error' ? status.message ?? 'Failed' : live && traceOf(live, false) === 'failed' ? 'Failed' : null
+      const error = status?.type === 'error' ? failedWords(snapshot, seat.record.session?.runtime, status.message) : live && traceOf(live, false) === 'failed' ? 'Failed' : null
       const working = row.state === 'working' || Boolean(seat.key && snapshot.tasks.get(seat.key)?.some(task => task.state === 'running'))
       const quietSince = quietSinceOf(live, summary)
       const quiet = quietSince === undefined ? undefined : quietMark(quietSince, now, row.card ? `#${row.card.id}` : undefined)
@@ -786,7 +807,7 @@ const RoomRow = ({ room, state, news, now, open, onToggle, overview, historyByKe
           : quiet ?? (working ? { kind: 'mark', label: 'Working', title: ROW_STATE_TITLE.working, prefix: row.card ? `#${row.card.id}` : undefined, icon: <Spinner size="sm" aria-hidden /> } : undefined)
       return <li key={row.seat} data-region="seat-row" data-seat-session={seat.key ? String(seat.key) : undefined}><LeftColumnRow nested label={label}
         icon={runtime ? <RuntimeMark runtime={runtime} size={16} /> : <AgentIcon size={16} />}
-        title={[runtime?.presentation.name, (live ? sessionModel(live) : null) ?? record?.seat?.model, row.card?.title, stateLabel, canOpen ? null : 'Not open'].filter(Boolean).join(' · ')}
+        title={[runtime?.presentation.name, record?.seatLabel ? seatModelWords(record, runtime?.presentation.name) : live ? sessionModel(live) : null, row.card?.title, stateLabel, canOpen ? null : 'Not open'].filter(Boolean).join(' · ')}
         selected={seat.key === snapshot.activeSessionKey && !suppressSelection} trailing={mark}
         onClick={() => { if (canOpen && hasConversation(seat)) void store.openSession(sessionId(seat.record.session.sessionId), { runtime: runtimeId(seat.record.session.runtime) }); else { store.openTeamRoom(room.id); store.setTeamFramePage(room.id, 'overview') } }} /></li>
     })}</LeftColumnSeats>}
@@ -808,12 +829,19 @@ const GoneFolders = ({ folders }: { folders: readonly string[] }) => {
   const store = useStore()
   const menu = useContextMenu()
   const count = folders.length === 1 ? '1 folder' : `${folders.length} folders`
+  const label = folders.length === 1 ? `1 folder is gone · ${sanitizeText(folderName(folders[0]!))}` : `${count} are gone`
+  const paths = folders.map(folder => sanitizeText(folder))
+  const shown = paths.slice(0, 5)
+  const more = paths.length - shown.length
   return (
     <div data-region="gone-folders" onContextMenu={menu.open}>
-      <LeftColumnRow label={folders.length === 1 ? '1 folder is gone' : `${folders.length} folders are gone`}
-        icon={<FolderGoneIcon size={16} />} title="Conversations in a folder that no longer exists are not listed here. They are kept, and search and the archive still find them."
+      <LeftColumnRow label={label} icon={<FolderGoneIcon size={16} />} title={[label, ...paths, 'Conversations are kept. Search and the archive still find them.'].join('\n')}
         onClick={menu.open} action={{ label: 'Actions for gone folders', expanded: menu.at !== null, onClick: menu.open }} />
       <ContextMenu at={menu.at} label="Actions for gone folders" onClose={menu.close} icons="all">
+        <MenuNote>
+          {shown.map((path, index) => <div key={folders[index]}><MiddleTruncate title={path}>{path}</MiddleTruncate></div>)}
+          {more > 0 && <div>and {more} more</div>}
+        </MenuNote>
         <MenuItem
           icon={<FolderGoneIcon size={13} />}
           label={`Forget ${count}`}
@@ -828,9 +856,29 @@ const GoneFolders = ({ folders }: { folders: readonly string[] }) => {
 /** How many rows a project shows before "Show more" when the column has no room for more (`useRowRoom`). */
 const COLLAPSED_LIMIT = 5
 
+type StartingRow = { kind: 'starting'; id: number; start: DraftStart; updatedAt: number; pinnedIndex: null }
+
 type ProjectRow =
   | { kind: 'room'; room: TeamState; updatedAt: number; pinnedIndex: null }
   | { kind: 'session'; summary: SessionSummary; updatedAt: number; pinnedIndex: number | null }
+  | StartingRow
+
+const projectRowKey = (row: ProjectRow): string => row.kind === 'room' ? `room:${row.room.id}`
+  : row.kind === 'session' ? `session:${row.summary.runtime}:${row.summary.id}` : `draft:${row.id}`
+
+const startingLabel = (start: DraftStart): string => sanitizeText(sessionLabel({ preview: start.text }, 'New session'))
+
+/** Why a chat can't be deleted from here; undefined when it can go to the Trash. */
+const deletionRefusal = (summary: SessionSummary, runtime: RuntimeInfo | undefined): string | undefined => {
+  if (summary.conversation) return 'A chat that changed agents can’t be deleted yet.'
+  if (!runtime) return 'This conversation’s runtime is unavailable.'
+  const { deleteHistory } = runtime.capabilities
+  if (deleteHistory === 'erase') return `${runtime.presentation.name} erases it for good, so delete it there.`
+  return deleteHistory === 'trash' ? undefined : `${runtime.presentation.name} doesn’t support deletion.`
+}
+
+/** What an open chat is called by, its first message read from the transcript where no preview came with it. */
+const calledLive = (live: Session): Titled => ({ ...live, preview: live.preview ?? firstAsk(live) })
 
 /** Where each drawn name stops being like another in the same project, so that a cut keeps what tells them apart. */
 const titleDifferences = (snapshot: AppSnapshot, summaries: readonly SessionSummary[], repeats?: ReadonlyMap<string, number>): ReadonlyMap<SessionKey, number> => {
@@ -838,7 +886,7 @@ const titleDifferences = (snapshot: AppSnapshot, summaries: readonly SessionSumm
   const rows = new Map(summaries.map(summary => {
     const key = sessionKey(summary.runtime, summary.id)
     const live = snapshot.sessions.get(activeSegmentKey(snapshot.conversationLineages, key))
-    const label = indexedSessionLabel(summary, live ? { title: live.title, preview: live.preview ?? firstAsk(live) } : undefined, seatLabels.get(String(key)))
+    const label = indexedSessionLabel(summary, live && calledLive(live), seatLabels.get(String(key)))
     const repeat = repeats?.get(String(key))
     return [key, `${summary.fromPhone ? 'Phone · ' : ''}${label}${repeat ? ` (${repeat})` : ''}`] as const
   }))
@@ -879,17 +927,18 @@ const WindowedProjectRows = ({
   const scroller = useRef<HTMLElement | null>(null)
   const keyIndexes = useRef(new Map<string, number>())
   const snapshot = useSnapshot()
-  keyIndexes.current = new Map(rows.map((row, index) => [row.kind === 'room' ? `room:${row.room.id}` : `session:${row.summary.runtime}:${row.summary.id}`, index]))
+  keyIndexes.current = new Map(rows.map((row, index) => [projectRowKey(row), index]))
   const estimate = FRAME.rail.rowPitch
   const navigationIndex = navigation?.index ?? null
   const virtualLabels = JSON.stringify(rows.map((row) => {
+    if (row.kind === 'starting') return startingLabel(row.start)
     if (row.kind === 'room') {
       const goal = snapshot.goals.get(row.room.id)
       return goal ? goalName(goal.goal) : row.room.name
     }
     const key = sessionKey(row.summary.runtime, row.summary.id)
     const live = snapshot.sessions.get(key)
-    return indexedSessionLabel(row.summary, live ? { title: live.title, preview: live.preview ?? firstAsk(live) } : undefined, seatLabelsOf(snapshot).get(String(key)))
+    return indexedSessionLabel(row.summary, live && calledLive(live), seatLabelsOf(snapshot).get(String(key)))
   }))
 
   useEffect(() => {
@@ -1147,7 +1196,7 @@ const projectWaits = (snapshot: AppSnapshot, { teamKeys, lifted, roomsOf, teamRo
   readonly roomsOf: (group: ProjectGroup) => readonly TeamState[]
   readonly teamRows: ReadonlyMap<string, TeamListRow>
 }): (group: ProjectGroup) => boolean => {
-  const waiting = new Set([...snapshot.approvals.map(one => one.key), ...snapshot.queues.keys(), ...snapshot.sessions.keys()]
+  const waiting = new Set([...snapshot.approvals.map(one => one.key), ...snapshot.queues.keys(), ...snapshot.merges?.keys() ?? [], ...snapshot.sessions.keys()]
     .map(key => rowSegmentKey(snapshot.conversationLineages, key)).filter(key => sessionActivity(snapshot, key).needsYou).map(String))
   const teamWaits = (room: TeamState): boolean => {
     const row = teamRows.get(room.id), goal = snapshot.goals.get(room.id)
@@ -1173,7 +1222,9 @@ export interface ProjectList {
   readonly gone: readonly string[]
 }
 
-export const useProjectList = ({ searching = false, query = '' }: { searching?: boolean; query?: string } = {}): ProjectList => {
+export const useProjectList = ({ searching = false, query = '', hideStarting = false }: {
+  searching?: boolean; query?: string; hideStarting?: boolean
+} = {}): ProjectList => {
   const snapshot = useSnapshot()
   /* Open conversations the history does not list, as rows. Recomputed
      whenever a session changes — cheap, a handful of entries — but the
@@ -1201,11 +1252,17 @@ export const useProjectList = ({ searching = false, query = '' }: { searching?: 
       liveRows
         .map(
           (row) =>
-            `${row.runtime}\u0000${row.id}\u0000${row.title ?? ''}\u0000${row.preview ?? ''}\u0000${row.cwd}\u0000${row.folderBinding?.path ?? ''}\u0000${row.status.type}\u0000${row.quietSince ?? ''}`,
+            `${row.runtime}\u0000${row.id}\u0000${row.title ?? ''}\u0000${row.named ?? ''}\u0000${row.preview ?? ''}\u0000${row.cwd}\u0000${row.folderBinding?.path ?? ''}\u0000${row.status.type}\u0000${row.quietSince ?? ''}`,
         )
         .join('\u0001'),
     [liveRows],
   )
+  const linkedStarts = hideStarting ? [...snapshot.draftsStarting.values()].flatMap(start => start.session ?? []).join('\u0001') : ''
+  const agent = snapshot.listPrefs.agent
+  const startingProjects = hideStarting && agent !== null
+    ? [...new Set([...snapshot.draftsStarting.values()].flatMap(start => start.project && start.runtime &&
+        agentKeyOf(start.runtime, snapshot.runtimes) === agent ? [start.project] : []))].sort().join('\u0000') : ''
+  const startingKeys = useMemo(() => new Set(linkedStarts.split('\u0001')), [linkedStarts])
   const liveRef = useRef(liveRows)
   liveRef.current = liveRows
   /* The roots the rooms declare, and not `teams` itself, because that map is
@@ -1234,6 +1291,7 @@ export const useProjectList = ({ searching = false, query = '' }: { searching?: 
   const whereabouts = useFolderWhereabouts(added.map(workspace => workspace.path))
   return useMemo(() => {
     const listed = conversationRows([...liveRef.current, ...snapshot.history], snapshot.historyIdentity, snapshot.conversationLineages)
+      .filter(row => !startingKeys.has(sessionKey(row.runtime, row.id)))
     const historyIdentityKeys = new Set(
       snapshot.historyIdentity.map((summary) => String(sessionKey(summary.runtime, summary.id))),
     )
@@ -1296,6 +1354,13 @@ export const useProjectList = ({ searching = false, query = '' }: { searching?: 
       const folder = summary.availableProjectFolder
       if (summary.folderBinding !== null || !folder || forgotten.has(summary.cwd) || list.some(group => group.folders.includes(folder))) continue
       list.push({ root: folder, name: folderName(folder), sessions: [], updatedAt: summary.updatedAt, folders: [folder] })
+    }
+    // In an agent-filtered list, a matching first send can be the project's
+    // only row until its conversation is listed.
+    for (const root of startingProjects ? startingProjects.split('\u0000') : []) {
+      if (!list.some(group => group.root === root || group.folders.includes(root))) {
+        list.push({ root, name: folderName(root), sessions: [], updatedAt: 0, folders: [root] })
+      }
     }
     const pinned = migratedRoots(snapshot.listPrefs.pinned, snapshot.workspace, list)
     // A folder just opened has no sessions to be grouped by, and a list that
@@ -1394,7 +1459,7 @@ export const useProjectList = ({ searching = false, query = '' }: { searching?: 
     const chatFolders = [...new Set([...noFolder.map(summary => summary.cwd),
       ...openRoomRoots.split('\u0000').filter(root => root !== '' && isChatFolder(root, snapshot.chatsFolderRoots))])]
     return { groups, noFolder, chatFolders, hiddenPinned, gone: lost.length ? [...new Set([...gone, ...lost])].sort() : gone }
-  }, [added, whereabouts, snapshot.history, snapshot.historyIdentity, snapshot.conversationLineages, snapshot.runtimes, snapshot.goals, snapshot.chatsFolderRoots, liveKey, snapshot.listPrefs.agent, snapshot.listPrefs.pinned, snapshot.listPrefs.pinnedSessions, snapshot.listPrefs.sort, snapshot.listPrefs.forgottenFolders, snapshot.foldersGone, snapshot.boundFolderStates, snapshot.workspace, snapshot.unavailableWorkspaceFolder, snapshot.workspaces, roomRoots, openRoomRoots, searching])
+  }, [added, whereabouts, snapshot.history, snapshot.historyIdentity, snapshot.conversationLineages, snapshot.runtimes, snapshot.goals, snapshot.chatsFolderRoots, liveKey, startingKeys, startingProjects, snapshot.listPrefs.agent, snapshot.listPrefs.pinned, snapshot.listPrefs.pinnedSessions, snapshot.listPrefs.sort, snapshot.listPrefs.forgottenFolders, snapshot.foldersGone, snapshot.boundFolderStates, snapshot.workspace, snapshot.unavailableWorkspaceFolder, snapshot.workspaces, roomRoots, openRoomRoots, searching])
 }
 
 const useTeamKeys = (): ReadonlySet<string> => {
@@ -1469,7 +1534,7 @@ export const useConversationOrder = (): readonly string[] => {
 /**
  * Which of the listed conversations wait on you, read when the key is pressed
  * rather than on every change. The same two tests the rows' marks use: an
- * approval, a paused queue or a waiting turn needs you; a finished turn you
+ * approval, a paused queue, a merge that stopped or a waiting turn needs you; a finished turn you
  * have not opened and are not looking at is unread. A Team's seat is judged
  * as the conversation it is, so it counts exactly when it is in `order`.
  */
@@ -1555,6 +1620,40 @@ const setTreeTabStop = (tree: HTMLElement, entry?: HTMLButtonElement) => {
     if (button.tabIndex !== tabIndex) button.tabIndex = tabIndex
   })
 }
+
+/** What a row of the list is, whichever element draws it: a project that leaves a fold is drawn anew. */
+const rowIdentity = (row: Element): string => row.closest<HTMLElement>('[data-session-key]')?.dataset.sessionKey
+  ?? `${row.closest<HTMLElement>('[data-project-root]')?.dataset.projectRoot ?? ''}\u0000${row.querySelector('[data-slot="sidebar-menu-label-content"]')?.textContent ?? ''}`
+
+/**
+ * Where the keyboard goes when a project's question takes rows from the list: to the project's row if it stayed, else
+ * to the next row that did, which is now in its place, or else the one before it. Without this the focus is left on the
+ * page. Asked before the rows go, answered after. Whether that row wears a ring is the document's to say: it does not
+ * after a mouse.
+ */
+const useRowTakesItsPlace = (treeRef: { current: HTMLElement | null }) => useCallback((root: string): (() => void) => {
+  const rows = () => [...(treeRef.current?.querySelectorAll<HTMLButtonElement>('[data-slot="sidebar-menu-button"]') ?? [])]
+  const head = () => [...(treeRef.current?.querySelectorAll<HTMLElement>('[data-project-root]') ?? [])]
+    .find(one => one.dataset.projectRoot === root)?.querySelector<HTMLButtonElement>('[data-slot="sidebar-menu-button"]')
+  const before = rows()
+  const at = before.indexOf(head()!)
+  const neighbours = [...before.slice(at + 1), ...before.slice(0, Math.max(at, 0)).reverse()].map(rowIdentity)
+  const move = () => {
+    const tree = treeRef.current
+    const active = document.activeElement
+    // Only a focus nothing holds: the person may have gone elsewhere while a long list was archived.
+    if (!tree || at < 0 || active && active !== document.body && !active.closest('[role="menu"][data-closed]')) return
+    const now = rows()
+    const identities = now.map(rowIdentity)
+    const row = head() ?? now[neighbours.map(one => identities.indexOf(one)).find(index => index >= 0) ?? 0]
+    if (!row) return
+    setTreeTabStop(tree, row)
+    row.focus({ preventScroll: true })
+    row.scrollIntoView?.({ block: 'nearest' })
+  }
+  // The store tells its listeners a frame after the change, and a project may come up the list in the one after.
+  return () => { window.requestAnimationFrame(() => window.requestAnimationFrame(move)) }
+}, [treeRef])
 
 const useSessionTreeKeyDown = (
   setSelection: React.Dispatch<React.SetStateAction<ReadonlySet<string>>>,
@@ -1787,10 +1886,19 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     setFilterExpansion(current => current.key === filterKey ? current : { key: filterKey, teams: new Map() })
   }, [filterKey])
   const historyByKey = useMemo(() => new Map(snapshot.history.map(one => [String(sessionKey(one.runtime, one.id)), one])), [snapshot.history])
-  const { groups: allGroups, noFolder, chatFolders, hiddenPinned, gone } = useProjectList({ searching, query: filter })
+  const { groups: allGroups, noFolder, chatFolders, hiddenPinned, gone } = useProjectList({ searching, query: filter, hideStarting: !searching })
   const activeKey = snapshot.activeSessionKey && rowSegmentKey(snapshot.conversationLineages, snapshot.activeSessionKey)
-  // What the person changed or asked for outside the list's own events lets the hold go.
-  const hold = useHeldOrder(JSON.stringify([activeKey, snapshot.listPrefs, filterKey, snapshot.workspace?.path, snapshot.historyPages, snapshot.broughtBack.length]), searching)
+  const focusedDraft = draftIdOf(snapshot)
+  const focusedView = findPane(snapshot.layout, snapshot.layout.focused)?.view
+  const pendingDraft = focusedView?.kind === 'conversation' && focusedView.session === null
+    && snapshot.draftsStarting.has(focusedDraft) ? focusedDraft : undefined
+  const linkedDraft = activeKey ? [...snapshot.draftsStarting].find(([, start]) => start.session === activeKey)?.[0] : undefined
+  const activeDraft = pendingDraft ?? linkedDraft ?? (activeKey ? snapshot.startedDraftRows.get(activeKey)?.draft : undefined)
+  const activePlace = activeDraft === undefined ? activeKey : `draft:${activeDraft}`
+  const workspace = snapshot.workspace
+  const project = workspace && !isChatFolder(workspace.path, snapshot.chatsFolderRoots) ? projectGroupRootOf(workspace) : null
+  // Sending is an explicit change. The same chat becoming live keeps its identity and its place.
+  const hold = useHeldOrder(JSON.stringify([activePlace, snapshot.listPrefs, filterKey, project, snapshot.historyPages, snapshot.broughtBack.length]), searching)
   // Before anything is told from how many projects there are: a new one would move the others.
   const groups = hold.order('projects', allGroups, group => group.root)
   const noFolderGroup = useMemo<ProjectGroup>(() => ({ root: 'no-folder', name: 'Chats', sessions: noFolder, folders: chatFolders, updatedAt: 0 }), [noFolder, chatFolders])
@@ -1875,7 +1983,11 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   const [deleting, setDeleting] = useState<SessionSummary | null>(null)
   const [selection, setSelection] = useState<ReadonlySet<string>>(() => new Set())
   const anchor = useRef<string | null>(null)
-  const [bulkDelete, setBulkDelete] = useState<readonly SessionSummary[] | null>(null)
+  // The question as it was asked: what goes, and what stays with its reason.
+  const [bulkDelete, setBulkDelete] = useState<{
+    readonly go: readonly SessionSummary[]
+    readonly stay: readonly { readonly key: SessionKey; readonly name: string; readonly why: string }[]
+  } | null>(null)
   const [bulkBusy, setBulkBusy] = useState(false)
   const [bulkError, setBulkError] = useState<string | null>(null)
   const selectionOrder: SessionSummary[] = [...pinnedRows]
@@ -1900,6 +2012,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     setTreeTabStop(tree, held ?? active ?? rows[0])
   })
 
+  const rowTakesItsPlace = useRowTakesItsPlace(treeRef)
   const onTreeKeyDown = useSessionTreeKeyDown(setSelection, anchor, picks, pickSession, treeRef, typeahead, setNavigationTarget)
   const teamInputs = teamsInput(snapshot)
   const teamInputsById = new Map(teamInputs.map(input => [input.team.id, input]))
@@ -1939,19 +2052,36 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     [activeKey, activeTeamRoot, groups, noFolderGroup, chatFolders],
   )
 
-  useEffect(() => {
-    if (!activeKey || !activeGroup || liftedKeys.has(activeKey)) { lastReveal.current = null; return }
-    // Reveal on activation or newly resolved ownership, then let the person fold it.
-    const reveal = JSON.stringify([activeKey, activeGroup.root, activeTeam?.id ?? null])
-    if (lastReveal.current !== reveal) {
-      lastReveal.current = reveal
-      if (activeTeam) setExpandedTeams(current => new Map(current).set(activeTeam.id, true))
-      setNavigationTarget(null)
-      if (activeGroup === noFolderGroup) setNoFolderOpen(true)
-      else if (collapsed.has(activeGroup.root)) toggle(activeGroup.root)
-      if (!othersOpen && far.some((group) => group.root === activeGroup.root)) store.setOthersOpen(true)
-    }
-  }, [activeGroup, activeKey, activeTeam, collapsed, far, liftedKeys, noFolderGroup, othersOpen, roomsByProject, snapshot.goals, snapshot.flowExecutions, store, toggle])
+  const startingByProject = new Map<string, StartingRow[]>()
+  const startingOutsideProjects: StartingRow[] = []
+  let startingGroup: ProjectGroup | undefined
+  if (!searching) for (const [id, start] of snapshot.draftsStarting) {
+    if (snapshot.listPrefs.agent !== null && (!start.runtime || agentKeyOf(start.runtime, snapshot.runtimes) !== snapshot.listPrefs.agent)) continue
+    const project = start.project
+    const group = project === undefined ? noFolderGroup
+      : groups.find(group => group.root === project || group.folders.includes(project))
+    const row: StartingRow = { kind: 'starting', id, start, updatedAt: start.pressedAt ?? now, pinnedIndex: null }
+    if (group) {
+      startingByProject.set(group.root, [...(startingByProject.get(group.root) ?? []), row])
+      if (id === focusedDraft && focusedView?.kind === 'conversation' && focusedView.session === null) startingGroup = group
+    } else startingOutsideProjects.push(row)
+  }
+  const startingKey = startingGroup ? `draft:${focusedDraft}` : null
+
+  useLayoutEffect(() => {
+    const group = startingGroup ?? activeGroup
+    const key = startingKey ?? activeKey
+    if (!key || !group || liftedKeys.has(key)) { lastReveal.current = null; return }
+    // Reveal once at Send or activation, then let the person fold it.
+    const reveal = JSON.stringify([activePlace, group.root, activeTeam?.id ?? null])
+    if (lastReveal.current === reveal) return
+    lastReveal.current = reveal
+    if (activeTeam && !startingGroup) setExpandedTeams(current => new Map(current).set(activeTeam.id, true))
+    setNavigationTarget(null)
+    if (group === noFolderGroup) setNoFolderOpen(true)
+    else if (collapsed.has(group.root)) toggle(group.root)
+    if (!othersOpen && far.some(one => one.root === group.root)) store.setOthersOpen(true)
+  }, [activeGroup, activeKey, activeTeam, startingGroup, startingKey, activePlace, collapsed, far, liftedKeys, noFolderGroup, othersOpen, store, toggle])
 
   /* A project leaves the list with its last conversation. When an Undo puts
      that one back, the project may return folded, or under a closed "Other
@@ -1993,7 +2123,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   // Chats stays folded, so its heading is what has to be seen when something in it waits.
   const cameUp = [...near.filter(group => group !== currentGroup && (waits(group) || !nearSet.has(group))), ...(waits(noFolderGroup) ? [noFolderGroup] : [])]
   const rowRoom = useRowRoom(treeRef, hold.held, cameUp.map(group => group.root).join('\0'))
-  const opening = useRevealOpened(treeRef, activeKey)
+  const opening = useRevealOpened(treeRef, startingKey ?? activeKey)
 
   // A worktree's work keeps its conversation in sight until it is known to be done: the one it was made for, else those that came later.
   const listed = useMemo(() => new Set(groups.flatMap(group => group.sessions.map(one => sessionKey(one.runtime, one.id)))), [groups])
@@ -2026,9 +2156,41 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     if (pins.length > 0) pinnedIn.set(group, pins)
   }
   const differencesIn = new Map<ProjectGroup, ReadonlyMap<SessionKey, number>>()
+  const toldApart = new Map<SessionKey, string>()
   const foldedLists: FoldedList[] = []
-  const focusedRow = treeRef.current?.contains(document.activeElement) ? document.activeElement?.closest<HTMLElement>('[data-virtual-key]')?.dataset.virtualKey : undefined
+  const focusedButton = treeRef.current?.contains(document.activeElement) ? document.activeElement : null
+  const focusedRow = focusedButton?.closest<HTMLElement>('[data-virtual-key]')?.dataset.virtualKey
+  const fromDraft = focusedButton?.closest<HTMLElement>('[data-starting-row]')?.dataset.startingRow
+  const focusHandoff = fromDraft && [...snapshot.startedDraftRows].find(([, row]) =>
+    fromDraft === `draft:${row.draft}` && !snapshot.draftsStarting.has(row.draft))?.[0]
+  useLayoutEffect(() => {
+    const tree = treeRef.current
+    if (!focusHandoff || !focusedButton || !tree) return
+    // The replacement may have unmounted its predecessor. Respect any other focus taken meanwhile.
+    if (document.activeElement !== focusedButton && (focusedButton.isConnected || document.activeElement !== document.body)) return
+    const target = [...tree.querySelectorAll<HTMLElement>('[data-session-key]')].find(row => row.dataset.sessionKey === focusHandoff)
+      ?.querySelector<HTMLButtonElement>('[data-slot="sidebar-menu-button"]')
+    if (!target) return
+    setTreeTabStop(tree, target)
+    target.focus({ preventScroll: true })
+    target.scrollIntoView?.({ block: 'nearest' })
+    tree.closest('[data-region="sidebar-content"]')?.dispatchEvent(new Event('scroll'))
+  }, [focusHandoff, focusedButton])
+  const renderStartingRow = ({ id, start }: StartingRow, index?: number, count?: number) => {
+    const key = `draft:${id}`
+    const runtime = snapshot.runtimes.find(entry => entry.id === start.runtime)
+    const pane = start.pane && findPane(snapshot.layout, start.pane)
+    const canFocus = Boolean(pane && pane.view.kind === 'conversation' &&
+      (pane.view.session === null ? draftIdOf(snapshot, pane.id) === id : pane.view.session === start.session))
+    return <div key={key} data-starting-row={key} data-virtual-key={key} data-virtual-index={index} data-virtual-count={count}>
+      <LeftColumnRow label={startingLabel(start)} selected={canFocus && !suppressSelection && snapshot.layout.focused === start.pane}
+        icon={runtime ? <RuntimeMark runtime={runtime} size={16} /> : <AgentIcon size={16} />}
+        disabled={!canFocus} onClick={pane ? () => store.focusPane(pane.id) : undefined}
+        trailing={{ kind: 'mark', label: 'Working', icon: <Spinner size="sm" aria-hidden /> }} />
+    </div>
+  }
   const renderGroup = (group: ProjectGroup, folderless = false) => {
+    const starting = startingByProject.get(group.root) ?? []
     const open = folderless ? noFolderOpen : !collapsed.has(group.root)
     const allRooms = (folderless ? chatFolders : projectRoots(group))
       .flatMap((root) => roomsByProject.get(root) ?? [])
@@ -2048,19 +2210,25 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     const pinnedIndexes = new Map(
       snapshot.listPrefs.pinnedSessions.map((key, index) => [String(key), index]),
     )
-    const sortedRows = [
+    const sortedRows: ProjectRow[] = [
       ...rooms.map((room) => ({
         kind: 'room' as const,
         room,
         updatedAt: room.updatedAt,
         pinnedIndex: null,
       })),
-      ...loose.map((summary) => ({
-        kind: 'session' as const,
-        summary,
-        updatedAt: summary.updatedAt,
-        pinnedIndex: pinnedIndexes.get(String(sessionKey(summary.runtime, summary.id))) ?? null,
-      })),
+      ...starting,
+      ...loose.map((summary) => {
+        const key = sessionKey(summary.runtime, summary.id)
+        const started = snapshot.startedDraftRows.get(key)
+        const updatedAt = started ? Math.max(summary.updatedAt, snapshot.sessions.get(key)?.updatedAt ?? 0) : summary.updatedAt
+        return {
+          kind: 'session' as const,
+          summary,
+          updatedAt: started && updatedAt <= started.updatedAt ? started.pressedAt : updatedAt,
+          pinnedIndex: pinnedIndexes.get(key) ?? null,
+        }
+      }),
     ].sort((a, b) => {
       const aPinned = a.pinnedIndex !== null
       const bPinned = b.pinnedIndex !== null
@@ -2072,8 +2240,11 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     })
     // Under the pointer, rows keep their places, and a new one waits.
     const scope = folderless ? 'chats' : group.root
-    const rowKey = (row: typeof sortedRows[number]): string => row.kind === 'room' ? `room:${row.room.id}` : `session:${row.summary.runtime}:${row.summary.id}`
-    const allRows = hold.order(scope, sortedRows, rowKey)
+    const heldKeyOf = (row: ProjectRow): string => {
+      const started = row.kind === 'session' ? snapshot.startedDraftRows.get(sessionKey(row.summary.runtime, row.summary.id)) : undefined
+      return started ? `draft:${started.draft}` : projectRowKey(row)
+    }
+    const allRows = hold.order(scope, sortedRows, heldKeyOf)
     const repeats = repeatedLabelNumbers(loose.map((summary) => {
       const key = sessionKey(summary.runtime, summary.id)
       const live = snapshot.sessions.get(key)
@@ -2081,7 +2252,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
         key: String(key),
         // Only a name the conversation earned counts: an untitled one, or one
         // called by its seat, is not "named alike" (an empty label is skipped).
-        label: indexedSessionLabel(summary, live ? { title: live.title, preview: live.preview ?? firstAsk(live) } : undefined, ''),
+        label: indexedSessionLabel(summary, live && calledLive(live), ''),
         createdAt: summary.createdAt,
       }
     }))
@@ -2094,17 +2265,18 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
       const runtime = summary.conversation?.segments.at(-1)?.runtime ?? summary.runtime
       return {
         key: String(key),
-        label: indexedSessionLabel(summary, live ? { title: live.title, preview: live.preview ?? firstAsk(live) } : undefined, '').trim().toLocaleLowerCase(),
+        label: indexedSessionLabel(summary, live && calledLive(live), '').trim().toLocaleLowerCase(),
         agent: snapshot.runtimes.find((entry) => entry.id === runtime)?.presentation.name ?? null,
         branch: summary.worktree?.branch ?? summary.git?.branch ?? null,
       }
     }).filter((row) => row.label !== ''))].map(([row, word]) => [row.key, word] as const))
-    const selectedIndex = selectedProjectRowIndex(allRows, activeKey, activeTeam?.id ?? null, snapshot.layout.root)
+    const selectedIndex = selectedProjectRowIndex(allRows, startingKey ?? activeKey, activeTeam?.id ?? null, snapshot.layout.root)
     const expanded = expandedProjects.has(group.root)
     // Keep the existing order, reserving space for running work, replies to read and the selected row.
     const quietRows = new Set<SessionSummary>()
     const kept = new Set(allRows.filter((row, index) => {
-      if (index === selectedIndex) return true
+      if (index === selectedIndex || row.kind === 'starting') return true
+      if (row.kind === 'session' && sessionKey(row.summary.runtime, row.summary.id) === focusHandoff) return true
       if (row.kind === 'room') {
         const team = teamRows.get(row.room.id)
         return team?.state === 'needs-you' || team?.seats.some(seat => seat.state === 'working' || seat.state === 'unread')
@@ -2119,11 +2291,11 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     const extra = Math.min(rowRoom.extra.get(group.root) ?? 0, Math.max(0, allRows.length - few))
     // One left over takes the place of the row that would say so.
     let spare = (few + extra >= allRows.length - 1 ? allRows.length : few + extra) - kept.size
-    const foldedRows = hold.fold(scope, allRows, rowKey, row => {
+    const foldedRows = hold.fold(scope, allRows, heldKeyOf, row => {
       if (kept.has(row)) return true
       spare -= 1
       // The row the keyboard is on stays under it.
-      return spare >= 0 || rowKey(row) === focusedRow
+      return spare >= 0 || projectRowKey(row) === focusedRow
     })
     for (const row of foldedRows) if (row.kind === 'session') quietRows.delete(row.summary)
     if (open && !expanded) foldedLists.push({ id: group.root, hidden: allRows.length - foldedRows.length, extra })
@@ -2133,7 +2305,13 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
     const differences = titleDifferences(snapshot, [...(pinnedIn.get(group) ?? []), ...shown], new Map([...repeats].filter(([key]) => !tells.has(key))))
     differencesIn.set(group, differences)
     selectionOrder.push(...shown)
+    for (const summary of shown) {
+      const key = sessionKey(summary.runtime, summary.id)
+      const tell = tells.get(String(key)), repeat = repeats.get(String(key))
+      if (tell || repeat) toldApart.set(key, tell ? ` · ${tell}` : ` (${repeat})`)
+    }
     const activeRowIndex = rows.findIndex(row => row === allRows[selectedIndex])
+    const handoffIndex = focusHandoff ? rows.findIndex(row => row.kind === 'session' && sessionKey(row.summary.runtime, row.summary.id) === focusHandoff) : -1
     const hiddenQuiet = expanded ? 0 : quietRows.size
     const firstHiddenIndex = expanded ? -1 : allRows.findIndex(row => !foldedRows.includes(row))
     const overflowTitle = `${allRows.length - rows.length} more ${rooms.length > 0 ? 'rows' : 'conversations'}`
@@ -2150,17 +2328,18 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
           onToggle={() => toggle(group.root)}
           onToggleAll={toggleAll}
           onNewWorktree={(root) => store.askNewWorktree(root)}
+          onTaking={rowTakesItsPlace}
           drag={drag}
         />}
-        {open && group === currentGroup && !searching && allRooms.length === 0 && group.sessions.length === 0 && !group.hiddenSessions?.length && (
-          <LeftColumnEmpty>No conversations yet — ⌘N starts one here.</LeftColumnEmpty>
+        {open && !starting.length && group === currentGroup && !searching && allRooms.length === 0 && group.sessions.length === 0 && !group.hiddenSessions?.length && (
+          <EmptyProject group={group} />
         )}
-        {open && (allRooms.length > 0 || loose.length > 0) && (
+        {open && (starting.length > 0 || allRooms.length > 0 || loose.length > 0) && (
           <WindowedProjectRows
             rows={rows}
             enabled={rows.length > 50}
-            targetIndex={activeRowIndex}
-            reveal={opening !== null && group === activeGroup}
+            targetIndex={handoffIndex < 0 ? activeRowIndex : handoffIndex}
+            reveal={handoffIndex >= 0 || opening !== null && group === (startingGroup ?? activeGroup)}
             navigation={navigationTarget?.root === group.root ? navigationTarget : null}
             finishNavigation={finishNavigation}
             footer={allRows.length > foldedRows.length ? <LeftColumnRow label={expanded ? 'Show less' : 'Show more'} title={expanded ? 'Show fewer rows' : overflowTitle}
@@ -2175,6 +2354,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
                 if (!expanded && group === currentGroup) void store.loadWorktrees()
               }} /> : undefined}
             renderRow={(row, index) => {
+              if (row.kind === 'starting') return renderStartingRow(row, index, rows.length)
               if (row.kind === 'session') return <SessionRow key={row.summary.id} summary={row.summary} now={now} onDelete={setDeleting} suppressSelection={suppressSelection} multiSelected={selection.size ? selection.has(String(sessionKey(row.summary.runtime, row.summary.id))) : undefined} onSelectionMenu={selection.size > 1 ? selectionMenu.open : undefined} onPick={pickSession} virtualKey={`session:${row.summary.runtime}:${row.summary.id}`} virtualIndex={index} virtualCount={rows.length} repeat={repeats.get(String(sessionKey(row.summary.runtime, row.summary.id)))} tell={tells.get(String(sessionKey(row.summary.runtime, row.summary.id)))}
                 differsAt={differences.get(sessionKey(row.summary.runtime, row.summary.id))} />
               const selected = activeTeam?.id === row.room.id || panes(snapshot.layout.root).some(pane => pane.view.kind === 'room' && pane.view.room === row.room.id)
@@ -2231,38 +2411,63 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
   const nearContent = near.map(group => renderGroup(group))
   const farContent = othersOpen ? far.map(group => renderGroup(group)) : null
 
-  const noFolderContent = (hasChatRooms || noFolder.some(summary => !teamKeys.has(String(sessionKey(summary.runtime, summary.id))) && !liftedKeys.has(String(sessionKey(summary.runtime, summary.id))))) ? renderGroup(noFolderGroup, true) : null
+  const noFolderContent = (startingByProject.has(noFolderGroup.root) || hasChatRooms || noFolder.some(summary => !teamKeys.has(String(sessionKey(summary.runtime, summary.id))) && !liftedKeys.has(String(sessionKey(summary.runtime, summary.id))))) ? renderGroup(noFolderGroup, true) : null
   rowRoom.lists.current = foldedLists
   const selectedRows = selectionOrder.filter(row => selection.has(String(sessionKey(row.runtime, row.id))))
   const linkedSelection = selectedRows.some(row => Boolean(row.conversation))
   const archiveTitle = linkedSelection ? 'A chosen chat changed agents and can’t be archived yet.' : 'Hide them from the sidebar; restore them from Archive'
-  const cannotDeleteCount = selectedRows.filter(row => row.conversation || snapshot.runtimes.find(runtime => runtime.id === row.runtime)?.capabilities.deleteHistory !== 'trash').length
-  const deleteTitle = linkedSelection ? 'A chosen chat changed agents and can’t be deleted yet.'
-    : cannotDeleteCount ? `${cannotDeleteCount} selected conversation${cannotDeleteCount === 1 ? '' : 's'} cannot be deleted from here.` : undefined
+  const runtimeOf = (row: SessionSummary) => snapshot.runtimes.find(runtime => runtime.id === row.runtime)
+  const refusalOf = (row: SessionSummary) => deletionRefusal(row, runtimeOf(row))
+  const deletable = selectedRows.filter(row => !refusalOf(row))
+  // With nothing to delete, the line says why and what works instead.
+  const deleteTitle = deletable.length || !selectedRows.length ? undefined
+    : selectedRows.every(row => row.conversation) ? 'Chats that changed agents can’t be deleted yet.'
+      : linkedSelection ? 'None can be deleted. To Archive the rest, unselect chats that changed agents.'
+        : selectedRows.every(row => !runtimeOf(row)) ? 'Their agents are unavailable. Archive them instead.'
+          : 'Their agents can’t move them to the Trash. Archive them instead.'
+  const rowName = (row: SessionSummary): string => {
+    const key = sessionKey(row.runtime, row.id)
+    const live = snapshot.sessions.get(activeSegmentKey(snapshot.conversationLineages, key))
+    const label = indexedSessionLabel(row, live && calledLive(live), seatLabelsOf(snapshot).get(String(key)))
+    return `${row.fromPhone ? 'Phone · ' : ''}${label}${toldApart.get(key) ?? ''}`
+  }
   const allPinned = selectedRows.every(row => snapshot.listPrefs.pinnedSessions.includes(String(sessionKey(row.runtime, row.id))))
   const pinSelected = () => {
     for (const row of selectedRows) if (allPinned || !snapshot.listPrefs.pinnedSessions.includes(String(sessionKey(row.runtime, row.id)))) store.toggleSessionPinned(String(sessionKey(row.runtime, row.id)))
     clearSelection()
   }
   const archiveSelected = () => { void store.archiveSessions(selectedRows); clearSelection() }
-  const confirmDeleteSelected = () => { setBulkError(null); setBulkDelete(selectedRows) }
+  const confirmDeleteSelected = () => {
+    setBulkError(null)
+    setBulkDelete({
+      go: deletable,
+      stay: selectedRows.flatMap(row => {
+        const why = refusalOf(row)
+        return why ? [{ key: sessionKey(row.runtime, row.id), name: rowName(row), why }] : []
+      }),
+    })
+  }
   const deleteSelected = async () => {
-    if (!bulkDelete?.length || !bulkDelete.every(row => snapshot.runtimes.find(runtime => runtime.id === row.runtime)?.capabilities.deleteHistory === 'trash') || bulkBusy) return
+    if (!bulkDelete?.go.length || bulkDelete.go.some(refusalOf) || bulkBusy) return
     setBulkBusy(true); setBulkError(null)
-    let kept = 0, went = 0
+    let kept = 0, went = 0, reports = 0
     try {
-      for (const row of bulkDelete) {
+      for (const row of bulkDelete.go) {
         const outcome = await store.deleteSession(row.id, row.runtime)
         if (outcome?.warning) kept++
         if (outcome?.went) went++
+        reports += outcome?.reports?.length ?? 0
         const key = String(sessionKey(row.runtime, row.id))
-        setBulkDelete(current => current?.filter(one => String(sessionKey(one.runtime, one.id)) !== key) ?? null)
+        setBulkDelete(current => current && { ...current, go: current.go.filter(one => String(sessionKey(one.runtime, one.id)) !== key) })
         setSelection(current => { const next = new Set(current); next.delete(key); return next })
       }
-      setBulkDelete(null); clearSelection()
+      setBulkDelete(null)
+      // What stayed is still chosen, ready for Archive.
+      if (bulkDelete.stay.length) anchor.current = null
+      else clearSelection()
     } catch (error) { setBulkError(error instanceof Error ? error.message : String(error)) }
     finally {
-      if (kept > 0 || went > 0) store.resultNotice('info', [went > 0 && wentWithPackages(went), kept > 0 && `${countOf(kept)} stayed. Review ${kept === 1 ? 'it' : 'them'} in Archive.`].filter(Boolean).join(' '))
+      if (kept > 0 || went > 0) store.resultNotice('info', [wentWithPackages(went, reports), kept > 0 && `${countOf(kept)} stayed. Review ${kept === 1 ? 'it' : 'them'} in Archive.`].filter(Boolean).join(' '))
       setBulkBusy(false)
     }
   }
@@ -2298,6 +2503,7 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
       role="group" aria-label="Conversations" data-region="session-tree">
       {pinnedBand}
       {projectsHead}
+      {startingOutsideProjects.length > 0 && <LeftColumnList>{startingOutsideProjects.map(row => renderStartingRow(row))}</LeftColumnList>}
       {nearContent}
       {far.length > 0 && (
         <div>
@@ -2321,17 +2527,25 @@ export const SessionTree = ({ now, searching = false, filter = '', searchEmptySt
       {noFolderContent}
       {selectedRows.length > 1 && <LeftColumnBulkBar count={selectedRows.length} onCancel={clearSelection}>
         <Button variant="ghost" size="sm" onClick={pinSelected}>{allPinned ? 'Unpin' : 'Pin'}</Button>
-        <Button variant="ghost" size="sm" disabled={linkedSelection} title={archiveTitle} onClick={archiveSelected}>Archive</Button>
-        <Button variant="ghost" size="sm" disabled={cannotDeleteCount > 0} title={deleteTitle} onClick={confirmDeleteSelected}>Delete</Button>
+        {/* A greyed button takes no pointer, so its reason hovers from around it. */}
+        <span title={archiveTitle}><Button variant="ghost" size="sm" disabled={linkedSelection} aria-description={linkedSelection ? archiveTitle : undefined} onClick={archiveSelected}>Archive</Button></span>
+        <span title={deleteTitle}><Button variant="ghost" size="sm" disabled={!deletable.length} aria-description={deleteTitle} onClick={confirmDeleteSelected}>Delete</Button></span>
       </LeftColumnBulkBar>}
       <ContextMenu at={selectionMenu.at} label="Actions for selected conversations" onClose={selectionMenu.close} icons="all">
         <MenuItem icon={allPinned ? <UnpinIcon size={13} /> : <PinIcon size={13} />} label={allPinned ? 'Unpin' : 'Pin'} onSelect={pinSelected} />
         <MenuItem icon={<ArchiveIcon size={13} />} label="Archive" disabled={linkedSelection} title={archiveTitle} onSelect={archiveSelected} />
-        <MenuItem icon={<TrashIcon size={13} />} label="Delete" disabled={cannotDeleteCount > 0} title={deleteTitle} onSelect={confirmDeleteSelected} />
+        <MenuItem icon={<TrashIcon size={13} />} label="Delete" disabled={!deletable.length} title={deleteTitle} onSelect={confirmDeleteSelected} />
       </ContextMenu>
-      {bulkDelete && <ConfirmDialog title={`Delete ${bulkDelete.length} ${bulkDelete.length === 1 ? 'conversation' : 'conversations'} everywhere?`} confirmLabel="Move to Trash" tone="destructive"
-        busy={bulkBusy} pending={!bulkDelete.length || !bulkDelete.every(row => snapshot.runtimes.find(runtime => runtime.id === row.runtime)?.capabilities.deleteHistory === 'trash')} onConfirm={() => void deleteSelected()} onCancel={() => setBulkDelete(null)}>
-        <p>They move to the Trash. Running conversations stop first.</p>
+      {bulkDelete && <ConfirmDialog title={bulkDelete.stay.length
+        ? `Delete ${bulkDelete.go.length} of ${bulkDelete.go.length + bulkDelete.stay.length} conversations everywhere?`
+        : `Delete ${bulkDelete.go.length} ${bulkDelete.go.length === 1 ? 'conversation' : 'conversations'} everywhere?`}
+        confirmLabel="Move to Trash" tone="destructive"
+        busy={bulkBusy} pending={!bulkDelete.go.length || bulkDelete.go.some(refusalOf)} onConfirm={() => void deleteSelected()} onCancel={() => setBulkDelete(null)}>
+        <p>{bulkDelete.stay.length ? `${bulkDelete.go.length} ${bulkDelete.go.length === 1 ? 'moves' : 'move'}` : 'They move'} to the Trash. Running conversations stop first.</p>
+        {bulkDelete.stay.length > 0 && <>
+          <p>{bulkDelete.stay.length} {bulkDelete.stay.length === 1 ? 'stays' : 'stay'}:</p>
+          <NoteList>{bulkDelete.stay.map(one => <li key={one.key}>{one.name} · {one.why}</li>)}</NoteList>
+        </>}
         {bulkError && <Note tone="bad">{bulkError}</Note>}
       </ConfirmDialog>}
       {deleting && <DeleteSession summary={deleting} onClose={() => setDeleting(null)} />}

@@ -14,14 +14,34 @@ export const RETAINED_WORK_MS = 24 * 60 * 60 * 1000
 export const retainedWorkExpired = (claim: NonNullable<Intent['previousClaim']>): boolean =>
   Date.now() - (claim.releasedAt ?? claim.at) >= RETAINED_WORK_MS
 
+/**
+ * A claim taking a card is remembered on it: where the card's first claim began,
+ * and every member that has held it. A card that had more than one claim is read
+ * from that start with every holder a writer, whatever can be shown of what each
+ * of them made.
+ */
+const remembering = (old: Intent | undefined, card: Intent): Intent => {
+  const claim = card.claim
+  if (!claim || (old && !isNewClaim(card, old))) return card
+  // A card from before this was kept began where it already says its work did, else with the claim this one replaces.
+  const first = card.committed ? { ...card.committed.by, head: card.committed.base, at: card.committed.at } : old?.claim ?? claim
+  const began = card.began ?? { runtime: first.runtime, sessionId: first.sessionId, ...(first.head !== undefined ? { head: first.head } : {}), at: first.at }
+  const holders = [...card.holders ?? [], ...card.committed ? [card.committed.by, ...card.committed.or ?? []] : [], ...old?.claim ? [old.claim] : [], claim]
+    .filter((one, index, all) => all.findIndex((other) => other.runtime === one.runtime && other.sessionId === one.sessionId) === index)
+    .map(({ runtime, sessionId }) => ({ runtime, sessionId }))
+  return { ...card, began, holders }
+}
+
 /** Preserve the ownership baseline, never the current dirt, when the same card comes back. */
 export const carryCardWork = (before: readonly Intent[], next: readonly Intent[], sameCheckout = compareClaimCheckouts(),
   confirmed: (card: Intent) => boolean = () => true): readonly Intent[] => {
   const prior = new Map(before.map((card) => [card.id, card]))
   const claimed = next.filter(card => isNewClaim(card, prior.get(card.id)))
-  const carried = next.map((card) => {
-    const old = prior.get(card.id)
-    if (!old || old === card) return card
+  const carried = next.map((given) => {
+    const old = prior.get(given.id)
+    if (old === given) return given
+    const card = remembering(old, given)
+    if (!old) return card
     if (old.claim && !card.claim) {
       const shared = old.claim.cwd && next.some((other) => other.id !== card.id && other.claim?.cwd && confirmed(other) &&
         sameCheckout(other.claim.cwd, old.claim!.cwd!))

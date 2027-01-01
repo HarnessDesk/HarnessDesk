@@ -1,13 +1,13 @@
-import { isWalkthroughPrompt, movedFrom, walkthroughChatText, carryOnMarkerLine, cutOffByStop, turnWasStopped, firstAsk, planOf, turnElapsedMs, effectiveItemStatus, turnWorkCounts, stoppedTurnLine, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl, type PhoneSessionModel, type PhoneSessionPermission } from '@harnessdesk/protocol'
-import { changeUnsaid, placeUseSaid, QUEUED_SEND_UNCONFIRMED, SERVER_PERMISSION_ENDED, stepWasStopped, transcriptToolTitle } from '@harnessdesk/protocol'
+import { isWalkthroughPrompt, movedFrom, walkthroughChatText, carryOnMarkerLine, cutOffByStop, turnWasStopped, firstAsk, planOf, turnTimeMs, offlineSpans, connectionWaitWords, effectiveItemStatus, turnWorkCounts, stoppedTurnLine, sessionLabel, isLeadMessageSource, LEAD_MESSAGE_PREFIX, leadMessageKey, leadMessageWords, splitContextContent, wrapContext, type LeadChatControl, type PhoneSessionModel, type PhoneSessionPermission, titledAs } from '@harnessdesk/protocol'
+import { AGENT_WORD_NOTICE, changeUnsaid, placeUseSaid, QUEUED_SEND_UNCONFIRMED, SERVER_PERMISSION_ENDED, stepWasStopped, transcriptToolTitle, unseenByNumber, withoutUnseen, turnNotes } from '@harnessdesk/protocol'
 import { basename, isAbsolute, join, relative, posix, win32 } from 'node:path'
 import { createHash } from 'node:crypto'
 import type {
-  AgentItem, Approval, ApprovalDecision, ApprovalOption, CommandItem, FileChange, PhoneApprovalState, PhoneDiffLine, PhoneDiffHunk, PhoneQueuedReply, PhoneSessionChanges, PhoneWorkFileChange, PhoneWorkQueue, PhoneWorkStep, PhoneWorkThread, PhoneWorkTurn,
+  AgentItem, Approval, ApprovalDecision, ApprovalOption, CommandItem, FileChange, PhoneApprovalState, PhoneDiffLine, PhoneDiffHunk, PhoneQueuedReply, PhoneSessionChanges, PhoneWorkFileChange, PhoneWorkQueue, PhoneWorkStep, PhoneWorkThread, PhoneWorkTurn, TurnNoteFacts,
   PhoneQuestionCard, PhoneTeamAsk, PlanStep, Session, SessionQueue, SplitText, ToolCallItem, Turn, UserContent,
 } from '@harnessdesk/protocol'
 import { JOB_NOTICE_KIND, JOB_NOTICE_SOURCE, jobNoticeDetails } from './job-notices.js'
-import { codeLines, unseenByNumber, withoutLookups, withoutUnseen } from './phone-code.js'
+import { codeLines, withoutLookups } from './phone-code.js'
 import { BEFORE_PATH, commandForApproval, commandTitle, endAtBlock, phoneSecretName, powerShellScript, projectPath, scrub, scrubOutput, scrubProjectText, scrubStrict, scrubText, scrubTextStrict, TEXT_LIMIT, unwrapPhoneCommand } from './phone-redact.js'
 
 /**
@@ -40,17 +40,19 @@ const phoneRowId = (parts: readonly (string | number)[]): string =>
 /** A choice for telling it from the others: a word with anything hidden in it is only a hidden word, unless it is a link, whose host is shown. */
 const toldApart = (option: string): string => scrubTextStrict(option, 400).replace(/\S*…\S*/g, word => /^https?:\/\//.test(word) ? word : '…')
 // Bind a reply to the precise pending request, including choice order. Raw option ids stay on the desk.
-export const questionCard = (ask: Approval): PhoneQuestionCard | null => {
+export const questionCard = (ask: Approval, questionOptions = false, waitOver = false): PhoneQuestionCard | null => {
   if (ask.type !== 'userInput' || !ask.questions.length || ask.questions.length > 16 ||
       new Set(ask.questions.map(q => q.id)).size !== ask.questions.length) return null
   const questions = ask.questions.map(q => ({
     prompt: scrubText(q.question, 1000), multiple: q.multiSelect, typed: !!q.text,
     options: q.options.map(o => scrubText([o.label, o.description].filter(Boolean).join(' — '), 400)),
+    ...(questionOptions && q.optional ? { optional: true as const } : {}),
   }))
   if (questions.some((q, i) => !q.prompt || (!q.options.length && !q.typed) || q.options.length > 32 ||
       q.options.some(o => !o) || new Set(q.options.map(toldApart)).size !== q.options.length ||
       new Set(ask.questions[i]!.options.map(o => o.id)).size !== q.options.length)) return null
-  return { id: phoneRowId(['question', String(ask.id), ask.requestedAt, JSON.stringify(ask.questions)]), questions }
+  return { id: phoneRowId(['question', String(ask.id), ask.requestedAt, JSON.stringify(ask.questions)]), questions,
+    ...(questionOptions && ask.canDecline && !waitOver ? { canDecline: true } : {}) }
 }
 
 /** A question the person was asked, once it was answered or put away: its words and theirs, already cleaned. */
@@ -968,6 +970,9 @@ const onlyReads = ({ summary, asks, filesystem, network, networkAccess, extraGra
   asks === undefined && !filesystem?.length && !network?.length && !networkAccess && !extraGrants?.length && !browser && !gateway &&
   /^(?:read|search|fetch|find|list|view|grep|glob|web ?(?:search|fetch))\b/i.test(summary.trim())
 
+/** How long a yes goes on, where it is for more than the one step. */
+const LASTS: Readonly<Record<NonNullable<ApprovalOption['lasts']>, string>> = { turn: 'Until this turn ends', conversation: 'For the whole conversation', project: 'For this project from now on' }
+
 /**
  * Everything the desk's own card names of a request: its sentence, each fact, the folders, files and sites it reaches,
  * and the folder it is asked in when that is another one. What the sentence says already is not said twice.
@@ -992,7 +997,8 @@ const namedRequest = (approval: Extract<Approval, { type: 'permission' }>, cwd: 
     const { value, most } = pastCut(fact), view = commandToApprove(value, cwd, home, hasSecret)
     return { line: upTo(shownCommand(view), most), whole: view.whole && fact.full === undefined }
   })
-  const all = [...said, ...commands, ...(approval.options.some(option => option.intent === 'approve' && option.lasts === 'turn') ? [{ line: 'Until this turn ends', whole: true }] : [])]
+  const lasts = approval.options.find(option => option.intent === 'approve' && option.lasts)?.lasts
+  const all = [...said, ...commands, ...(lasts ? [{ line: LASTS[lasts], whole: true }] : [])]
   // One word is what kind of request it is ("Read"), and nothing of what.
   const says = approval.asks !== undefined || /\s/.test(summary.trim()) || facts.length + filesystem.length + network.length > 0
   const whole = says && beside.length <= NAMED_LINES && all.every(one => one.whole)
@@ -1120,6 +1126,8 @@ export const assessApproval = (approval: Approval, cwd: string | null | undefine
         readable = false
         command = `${command}\n${CUT_SHORT}`
       }
+      // A permission request can put its reason in the opening sentence.
+      if (command.split('\n', 1)[0] === why || (readable && approval.reason?.trim() === approval.summary.trim())) why = ''
     }
     highRisk = true
   }
@@ -1601,11 +1609,22 @@ function phoneError(message: string): string {
   return scrub(message.replace(/\s*\{\s*"service"\s*:[\s\S]*$/u, ''), 300) || 'The request failed. Check the session on the computer.'
 }
 
-const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: ReadonlySet<string>, chatId: string, rowId: (kind: string, position: number) => string, latest: boolean, waiting: ReadonlySet<string>, asks: TurnAsks, onMessage: ThreadInput['onMessage'], projectAnswer: ThreadInput['projectAnswer'], shown: CommandShown, hasSecret: (text: string) => boolean): PhoneWorkTurn[] => {
+/** A phone's screen is narrow but has no other list of these files, so a sentence names more of them than the window's. */
+const NOTE_NAMES = 10
+
+const notesFor = (found: TurnNoteFacts, cwd: string): { text: string; paths: string[] }[] => {
+  const shown = (paths: readonly string[] | undefined): string[] => (paths ?? []).map(path => projectPath(path, cwd))
+  return turnNotes({ commits: found.commits, uncommitted: shown(found.uncommitted), before: shown(found.before) }, NOTE_NAMES)
+    .map(({ text, paths }) => ({ text, paths: [...paths] }))
+}
+
+const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: ReadonlySet<string>, chatId: string, rowId: (kind: string, position: number) => string, latest: boolean, waiting: ReadonlySet<string>, asks: TurnAsks, onMessage: ThreadInput['onMessage'], projectAnswer: ThreadInput['projectAnswer'], shown: CommandShown, hasSecret: (text: string) => boolean, committed?: TurnNoteFacts): PhoneWorkTurn[] => {
   const turns: PhoneWorkTurn[] = []
   // `silent` is whether the last step is reasoning with nothing to read, so a run of them shows as one Thinking row, as the desk folds them.
   let fold: { id: string; position: number; steps: PhoneWorkStep[]; items: AgentItem[]; from: number; to: number; spent: number; silent: boolean } | null = null
   const waits = mergedWaits(asks.waits)
+  // The time that is not work: waiting for the person, and waiting for a connection. One stretch that is both counts once.
+  const idle = mergedWaits([...asks.waits, ...offlineSpans(turn, Date.now())])
   // How many rows hold the items before each one, a fold still open counted as the row it will be.
   let held: number[] = []
   // The turn's plan sits at the end of its first fold of work, or on its own where it did none.
@@ -1616,8 +1635,10 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
     if (plan) { fold.steps.push(plan); plan = null }
     const shown = fold.steps.slice(-FOLD_STEPS)
     if (shown.length < fold.steps.length) noteTruncated()
-    const wall = fold.to > fold.from ? Math.round((fold.to - fold.from - waitedIn(waits, fold.from, fold.to)) / 1000) : 0
-    turns.push({ type: 'work', id: rowId('work', fold.position), seconds: wall || fold.spent, summary: summaryOf(fold.items, fold.steps, planned), steps: shown })
+    const wall = fold.to > fold.from ? Math.round((fold.to - fold.from - waitedIn(idle, fold.from, fold.to)) / 1000) : 0
+    // The steps' own figures stand in only where the fold has no span of its own: under a span that was all wait
+    // they would put the wait back.
+    turns.push({ type: 'work', id: rowId('work', fold.position), seconds: fold.to > fold.from ? wall : fold.spent, summary: summaryOf(fold.items, fold.steps, planned), steps: shown })
     fold = null
   }
   // -1 names a standalone plan; real item positions are always nonnegative.
@@ -1675,6 +1696,11 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
       turns.push(noticeRow(rowId(item.kind === SERVER_PERMISSION_ENDED ? 'server-permission-ended' : 'queued-send-unconfirmed', position), item.text, noteTruncated))
       continue
     }
+    if (item.type === 'notice' && item.kind === AGENT_WORD_NOTICE) {
+      close()
+      turns.push(noticeRow(rowId('agent-word', position), item.text, noteTruncated))
+      continue
+    }
     if (item.type === 'assistantMessage' && item.phase !== 'commentary') {
       close()
       // The walkthrough's data is Review's to draw; the conversation says the words before it, on the desk and here.
@@ -1707,9 +1733,9 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
   // (its only one, or the one nothing follows yet) says it is running, so a reader words it as work under way.
   const working = turn.status === 'inProgress'
   // A stop without a recorded end cannot be timed from the moment someone reads it.
-  const elapsed = stoppedTurn && turn.completedAt == null && turn.durationMs == null ? null : turnElapsedMs(turn, Date.now())
+  const elapsed = stoppedTurn && turn.completedAt == null && turn.durationMs == null ? null : turnTimeMs(turn, Date.now())
   const span = turn.startedAt && turn.completedAt ? turn.completedAt - turn.startedAt : 0
-  const paused = waitedIn(waits, turn.startedAt ?? 0, turn.completedAt ?? Date.now())
+  const paused = waitedIn(idle, turn.startedAt ?? 0, turn.completedAt ?? Date.now())
   const duration = span >= 1000 ? Math.max(span, elapsed ?? 0) : elapsed
   const took = folded.length !== 1 || duration == null ? null : Math.max(0, duration - paused)
   if (took !== null) turns[folded[0]!] = { ...turns[folded[0]!] as Extract<PhoneWorkTurn, { type: 'work' }>, seconds: Math.round(took / 1000) }
@@ -1740,9 +1766,28 @@ const turnsOf = (turn: Turn, cwd: string, noteTruncated: () => void, sent: Reado
     const summary = work.summary !== NOTHING_COUNTED ? `${work.summary}, then stopped` : files.length > 0 ? 'Stopped' : 'Stopped, nothing was written'
     turns[last] = { ...work, summary }
   }
-  if (files.length > 0) turns.push({ type: 'changes', id: rowId('changes', 0), files })
+  // The seconds leave out the time without a connection; the turn's last fold says how long that was, as the desk's line does.
+  const wait = connectionWaitWords(turn, Date.now())
+  const timed = wait === null ? -1 : turns.findLastIndex(one => one.type === 'work')
+  if (timed >= 0) {
+    const work = turns[timed] as Extract<PhoneWorkTurn, { type: 'work' }>
+    // The phone knows a stopped fold by where these words stand, "Stopped" first or ", then stopped" last, so the
+    // wait goes between them and never outside.
+    const said = work.summary
+    const summary = said === NOTHING_COUNTED ? wait!
+      : said === 'Stopped' ? `Stopped, ${wait}`
+        : said.startsWith('Stopped, ') ? `Stopped, ${wait}, ${said.slice('Stopped, '.length)}`
+          : `${wait} · ${said}`
+    turns[timed] = { ...work, summary }
+  }
+  if (files.length > 0) {
+    const notes = committed ? notesFor(committed, cwd) : []
+    turns.push({ type: 'changes', id: rowId('changes', 0), files, ...(notes.length ? { notes } : {}) })
+  }
   // A stopped turn ends where it was cut, often mid-word; the desk's marker says so, and so does the phone's thread. Only the latest says how to carry on.
-  if (turn.status === 'failed' && !stoppedTurn && !turn.items.some(item => item.type === 'error')) {
+  // One that went on in another chat has its marker for that, which says why and where: nothing is left that went wrong.
+  const wentOn = turn.items.some(item => item.type === 'carryOn' && item.phase === 'left')
+  if (turn.status === 'failed' && !stoppedTurn && !wentOn && !turn.items.some(item => item.type === 'error')) {
     const reason = turn.error?.code === 'auth' || /authentication required|not logged in/i.test(turn.error?.message ?? '')
       ? 'Authentication required. Sign in on the computer or choose another agent.'
       : turn.error?.message ? phoneError(turn.error.message) : 'The agent stopped without a reply. Check the session on the computer.'
@@ -1894,6 +1939,7 @@ export const phoneQueue = (queue: SessionQueue, now: number, seat: boolean): Pho
   })
   return {
     ...(queue.status === 'paused' ? { held: scrub(queue.reason ?? '', 200) || 'The turn did not finish.' } : {}),
+    ...(queue.delivering ? { delivering: true as const } : {}),
     replies,
     ...(queue.messages.length > replies.length ? { more: queue.messages.length - replies.length } : {}),
   }
@@ -1925,13 +1971,19 @@ export interface ThreadInput {
   readonly place?: Pick<PhoneWorkThread, 'worktree' | 'branch'>
   /** The title the sessions list shows, which the desk keeps; the agent's own read may not carry one. */
   readonly title?: string | null
+  /** Whether somebody gave it that title (`SessionSummary.named`). */
+  readonly named?: true
   /** The opening the sessions list keeps: the person's first words, held from the moment they were sent. */
   readonly opening?: string | null
   readonly pending: readonly Approval[]
+  readonly questionOptions?: boolean
+  readonly questionWaitOver?: (id: Approval['id']) => boolean
   /** Approvals answered lately, in the order they were, already projected: the last ones are shown, and none of them was work. */
   readonly decided: readonly DecidedAsk[]
   /** The questions the person answered in this conversation, as the desk kept them (`answeredQuestion`), oldest first. */
   readonly answers?: readonly AnsweredQuestion[]
+  /** What the desk found beside the commits of a turn's work, by the agent's id for the turn. */
+  readonly committed?: ReadonlyMap<string, TurnNoteFacts>
 }
 
 /** An answered approval, with the source turn it was asked in and the item it was about, when the agent named them. */
@@ -2015,7 +2067,7 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
     // The source ID can be long; hash it once per selected turn, not once per projected row.
     const turnIdentity = phoneRowId(['turn', sourceId, occurrence])
     turns.push(...turnsOf(turn, session.cwd, () => { truncated = true }, sent, input.id,
-      (kind, position) => phoneRowId(['source', turnIdentity, kind, position]), index === session.turns.length - 1, waiting, asked.at(index), input.onMessage, input.projectAnswer, shown, context.hasSecret ?? NO_SECRET))
+      (kind, position) => phoneRowId(['source', turnIdentity, kind, position]), index === session.turns.length - 1, waiting, asked.at(index), input.onMessage, input.projectAnswer, shown, context.hasSecret ?? NO_SECRET, input.committed?.get(sourceId)))
   }
   if (session.status.type === 'error' && session.turns.at(-1)?.status !== 'failed' &&
       !session.turns.at(-1)?.items.some(item => item.type === 'error')) {
@@ -2043,7 +2095,7 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
     const assessed = assessApproval(approval, session.cwd, context)
     if (assessed) asks.push({ ...assessed.turn, id: phoneApprovalId(raw, occurrence) })
     else {
-      const card = questionCard(approval)
+      const card = questionCard(approval, input.questionOptions, input.questionWaitOver?.(approval.id))
       if (card && cards.length < 4 && questionCardsFit([...cards, card])) cards.push(card)
       else question = true
     }
@@ -2058,7 +2110,7 @@ export const buildThread = (input: ThreadInput, context: ThreadContext): PhoneWo
     ...(session.historyPending ? { historyPending: true } : {}),
     ...(input.leadControl ? { leadChatHolder: input.leadControl.holder } : {}),
     id: input.id,
-    title: scrub(sessionLabel(input.title ?? session.title, session.preview || firstAsk(session) || input.opening, '')) || 'Untitled',
+    title: scrub(sessionLabel(titledAs({ preview: session.preview || firstAsk(session) || input.opening }, input.title == null ? session : input), '')) || 'Untitled',
     ...(project ? { project } : {}),
     ...input.place,
     agent: { name: context.seat, ...(context.agent ? { agent: context.agent } : {}), ...(input.model ? { model: input.model } : {}), ...(context.brand ? { brand: context.brand } : {}) },

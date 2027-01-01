@@ -1,13 +1,15 @@
 import { Fragment, useState } from 'react'
 
-import type { GoalCitation, GoalKept, GoalReceipt as GoalReceiptRecord } from '@harnessdesk/protocol'
+import { seatRunsWords, seatWorkedMs, type GoalCitation, type GoalKept, type GoalReceipt as GoalReceiptRecord, type GoalReceiptMember } from '@harnessdesk/protocol'
 
 import { Dialog, FormStack, Note, Row, RowButton, Rows, SectionHead, StateMark, SummaryItem, SummaryList, Text } from '../design'
 import { SeatFace, type SeatFaceIdentity } from './AgentCards'
 import { shortSha } from '../lib/evidence'
+import { formatDuration } from '../lib/duration'
 import { findingState } from '../lib/findings'
 import { stepName } from '../lib/flow-model'
 import { intakeStopWords } from '../lib/intake'
+import { sanitizeText } from '../lib/sanitize'
 import { InsightCost } from './InsightCost'
 import { MemoryCitation } from './MemoryCitation'
 
@@ -24,9 +26,12 @@ export interface GoalReceiptProps {
   readonly onOpenFinding?: (id: string) => void
 }
 
+/** The agent and what it ran on, from what the receipt froze: never what was asked for. */
+const ranOn = (member: GoalReceiptMember): string => sanitizeText(seatRunsWords(member))
+
 /**
- * A Seat's name, in the receipt's own words — `agent.name · seatLabel` when
- * an Agent held it, its bare `seatLabel` when a flow seated a runtime with
+ * A Seat's name, in the receipt's own words — `agent.name · what it ran on`
+ * when an Agent held it, what it ran on alone when a flow seated a runtime with
  * none. Null when `members` has nothing for this Seat: an older receipt,
  * wrapped before the field existed; or a restored Seat, which a wrap's
  * `members` excludes the same way it excludes it from `seats` — evidence
@@ -35,16 +40,16 @@ export interface GoalReceiptProps {
 const nameOf = (members: GoalReceiptRecord['members'], seat: string): string | null => {
   const member = members?.find((one) => one.seat === seat)
   if (!member) return null
-  if (!member.agent) return member.seatLabel
+  if (!member.agent) return ranOn(member)
   if (!member.seatLabel || member.seatLabel === member.agent) return member.agent
-  return `${member.agent} · ${member.seatLabel}`
+  return `${member.agent} · ${ranOn(member)}`
 }
 
 /**
  * What stays, whose it was and why, in one line: "Writer’s and Reviewer’s branches: commits that were not merged". The
  * count stands where the names do not give it: two lanes of one Agent, more than three Seats, or a Seat nobody knows.
  */
-const keptLine = ({ what, names, seats = [], why }: GoalKept, members: GoalReceiptRecord['members']): string => {
+export const keptLine = ({ what, names, seats = [], why }: GoalKept, members: GoalReceiptRecord['members']): string => {
   const things = what === 'branch' ? (names.length === 1 ? 'branch' : 'branches') : names.length === 1 ? 'worktree' : 'worktrees'
   // The Agent's name alone, where the Team had it once.
   const short = (seat: string): string | null => {
@@ -109,7 +114,7 @@ export const GoalReceipt = ({ receipt, insight, faces, onOpenFinding, inDialog =
           title={<span className="inline-flex flex-wrap items-baseline gap-2"><Text role="meta" numeric>#{card.id}</Text><span>{card.title?.trim() || 'Card title not recorded'}</span></span>}
           {...(card.reason ? { desc: card.reason } : {})}
           control={<span className="inline-flex flex-wrap items-center justify-end gap-x-(--hd-space-6)">
-            {member && <SeatFace name={member.agent ?? member.seatLabel} {...faces?.get(member.seat)} />}
+            {member && <SeatFace name={member.agent ?? ranOn(member)} {...faces?.get(member.seat)} />}
             <StateMark state={card.resolution === 'finished' ? 'done' : 'quiet'}>{card.resolution === 'finished' ? 'Done' : card.notKept ? 'Not kept' : 'Dropped'}</StateMark>
           </span>}
         />
@@ -122,11 +127,14 @@ export const GoalReceipt = ({ receipt, insight, faces, onOpenFinding, inDialog =
         <Rows>
           {receipt.answers.map((answer, index) => {
             const member = receipt.members?.find((one) => one.seat === answer.seat)
+            const ran = member?.agent && member.seatLabel && member.seatLabel !== member.agent ? ranOn(member) : null
+            const worked = seatWorkedMs(member?.ran, 0)
             return <Row
               key={`${answer.seat}:${index}`}
-              title={<SeatFace name={member?.agent ?? member?.seatLabel ?? answer.seat} {...faces?.get(answer.seat)} meta={<>
+              title={<SeatFace name={member ? member.agent ?? ranOn(member) : answer.seat} {...faces?.get(answer.seat)} meta={<>
                 {member?.role && <Text role="muted">{stepName(member.role)}</Text>}
-                {member?.agent && member.seatLabel && member.seatLabel !== member.agent && <Text role="muted">{member.role ? '· ' : ''}{member.seatLabel}</Text>}
+                {ran && <Text role="muted">{member?.role ? '· ' : ''}{ran}</Text>}
+                {worked !== null && <Text role="muted">{member?.role || ran ? '· ' : ''}{formatDuration(worked)}</Text>}
               </>} description={<>
                 <Text role="prose" className="block whitespace-pre-wrap">{answer.text || 'No answer was recorded.'}</Text>
                 {(answer.partial || answer.stopReason) && <Text role="muted" className="block" tone={answer.partial ? 'warning' : undefined}>

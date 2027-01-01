@@ -1,13 +1,18 @@
 import type { SessionKey, TurnId } from '@harnessdesk/protocol'
 import { Banner, CopyButton, ReadingMeasure } from '../design'
-import { useSnapshot, useStore } from '../state/context'
+import { useSnapshot, useSnapshotSelector, useStore } from '../state/context'
 
 const SENTENCE = 'Part of what this window showed earlier is not in the saved conversation.'
 
 /** Stands after `turn` when that was the last one of a chat that came back without part of what this window showed. */
 export const MissingFromCopy = ({ sessionKey, turn }: { sessionKey: SessionKey; turn: TurnId }) => {
-  const store = useStore(), missing = useSnapshot().missingFromCopy?.get(sessionKey)
-  if (missing?.after !== turn) return null
+  const store = useStore()
+  // Every turn asks, and one of them is told: the others hear nothing of the snapshots in between.
+  const missing = useSnapshotSelector(snapshot => {
+    const one = snapshot.missingFromCopy?.get(sessionKey)
+    return one?.after === turn ? one : undefined
+  })
+  if (!missing) return null
   return <ReadingMeasure><Banner onDismiss={() => store.dismissMissingFromCopy(sessionKey)}
     actions={missing.words && <CopyButton text={missing.words} label="Copy what this window has" caption="Copy what this window has" action="secondary" onError={() => store.notice('warning', 'The text could not be copied.')} />}>
     {SENTENCE}

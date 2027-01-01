@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 
-import { level, modelControl, pointAtLevel, reasoningRow } from './reasoning-menu'
+import { level, modelControl, openModelBox, pointAtLevel, reasoningRow } from './reasoning-menu'
 
 /*
   A flyout answers the keys of the menu it opens from.
@@ -22,6 +22,7 @@ async function openFromTheKeyboard(page: Page) {
   await page.setViewportSize({ width: 1440, height: 800 })
   await page.goto('/preview.html')
   const trigger = modelControl(page)
+  await openModelBox(page)
   await trigger.scrollIntoViewIfNeeded()
   await trigger.evaluate((node) => window.scrollBy(0, node.getBoundingClientRect().bottom - (window.innerHeight - 24)))
   await trigger.focus()

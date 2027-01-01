@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { canonicalTranscriptBody, runtimeId, sessionId, sessionKey, type Session } from '@harnessdesk/protocol'
+import { personUsed } from '../lib/person-used'
 import { AppStore } from './store'
 import { transcriptFingerprint } from './transcript-fingerprint'
 
@@ -560,4 +561,51 @@ it('keeps the adjacent reader when the same conversation is open in both panes a
   handlers.onNotification({ method: 'session/indexChanged', params: { upserted: [{ ...body('same'), conversation }], removed: [] } })
   await vi.waitFor(() => expect(store.getSnapshot().adjacentSession).toEqual({ key: current, subject: `session:${current}`, loading: false, error: null }))
   expect(store.getSnapshot().activeSessionKey).toBe(current)
+})
+
+it('says an answer is being looked at only when this window shows it and somebody is at it', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const request = vi.spyOn(store.transport, 'request').mockImplementation((async (method: string, params: { sessionId?: string }) =>
+    method === 'session/read' || method === 'session/resume' ? body(params.sessionId!) : method === 'workspace/open' ? { path: '/project', name: 'project' } : null) as never)
+  const { onEvent } = (store.transport as unknown as { handlers: { onEvent(runtime: unknown, event: unknown): void } }).handlers
+  const looks = () => request.mock.calls.filter(([method]) => (method as string) === 'app/looking').map(([, params]) => params)
+  const ends = (id: string, turn: string) => onEvent(runtime, { type: 'turn/completed', sessionId: id, turn: { id: turn, status: 'completed', items: [], startedAt: 1 } })
+  const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000)
+  await store.openSession(sessionId('main'), { runtime })
+  personUsed(null)
+  ends('main', 'left-open')
+  expect(looks(), 'open on a computer nobody is at').toEqual([])
+  personUsed(1_000_000 - 40_000)
+  ends('elsewhere', 'not-shown')
+  expect(looks()).toEqual([])
+  ends('main', 'looked-at')
+  expect(looks(), 'how long ago it was used, which the desk holds against their last words').toEqual([{ at: `chat:${runtime}:main`, idleMs: 40_000 }])
+  personUsed(null)
+  now.mockRestore()
+})
+
+it('says the same of the Lead only while its page is up, and once for each reply', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const request = vi.spyOn(store.transport, 'request').mockImplementation((async () => null) as never)
+  const looks = () => request.mock.calls.filter(([method]) => (method as string) === 'app/looking').map(([, params]) => (params as unknown as { at: string }).at)
+  const { onNotification } = (store.transport as unknown as { handlers: { onNotification(event: unknown): void } }).handlers
+  onNotification({ method: 'app/features/changed', params: { ...store.getSnapshot().features, lead: true, mobile: false } })
+  const asked = { version: 1, id: 'm1', revision: 1, role: 'user', source: 'person', at: 1, text: 'Is it ready?' }
+  const says = (revision: number, ...replies: string[]) => onNotification({ method: 'lead/changed', params: { version: 1, revision, stage: 'idle', settings: { caps: { usdMicros: 100, rounds: 3 } },
+    thread: { version: 1, id: 'lead', revision, state: 'draft', project: null, olderMessages: 0, cards: [],
+      messages: [asked, ...replies.map((id, index) => ({ version: 1, id, revision: index + 2, role: 'assistant', text: 'Ready.' }))] } } })
+  says(1)
+  personUsed()
+  says(2, 'r1')
+  expect(looks(), 'another page is up').toEqual([])
+  store.openDestination({ kind: 'lead' })
+  personUsed(null)
+  says(3, 'r1', 'r2')
+  expect(looks(), 'nobody is at it').toEqual([])
+  personUsed()
+  says(4, 'r1', 'r2')
+  expect(looks(), 'nothing new was said').toEqual([])
+  says(5, 'r1', 'r2', 'r3')
+  expect(looks()).toEqual(['lead'])
+  personUsed(null)
 })

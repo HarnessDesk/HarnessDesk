@@ -45,6 +45,8 @@ outcomes here.
 | You do | What happens |
 | --- | --- |
 | The agent backgrounds a command | The rail's Background tasks section appears, with a card carrying the description, the command, and a running clock |
+| A command is moved to the background while it runs | It gets the same card, its clock counting from when the command started |
+| A command, file or page prints Claude Code’s words about a task | Nothing changes: no card appears, and none ends |
 | You type `/tasks` | The background tasks open beside the conversation |
 | You open a conversation with a job already running | The list is read on open, not waited for ✓ |
 | A running task prints to its known output file | The same card updates within about a second, even between turns |
@@ -143,9 +145,18 @@ from the tool call.
   pumping and buffering it between turns so background completions are announced
   the moment they happen.
 
+- **Printed words are only words.** A command, a file or a web page can print
+  any sentence Claude Code writes, so no such text starts or ends a task. A
+  task starts from Claude Code’s own messages and the structured result of a
+  shell call. A sub-agent’s call has no structured result: its answer counts
+  only when that call asked for the background and the answer opens with the
+  start sentence. A status is read only from a `TaskOutput` call, and only for
+  a task already listed. A command still in the foreground is no task until it
+  is moved to the background.
+
 Both the original wire (2.1.240, which sent dedicated start and updated
 notifications) and the newer wire (2.1.258, which announces starts via the
-tool result and relies on output status tags) are handled.
+tool result) are handled.
 
 ### Codex
 
@@ -205,9 +216,9 @@ finished task printed had nowhere to go but a notice in the transcript.
 
 A panel has room for the command and its output, and keeps them available after
 the turn. So the registry moved to where the other inspectors already live.
-The dock keeps two strips — the jobs strip, bare text that
-leaves with the turn, and the queue, a card of your own words — and they no
-longer need a paragraph to tell apart. What the panel kept from the strip: the
+The dock keeps two strips, one line each: what runs in this turn, which leaves
+with it, and what you have written that waits. They no longer need a paragraph
+to tell apart. What the panel kept from the strip: the
 stop on every running row, the clock, **Clear** that never touches running
 work. The section's header counts what runs, and each card carries its own
 status mark.

@@ -10,7 +10,7 @@ it('keeps a selected attention filter visible when its count drops to zero', () 
   const option = { id: 'filter', label: 'Filter', value: '', items: [], change: vi.fn() }
   try {
     act(() => root.render(<LibrarySkillsControls chip="needs-you" counts={{ all: 3, 'needs-you': 0, 'one-runtime': 0, nobody: 0 }} onChip={vi.fn()}
-      view="cards" onView={vi.fn()} filters={option} agent={option} runtime={{ ...option, value: 'unknown' }} search={{ label: 'Search skills', value: '', change: vi.fn() }} />))
+      view="cards" onView={vi.fn()} filters={option} agent={option} runtime={{ ...option, value: 'unknown' }} />))
     const selected = box.querySelector('[role="radio"][aria-checked="true"]')
     expect(selected?.textContent).toBe('Needs attention0')
     expect(box.querySelector('[title="Runtime"]')?.textContent).toBe('Selected runtime')
@@ -23,7 +23,7 @@ it('does not let Loaded by replace an active Needs attention selection', async (
   const option = { id: 'filter', label: 'Filter', value: 'all', items: [], change: vi.fn() }
   try {
     await act(async () => root.render(<LibrarySkillsControls chip="needs-you" counts={{ all: 3, 'needs-you': 1, 'one-runtime': 1, nobody: 0 }} onChip={onChip}
-      view="cards" onView={vi.fn()} filters={option} agent={option} runtime={option} search={{ label: 'Search skills', value: '', change: vi.fn() }} />))
+      view="cards" onView={vi.fn()} filters={option} agent={option} runtime={option} />))
     await act(async () => box.querySelector<HTMLButtonElement>('[title="Filter skills"]')!.click())
     const rows = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].filter(node => ['Any number', 'One runtime', 'No runtime'].some(label => node.textContent?.startsWith(label)))
     expect(rows).toHaveLength(3)
@@ -42,7 +42,7 @@ it.each(['one-runtime', 'nobody'] as const)('lets All clear the %s reach filter'
   const option = { id: 'filter', label: 'Filter', value: 'all', items: [], change: vi.fn() }
   try {
     await act(async () => root.render(<LibrarySkillsControls chip={chip} counts={{ all: 3, 'needs-you': 1, 'one-runtime': 1, nobody: 1 }} onChip={onChip}
-      view="cards" onView={vi.fn()} filters={option} agent={option} runtime={option} search={{ label: 'Search skills', value: '', change: vi.fn() }} />))
+      view="cards" onView={vi.fn()} filters={option} agent={option} runtime={option} />))
     await act(async () => box.querySelector<HTMLButtonElement>('[aria-label="Skills"] [role="radio"]')!.click())
     expect(onChip).toHaveBeenCalledWith('all')
   } finally { act(() => root.unmount()); box.remove() }

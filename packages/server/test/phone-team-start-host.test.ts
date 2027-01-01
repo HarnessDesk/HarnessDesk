@@ -5,7 +5,7 @@ import { basename, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { promisify } from 'node:util'
 
-import { approvalId, HOST_APPROVALS_OPTION_ID, sessionId, type FlowExecution, type GoalView, type PhoneDeviceKind, type PhoneTier } from '@harnessdesk/protocol'
+import { agentPairKey, approvalId, HOST_APPROVALS_OPTION_ID, INDEPENDENT_AGENTS_PREFERENCE, sessionId, type FlowExecution, type GoalView, type PhoneDeviceKind, type PhoneTier } from '@harnessdesk/protocol'
 
 import { GoalPlane } from '../src/goals/plane.js'
 import { Host, StateStore } from '../src/index.js'
@@ -362,16 +362,47 @@ test('a Run started at the computer with choices of its own is not offered again
     await host.call('flow/execution/stop', { run: run.id, reason: 'Stopped by you' })
     return { run, again: (await host.call('workspace/team/run/read', { id: run.goal, ...PHONE })).again }
   }
+  // The word goes by the question it answers, as the window sends it.
+  const asked = (await host.call('flow/preview', { root: work, source: second, vars, independent: [] })).problems.find(one => one.confirm)
+  assert.ok(asked, 'the window asks')
   for (const [what, flow, source, choice, kept] of [
     ['other seats', 'fix-and-check', FLOW, { seats: { fixer: [{ runtime: runtime.info.id }] } }, (run: FlowExecution) => run.overrides],
     ['nobody there to answer', 'look', looks, { attended: false }, (run: FlowExecution) => run.attended === false],
-    ['a word on who is independent', 'fix-and-second', second, { independent: ['second'] }, (run: FlowExecution) => run.independent],
+    ['a word on who is independent', 'fix-and-second', second, { independent: [asked.confirm!.id] }, (run: FlowExecution) => run.independent],
   ] as const) {
     assert.deepEqual((await ended(source, { seats: {}, attended: true })).again, { project, flow, task: 'Fix the banner' }, `${what}: offered where nothing was chosen`)
     const { run, again } = await ended(source, choice)
     assert.ok(kept(run), `${what}: the Run keeps it`)
     assert.equal(again, undefined, what)
   }
+})
+
+test('a Flow that asks its person something first is started at the computer: a phone is told so, and starts it once the desk keeps the answer', async (t) => {
+  const { host, runtime, work, project, allow } = await desk(t)
+  await allow(true)
+  host.register(new HoldFake('held'))
+  const source = FLOW.replace('rules:', 'rules:\n  - { id: to-second, on: verify, then: { role: second, title: Look at the fix } }')
+    .replace('seed:', '  second: { kind: agent, uses: [implementer], seats: [{ runtime: held }], isolate: true, grant: read, independentOf: [fixer] }\nseed:')
+  await writeFile(join(work, '.harnessdesk', 'flows', 'fix-and-second.yml'), source)
+  const { revision } = (await host.call('workspace/team/flows', { project, ...PHONE })).flows.find(one => one.id === 'fix-and-second')!
+  const look = (key: string) => host.call('workspace/team/preview', { project, flow: 'fix-and-second', revision, goal: 'Fix the banner', key, ...PHONE })
+  const refused = await look(KEY)
+  assert.ok('code' in refused, 'nothing starts that would stop at its second step')
+  assert.equal(refused.code, 'notStartable')
+  assert.match(refused.problem, /^This Flow asks you something before it starts, so start it at the computer\. Does .+ use a different company’s model from .+\?$/)
+  const start = await host.call('workspace/team/start', { project, flow: 'fix-and-second', goal: 'Fix the banner', key: KEY, ...PHONE })
+  assert.ok(start.code, 'and the start says no as well')
+
+  // Answered at the computer, for these two agents: it is asked no more, here or there.
+  const { pair, setup } = (await host.call('flow/preview', { root: work, source, vars: { task: 'Fix the banner' }, independent: [] })).problems.find(one => one.confirm)!.confirm!
+  assert.deepEqual([...pair!].sort(), ['held', String(runtime.info.id)].sort())
+  await host.call('app/state/set', { patch: { [INDEPENDENT_AGENTS_PREFERENCE]: { [agentPairKey(...pair!)]: { different: true, setup: setup! } } } })
+  const key = `${KEY}-2`, shown = await look(key)
+  assert.ok(!('code' in shown), JSON.stringify(shown))
+  const started = await host.call('workspace/team/start', { project, flow: 'fix-and-second', goal: 'Fix the banner', key, ...PHONE })
+  assert.equal(started.code, undefined, JSON.stringify(started))
+  await host.call('workspace/team/stop', { id: started.id, run: started.run!, key: `${key}-s`, ...PHONE })
+  assert.deepEqual((await host.call('workspace/team/run/read', { id: started.id, ...PHONE })).again, { project, flow: 'fix-and-second', task: 'Fix the banner' }, 'the desk’s own answer holds for the next start too')
 })
 
 test('a seat whose work is in does not explain a Run that another seat of its step moves', async (t) => {

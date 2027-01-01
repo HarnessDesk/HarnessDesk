@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 
-import type { CardRef, EvidenceRecord, ProvenanceSeat, SeatRecord } from '@harnessdesk/protocol'
+import { seatRunsWords, type CardRef, type EvidenceRecord, type ProvenanceSeat, type SeatRecord } from '@harnessdesk/protocol'
 
 import type { GitReader, ReflogMove } from './git.js'
 import { reconcile, seed, surviving, type FilePatch, type Patch, type Source } from './model.js'
@@ -621,7 +621,7 @@ export const relatedEvidence = (
   return {
     seats: found.map((seat) => ({
       id: seat.id, agentName: seat.agent?.name ?? null,
-      runtime: seat.session.runtime, seatLabel: seat.seatLabel, session: seat.session,
+      runtime: seat.session.runtime, seatLabel: seatRunsWords(seat), session: seat.session,
     })),
     missingSeats: link.seats.filter((id) => !found.some((seat) => seat.id === id)),
     evidenceIds: link.evidenceIds,

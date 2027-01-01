@@ -90,6 +90,8 @@ export const steerFirstSeat = async <Seat>(seats: readonly Seat[], port: {
 export const leadRefusal = (wireCode: LeadControlRefusal): Error & { wireCode: LeadControlRefusal } => Object.assign(new Error(wireCode), { wireCode })
 interface LeadControlsOptions {
   readonly journal: LeadJournal
+  /** The person's message is in the journal at this revision, from this device; none named is a window. */
+  readonly personWrote?: (device: LeadThreadSend['device'], revision: number) => void
   readonly service: Pick<LeadService, 'status' | 'setKey' | 'deleteKey' | 'send' | 'assertPublic'>
   readonly automaticProject?: (path: string) => Promise<void>
   /** Whether the desk may wake the Lead by itself now. Left out: it may. */
@@ -606,6 +608,7 @@ export class LeadControls {
       // The surface stays with the person's message (#2166): a tool continuation and every later turn read it there.
       const receipt = await journal.appendMessage(input.idempotencyKey, input.text, origin ? origin.source === 'schedule' ? 'schedule' : 'automatic' : 'person', committed,
         undefined, !origin && input.device ? leadSurfaceOf(input.device) : undefined, trigger)
+      if (!origin) this.options.personWrote?.(input.device, receipt.revision)
       if (resume) await journal.resume(undefined, true, committed)
       return receipt
     }, !!origin)

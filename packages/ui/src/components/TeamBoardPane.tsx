@@ -4,6 +4,7 @@ import { isRecord, RECORD_REASON } from '../lib/team-record'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import {
+
   PERSON_ADDITIONS_LABEL,
   sessionKey,
   splitCardTitle,
@@ -21,8 +22,11 @@ import { teamBoardLayout } from '../lib/team-board-layout'
 import { TeamBoardList, JOB_COLUMN_CLASS, type JobColumn } from './TeamBoardList'
 import { chipOf, ciVerdict, evidenceSummary, isCurrent, standingWords } from '../lib/evidence'
 import { openExternal } from '../lib/desktop'
+import { cardReviewWords } from '../lib/card-review-words'
 import { compactTeamSeatName, teamSeats, type TeamSeat } from '../lib/team-seats'
-import { FACT_COLUMNS, cardsInPlay, flowStepOf, runOfCard, evidenceForCard, placeCard, type FactColumn, type Placement } from '../lib/board-facts'
+import { requestTaskChange } from '../lib/changes-reveal'
+import { recordedTeamRange } from '../lib/team-changes'
+import { FACT_COLUMNS, cardReview, cardsInPlay, flowStepOf, runOfCard, evidenceForCard, placeCard, type FactColumn, type Placement } from '../lib/board-facts'
 import { brandForRuntime } from '../lib/brands'
 import { stepName } from '../lib/flow-model'
 import { namedGoalRun } from '../lib/goal-run'
@@ -63,6 +67,11 @@ import {
   EmptyState,
   IconTile,
   PaneColumn,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+  ActInPage,
+  useBarPlaces,
   Menu,
   MenuGroup,
   MenuItem,
@@ -212,6 +221,33 @@ const nicknameOf = (
   claim: { runtime: string; sessionId: string },
 ): string | undefined => nicknames?.[`${claim.runtime}\u0000${claim.sessionId}`]
 
+/** A member by the name the Team has for it, and its Seat where it still has one. */
+const memberCopy = (member: { runtime: string; sessionId: string }, room: string, snapshot: AppSnapshot) => {
+  const team = snapshot.teams.get(room)
+  const goal = snapshot.goals.get(room)
+  const seats = teamSeats(goal, team, null)
+  const identities = [...(goal?.members ?? []), ...(goal?.pastMembers ?? [])]
+  const seat = goal ? seats.find(one => one.key === sessionKey(member.runtime, member.sessionId as SessionId) &&
+    (goal.goal.state === 'wrapped' || identities.some(identity => identity.id === one.record.id))) : undefined
+  const seatName = (one: TeamSeat): string => {
+    const nickname = one.key ? team?.nicknames?.[one.key] : undefined
+    if (nickname) return nickname
+    const identity = identities.find(each => each.id === one.record.id)
+    return identity?.agent?.name && identity.seatLabel ? `${identity.agent.name} · ${identity.seatLabel}` : one.name
+  }
+  const name = seat ? compactTeamSeatName(seat, seats, goal, seatName)
+    : nicknameOf(team?.nicknames, member) ??
+      snapshot.sessions.get(sessionKey(member.runtime, member.sessionId as SessionId))?.title ??
+      snapshot.runtimes.find(one => one.id === member.runtime)?.presentation.name ?? '(untitled)'
+  return { seat, name }
+}
+
+/** What the Team's review says of the card, when that is what placed it. */
+const reviewLine = (placement: Placement | null | undefined, room: string, snapshot: AppSnapshot): string | null =>
+  placement?.review
+    ? cardReviewWords(placement.review, placement.review.by.map(member => memberCopy(member, room, snapshot).name).join(' and '))
+    : null
+
 /** One attribution and note rule for the card, list and its filter. */
 const jobCopy = (intent: Intent, room: string, snapshot: AppSnapshot) => {
   const lifecycle = snapshot.teams.get(room)?.channel.slice().reverse().find(one =>
@@ -220,24 +256,12 @@ const jobCopy = (intent: Intent, room: string, snapshot: AppSnapshot) => {
     ((intent.state === 'done' && lifecycle.signal === 'completed') ||
      (intent.state === 'blocked' && intent.blockedBy === 'hand' && lifecycle.signal === 'blocked'))
     ? lifecycle.by : null
-  const assignee = intent.claim ?? former
+  // A card the desk opened for one member shows whose it is before that member takes it.
+  const assignee = intent.claim ?? former ?? (intent.state === 'open' && intent.ask?.for.length === 1 ? intent.ask.for[0] : undefined)
+  const holder = assignee ? memberCopy(assignee, room, snapshot) : null
+  const holderSeat = holder?.seat
+  const holderName = holder?.name ?? (intent.state === 'done' || intent.state === 'abandoned' ? '—' : 'Unassigned')
   const team = snapshot.teams.get(room)
-  const goal = snapshot.goals.get(room)
-  const seats = teamSeats(goal, team, null)
-  const identities = [...(goal?.members ?? []), ...(goal?.pastMembers ?? [])]
-  const holderSeat = assignee && goal ? seats.find(seat => seat.key === sessionKey(assignee.runtime, assignee.sessionId as SessionId) &&
-    (goal.goal.state === 'wrapped' || identities.some(identity => identity.id === seat.record.id))) : undefined
-  const seatName = (seat: TeamSeat): string => {
-    const nickname = seat.key ? team?.nicknames?.[seat.key] : undefined
-    if (nickname) return nickname
-    const identity = identities.find(one => one.id === seat.record.id)
-    return identity?.agent?.name && identity.seatLabel ? `${identity.agent.name} · ${identity.seatLabel}` : seat.name
-  }
-  const holderName = holderSeat ? compactTeamSeatName(holderSeat, seats, goal, seatName) : assignee
-    ? nicknameOf(team?.nicknames, assignee) ??
-      snapshot.sessions.get(sessionKey(assignee.runtime, assignee.sessionId as SessionId))?.title ??
-      snapshot.runtimes.find(one => one.id === assignee.runtime)?.presentation.name ?? '(untitled)'
-    : intent.state === 'done' || intent.state === 'abandoned' ? '—' : 'Unassigned'
   const repairLead = (() => {
     const run = intent.dispatch?.split(':')[0]
     const round = intent.dispatch?.split(':')[1]
@@ -501,6 +525,7 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
           forPerson: role?.kind === 'person',
           live: role?.live ?? false,
           runStopped: role?.stopped ?? false,
+          review: cardReview(intent, intents, snapshot.teams.get(room)?.members ?? [], evidence),
         }),
       )
     }
@@ -629,8 +654,11 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
   </> : null
 
   const owner = usePane()?.paneId ?? ''
+  // In a narrow window the bar has no room for New job, and it ends the list's filter row.
+  const addAtFilter = view === 'list' && intents.length > 0, barGaveActs = useBarPlaces()?.given.acts ?? false
+  const [addSeen, setAddSeen] = useState(true)
   useTopBarView(owner, {
-    verb: { label: 'New job', icon: <PlusIcon />, disabled: record ? RECORD_REASON : false, run: openAdd },
+    verb: { label: 'New job', icon: <PlusIcon />, disabled: record ? RECORD_REASON : false, run: openAdd }, verbInPage: addAtFilter, verbMark: addSeen ? undefined : <PlusIcon />,
     view: { content: close => <Menu close={close}>
       <MenuItem label="Board" disabled={layout.compact && 'Board needs at least 600px of content width'} onSelect={() => { setView('board'); close() }} />
       <MenuItem label="List" onSelect={() => { setView('list'); close() }} />
@@ -658,7 +686,11 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
             <EmptyState variant="inline" align="start" title="Nothing on the board yet" />
           </PaneColumn>
         ) : view === 'list' ? (
-          <TeamBoardList focusCard={focusCard} intents={intents} placed={placed} compact={layout.compact} grouped={layout.compact}
+          <TeamBoardList focusCard={focusCard} intents={intents}
+            add={barGaveActs && <ActInPage onSight={setAddSeen}><Tooltip>
+              <TooltipTrigger render={<Button size="icon-sm" aria-label="New job" disabled={record} focusableWhenDisabled onClick={openAdd} />}><PlusIcon /></TooltipTrigger>
+              <TooltipContent>{record ? RECORD_REASON : 'New job'}</TooltipContent>
+            </Tooltip></ActInPage>} placed={placed} compact={layout.compact} grouped={layout.compact}
             unplacedTitle={evidenceFailed ? 'Evidence unavailable' : 'Checking current evidence'}
             defaultColumns={new Set<JobColumn>([
               'assignee', 'state', 'updated',
@@ -670,12 +702,14 @@ export const TeamBoardPane = ({ room, focusCard }: { room: string; focusCard?: n
               const copy = jobCopy(intent, room, snapshot)
               const placement = placed.get(intent.id)
               const stranded = placement?.column === 'aside' ? null : strandedFor(intent, now, attached)
+              const reviewSays = reviewLine(placement, room, snapshot)
               const reason = stranded !== null ? strandedCopy(intent, room, snapshot, stranded).listed
-                : placement?.column === 'needs' || placement?.column === 'aside' ? placement.why : null
+                : placement?.column === 'needs' ? reviewSays ?? placement.why : placement?.column === 'aside' ? placement.why : null
               const stateWords = placement ? FACT_COLUMNS.find(one => one.id === placement.column)!.title
                 : snapshot.boardEvidenceFailed.has(room) ? 'Evidence unavailable' : 'Checking evidence'
               const outcome = intent.state === 'done' && !reason ? shownOutcome(intent, flowStepOf(intent, flowRun, executions)?.kind === 'person') : null
-              return [copy.holderName, copy.note, reason, stateWords, intent.role && stepName(intent.role),
+              // The words on the card keep a separator with what is before it; somebody typing them types a space.
+              return [copy.holderName, copy.note, reason?.replaceAll('\u00a0', ' '), reviewSays?.replaceAll('\u00a0', ' '), stateWords, intent.role && stepName(intent.role),
                 outcome, outcome && stepName(outcome), ...intent.files,
                 ...(evidence?.cards.find(one => one.card === intent.id)?.facts.flatMap(one => one.record.fact.kind === 'pr' ? [`#${one.record.fact.number}`] : []) ?? [])]
             }} renderRow={(intent, columns) => (
@@ -1072,6 +1106,17 @@ const IntentCard = ({
     .filter(one => one.record.fact.kind === kind).sort((a, b) => b.record.observedAt - a.record.observedAt)[0]
   const pr = latest('pr')
   const diff = latest('diff')
+  // The commits this card's figures count. A Flow's Team has its own ways to a card's change.
+  const recorded = diff?.record.fact.kind === 'diff' && diff.record.fact.files > 0 && diff.record.fact.from !== diff.record.fact.to
+    && !recordedTeamRange(snapshot, room) ? { fact: diff.record.fact, checkout: diff.record.checkout } : null
+  const openChanges = recorded && (() => {
+    store.openDetailsTab('changes')
+    const project = snapshot.goals.get(room)?.goal.root ?? snapshot.teams.get(room)?.root
+    const { files, added, removed, from, to, commits } = recorded.fact
+    requestTaskChange({ room, task: intent.id, title: intent.title, branch: recorded.checkout?.branch ?? null, from, to,
+      counted: { files, added, removed }, ...(commits ? { commits } : {}),
+      folders: [...new Set([recorded.checkout?.cwd, project].filter(path => typeof path === 'string'))] })
+  })
   const checkFacts = [...evidence?.facts ?? []].filter(one => one.record.fact.kind === 'check' || one.record.fact.kind === 'ci')
   // The host normally folds facts; retain only the newest observation of each check here too.
   const latestChecks = new Map<string, typeof checkFacts[number]>()
@@ -1088,7 +1133,12 @@ const IntentCard = ({
     : checksNow.every(one => chipOf(one).outcome === 'passed') ? 'Passed' : 'Not passed'
   const stateWords = placement ? FACT_COLUMNS.find(one => one.id === placement.column)!.title
     : snapshot.boardEvidenceFailed.has(room) ? 'Evidence unavailable' : 'Checking evidence'
-  const reason = sentence((listColumns ? strandedWords?.listed : strandedWords?.tag) ?? (placement?.column === 'needs' || placement?.column === 'aside' ? placement.why : null))
+  const reviewSays = reviewLine(placement, room, snapshot)
+  const reason = sentence((listColumns ? strandedWords?.listed : strandedWords?.tag) ?? (placement?.column === 'needs' ? reviewSays ?? placement.why : placement?.column === 'aside' ? placement.why : null))
+  /* Where the card waits for nobody, the review is a fact rather than what it asks. A sentence, so it takes a line of
+     its own and wraps: a chip would cut it. */
+  const reviewed = placement?.column === 'needs' || !reviewSays ? null
+    : <Text as="div" role="meta" className="whitespace-normal break-words" data-card-review="">{sentence(reviewSays)}</Text>
   const visibleOutcome = intent.state === 'done' && !reason && intent.outcome ? stepName(shownOutcome(intent, role?.kind === 'person')!) : null
   const needsOwner = !host && !role?.continued && !assignee && (intent.state === 'open' || intent.state === 'blocked')
   const forPerson = role?.kind === 'person' && role.live
@@ -1100,7 +1150,7 @@ const IntentCard = ({
   const mark = brand ? <BrandMark brand={brand} size={16} /> : <AgentIcon size={16} />
   const face = assignee ? <IconTile variant="bare" shape="face" size="navigation">{mark}</IconTile> : null
   /* The card in columns: what it asks of a person, the answer it left, its age and the part it plays. */
-  const asks = strandedWords?.tag ?? (placement?.column === 'needs' ? placement.why : null)
+  const asks = strandedWords?.tag ?? (placement?.column === 'needs' ? reviewSays ?? placement.why : null)
   const left = placement?.column === 'aside' && placement.why ? sentence(placement.why) : null
   const answer = !asks && intent.outcome ? stepName(shownOutcome(intent, role?.kind === 'person')!) : null
   const age = describeAge(now - intent.updatedAt)
@@ -1124,6 +1174,7 @@ const IntentCard = ({
         <TableCell className="whitespace-normal min-w-0 max-w-0">
           <span><Text role="meta">#{intent.id}</Text>{' '}<Text role="row" className="break-words [overflow-wrap:anywhere]" title={intent.title}>{cardTitle}</Text>{intent.role && !attempt && <> <Chip tone="neutral">{stepName(intent.role)}</Chip></>}</span>
           {hostWork}
+          {reviewed}
           {attempt && <Text as="div" role="muted" truncate title={intent.title}>{intent.title}</Text>}
           {note && note !== intent.title && <Text role="meta" className="whitespace-normal line-clamp-2 break-words [overflow-wrap:anywhere]" title={note}>{note}</Text>}
           {personAdditions}
@@ -1134,7 +1185,7 @@ const IntentCard = ({
               {face}{holderName !== intent.title && <Text role="meta" className="min-w-0 truncate">{holderName}</Text>}
             </Button> : !listGrouped && <Text role="meta" className="block truncate" title={holderName}>{holderName}</Text>}
           </span>}
-          {listGrouped && (reason || visibleOutcome) && <Text role="meta" className="block whitespace-normal break-words">{reason ?? visibleOutcome}</Text>}
+          {listGrouped && (reason || visibleOutcome) && <Text role="meta" className="block whitespace-normal break-words" data-card-review={reviewSays ? '' : undefined}>{reason ?? visibleOutcome}</Text>}
           {listColumns.has('state') && <span className="@[520px]/board:hidden"><Text role="meta">{stateWords}{reason ? ` · ${reason}` : visibleOutcome ? ` · ${visibleOutcome}` : ''}</Text></span>}
         </TableCell>
         {listColumns.has('assignee') && <TableCell className={`${JOB_COLUMN_CLASS.assignee} w-40 max-w-40`}>
@@ -1145,7 +1196,7 @@ const IntentCard = ({
           <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             <StateMark details={visibleOutcome ? [visibleOutcome] : []}>{stateWords}</StateMark>
           </span>
-          {reason && <Text role="meta" className="block whitespace-normal break-words" title={reason}>{reason}</Text>}
+          {reason && <Text role="meta" className="block whitespace-normal break-words" title={reason} data-card-review={reviewSays ? '' : undefined}>{reason}</Text>}
         </TableCell>}
         {listColumns.has('pr') && <TableCell className={JOB_COLUMN_CLASS.pr}>
           {pr?.record.fact.kind === 'pr' ? <Button variant="link" size="inline" disabled={!pr.record.fact.url} title={standingWords(pr.freshness)} onClick={() => pr.record.fact.kind === 'pr' && pr.record.fact.url && openExternal(pr.record.fact.url)}>
@@ -1156,7 +1207,9 @@ const IntentCard = ({
           {checkWords !== '—' && <Dot tone={checkWords === 'Passed' ? 'success' : checkWords === 'Failed' ? 'danger' : 'neutral'} />}<Text role="meta">{checkWords}</Text>
         </span></TableCell>}
         {listColumns.has('changes') && <TableCell numeric className={JOB_COLUMN_CLASS.changes}>
-          {diff?.record.fact.kind === 'diff' ? <span title={standingWords(diff.freshness)}><ChangeStats added={diff.record.fact.added} removed={diff.record.fact.removed} />{!isCurrent(diff.freshness) && <Text role="meta"> · stale or unknown</Text>}</span> : <Text role="meta">—</Text>}
+          {diff?.record.fact.kind === 'diff' ? openChanges
+            ? <Button variant="link" size="inline" aria-label={`See changes of #${intent.id}`} title={standingWords(diff.freshness)} onClick={openChanges}><ChangeStats added={diff.record.fact.added} removed={diff.record.fact.removed} />{!isCurrent(diff.freshness) && <Text role="meta"> · stale or unknown</Text>}</Button>
+            : <span title={standingWords(diff.freshness)}><ChangeStats added={diff.record.fact.added} removed={diff.record.fact.removed} />{!isCurrent(diff.freshness) && <Text role="meta"> · stale or unknown</Text>}</span> : <Text role="meta">—</Text>}
         </TableCell>}
         {listColumns.has('updated') && <TableCell numeric className={JOB_COLUMN_CLASS.updated}><Text role="meta" numeric title={new Date(intent.updatedAt).toLocaleString()}>{describeAge(now - intent.updatedAt)}</Text></TableCell>}
         <TableCell align="end" className="w-px">
@@ -1169,7 +1222,7 @@ const IntentCard = ({
     ) : <BoardCard data-task-target={intent.id} tabIndex={-1}
       title={attempt ? <span title={intent.title}>{attempt}</span> : cardTitle}
       aside={`#${intent.id}`}
-      attention={asks && <StateMark state="needs" whole>{sentence(asks)}</StateMark>}
+      attention={asks ? <span data-card-review={reviewSays ? '' : undefined}><StateMark state="needs" whole>{sentence(asks)}</StateMark></span> : reviewed}
       note={strandedWords?.sentence ?? (attempt ? note ?? intent.title : note !== intent.title ? note : null)}
       owner={hostWork ?? (
         assignee ? (
@@ -1274,10 +1327,11 @@ const IntentCard = ({
           {left ?? answer ?? age}
         </StateMark>
       }
-      meta={summary || intent.files.length > 0 || waitsOn || intent.handoff || personAdditions ? (
+      meta={summary || openChanges || intent.files.length > 0 || waitsOn || intent.handoff || personAdditions ? (
         <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           {personAdditions}
           <EvidenceChips id={intent.id} title={intent.title} card={evidence} finished={intent.state === 'done'} />
+          {openChanges && <Button variant="outline" size="xs" title="Open the commits of this task in Changes" onClick={openChanges}>See changes</Button>}
           {/* The paths a claim owns: what makes parallel edits safe, and the
               reason a second claim on them is refused. */}
           {intent.files.length > 0 && (

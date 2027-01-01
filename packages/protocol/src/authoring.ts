@@ -185,8 +185,8 @@ export interface FrontDoorPreviewInput {
   readonly goal?: { readonly id: string; readonly revision: number }
   /**
    * Sent by a dialog with a person there to answer: the dry run then asks once
-   * when a role's independence cannot be read. Lists the roles the person
-   * confirmed; the token carries them to the run.
+   * when a role's independence cannot be read. Lists the questions the
+   * person said yes to, by `FlowProblem.confirm.id`; the token carries them to the run.
    */
   readonly independent?: readonly string[]
 }

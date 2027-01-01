@@ -22,6 +22,9 @@ const seat = (id: string, patch: Partial<TeamOverviewSeat> = {}): TeamOverviewSe
   record: { id, session: { runtime: 'agent-a', sessionId: id }, role: 'builder', openedAt: 100 },
   name: id, runtime: { capabilities: { metered: false } }, session: null, unreadSince: null, approvals: [], ...patch,
 })
+/** A Seat whose turns the desk kept: what it ran on and how long it worked. */
+const ranFor = (id: string, workedMs: number | null, more: { runningSince?: number } = {}): TeamOverviewSeat['record'] =>
+  ({ ...seat(id).record, ran: { on: [{ model: 'model-a', effort: null }], workedMs, ...more } })
 const claim = (id: string) => ({ runtime: runtimeId('agent-a'), sessionId: id, at: 220 })
 const blockedSignal = (id: string, patch: Partial<TeamSignal> = {}): TeamSignal => ({
   id: 'blocked', kind: 'signal', at: 200, signal: 'blocked', intent: 1, title: 'Task 1',
@@ -536,14 +539,14 @@ describe('teamOverviewOf', () => {
 
 
 describe('completed Seat readings', () => {
-  it('sums recorded working turns without the earlier claim span', () => {
+  it('says the time of the Seat’s record, not of the turns in the open chat', () => {
     const completed = session('Alpha', [], false)
-    const model = teamOverview(input({ seats: [seat('Alpha', { session: completed })],
+    const model = teamOverview(input({ seats: [seat('Alpha', { record: ranFor('Alpha', 70), session: completed })],
       cards: [card(1, { state: 'done' })],
       signals: [blockedSignal('Alpha', { signal: 'claimed', at: 220 }), blockedSignal('Alpha', { signal: 'completed', at: 310 })],
     }))
     assert.equal(model.seats[0]?.done, true)
-    assert.partialDeepStrictEqual(model.seats[0], { durationMs: 50 })
+    assert.partialDeepStrictEqual(model.seats[0], { durationMs: 70 })
   })
   it('keeps completed timing unknown without a recorded end', () => {
     const model = teamOverview(input({ seats: [seat('Alpha')], cards: [card(1, { state: 'done' })],
@@ -561,41 +564,24 @@ describe('completed Seat readings', () => {
   }
 })
 
-it('completed working time excludes gaps and survives trimmed claim signals', () => {
- const completed = {...session('Alpha', [], false), turns: [
-  {id:turnId('before-seat'),status:'completed' as const,startedAt:10,completedAt:90,items:[]},
-  {id:turnId('first'),status:'completed' as const,startedAt:250,completedAt:300,items:[]},
-  {id:turnId('last'),status:'completed' as const,startedAt:800,completedAt:900,items:[]},
- ]}
- for(const signals of [
-  [blockedSignal('Alpha',{signal:'claimed',at:220}),blockedSignal('Alpha',{signal:'claimed',at:800}),blockedSignal('Alpha',{signal:'completed',at:900})],
-  [blockedSignal('Alpha',{signal:'claimed',at:800}),blockedSignal('Alpha',{signal:'completed',at:900})],
- ]) {
-  const model=teamOverview(input({seats:[seat('Alpha',{session:completed})],cards:[card(1,{state:'done'})],signals}))
-  assert.equal(model.seats[0]?.durationMs,150)
- }
+it('working time is the same with the chat open, put down or gone, and is not said while a turn runs', () => {
+  const open = session('Alpha', [], false)
+  for (const kept of [open, { ...open, turns: [] }, null]) {
+    const model = teamOverview(input({ seats: [seat('Alpha', { record: ranFor('Alpha', 150), session: kept })], cards: [card(1, { state: 'done' })],
+      signals: [blockedSignal('Alpha', { signal: 'completed', at: 900 })] }))
+    assert.equal(model.seats[0]?.durationMs, 150)
+  }
+  const running = teamOverview(input({ seats: [seat('Alpha', { record: ranFor('Alpha', 150, { runningSince: 900 }) })] }))
+  assert.equal(running.seats[0]?.durationMs, null)
 })
 
-it('keeps a completed Seat’s duration unknown when a recorded turn lacks either timestamp',()=>{
- for(const missing of ['startedAt','completedAt'] as const) {
-  const known=session('Alpha',[],false)
-  const unknown={...known.turns[0]!,id:turnId('unknown'),[missing]:undefined}
-  const model=teamOverview(input({seats:[seat('Alpha',{session:{...known,turns:[...known.turns,unknown]}})],cards:[card(1,{state:'done'})],signals:[blockedSignal('Alpha',{signal:'completed'})]}))
-  assert.equal(model.seats[0]?.durationMs,null)
- }
+it('working time the desk did not keep stays unknown, whatever the open chat holds', () => {
+  for (const record of [seat('Alpha').record, ranFor('Alpha', null)]) {
+    const model = teamOverview(input({ seats: [seat('Alpha', { record, session: session('Alpha', [], false) })], cards: [card(1, { state: 'done' })],
+      signals: [blockedSignal('Alpha', { signal: 'completed' })] }))
+    assert.equal(model.seats[0]?.durationMs, null)
+  }
 })
-
-
-it('excludes an untimed turn completed before the Seat while retaining unknown Seat-era timing', () => {
- const timed = { id: turnId('work'), status: 'completed' as const, startedAt: 250, completedAt: 300, items: [] }
- for (const completedAt of [90, 100, 110, undefined]) {
-  const early = { id: turnId('untimed'), status: 'completed' as const, completedAt, items: [] }
-  const model = teamOverview(input({ seats: [seat('Alpha', { session: { ...session('Alpha', [], false), turns: [early, timed] } })],
-   cards: [card(1, { state: 'done' })], signals: [blockedSignal('Alpha', { signal: 'completed' })] }))
-  assert.equal(model.seats[0]?.durationMs, completedAt === 90 ? 50 : null)
- }
-})
-
 
 it('adapts live seats before stopped seats and retains the live repeated conversation', () => {
  const live={...seat('live').record,closed:null} as SeatRecord

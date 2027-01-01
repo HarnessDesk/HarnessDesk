@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { ownPageName, pageName } from './bar-places'
 
 for (const theme of ['light', 'dark'] as const) {
   test(`final imported history shows its empty collection in ${theme}`, async ({ page }) => {
@@ -14,7 +15,9 @@ for (const theme of ['light', 'dark'] as const) {
     for (const [section, title, retained] of [['library', 'Customize', 'library'], ['plugins', 'Customize', 'plugins'], ['extensions', 'Extensions', 'extensions'], ['skills', 'Customize', 'library'], ['hooks', 'Hooks', 'hooks'], ['general', 'General', 'general']] as const) {
       await dial.selectOption(section)
       await expect(frame.locator('[data-topbar-title]')).toHaveCount(0)
-      await expect(frame.locator('[data-page-destination]:not([hidden]) h1')).toHaveText(title)
+      // The two wide pages are named in the bar, Settings' own pages on the page.
+      await expect(pageName(frame)).toHaveText(title)
+      await expect(ownPageName(frame)).toHaveCount(title === 'Customize' ? 0 : 1)
       await expect(dial).toHaveValue(retained)
     }
   })

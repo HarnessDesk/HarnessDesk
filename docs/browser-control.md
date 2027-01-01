@@ -551,7 +551,7 @@ taking a screenshot. The answers:
 
 | Answer | Lasts |
 | --- | --- |
-| Allow once | until this turn ends |
+| Allow for this turn | until this turn ends |
 | Allow in this conversation | until the conversation closes |
 | Always allow *site* (named, e.g. "Always allow example.com") | until the person removes it in Settings |
 | Don't allow | this turn; the call fails with "The person did not allow example.com." |
@@ -614,7 +614,7 @@ page: every tab, every site's cookies and storage, request interception, the
 debugger, where downloads go. So it is not asked about per site. The question
 is **"Allow *agent* full developer access to this conversation's browser? It
 can read and change every site open in it, including sign-ins."**, and its
-answers are *Allow once*, *Allow in this conversation* and *Don't allow*.
+answers are *Allow for this turn*, *Allow in this conversation* and *Don't allow*.
 The card names the **Page** — the address the call opens, when its params
 carry one, or the page in front, read from the tab's history and never by
 code in it — and the protocol **Call**; neither decides the grant, which is
@@ -634,7 +634,7 @@ withdrawn. A question that is still open is not a refusal: the agent's client
 being told to call again leaves the download paused, not cancelled. The
 question names where the file comes from: the address's site, the site that
 made a `blob:`, or, for a `data:` address, "a file the page made", which is
-asked as *Allow once* or *Allow in this conversation* and never kept.
+asked as *Allow for this turn* or *Allow in this conversation* and never kept.
 In a separate window the desk drives the browser over DevTools and has no
 download of its own to pause, so the browser saves the file aside, under its
 download id, while the question is open; *Allow* moves it into Downloads and
@@ -853,7 +853,7 @@ When a turn ends, finished or stopped:
 
 - a hand-off still waiting is released, as cancelled, and its bar or card goes;
 - questions still open are withdrawn, and a download held for one is cancelled;
-- *Allow once* and *Don't allow* answers lapse;
+- *Allow for this turn* and *Don't allow* answers lapse;
 - the pane's driven-tab "working" state clears.
 
 Stopping a turn does the first two at once, so nothing the person was asked

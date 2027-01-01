@@ -305,15 +305,15 @@ it('opens from its roster row, names its file, and opens or reveals it', () => {
   expect(onLeave).toHaveBeenCalled()
 })
 
-it('places Back before the title, with the start action in the title row', async () => {
+it('names the Agent and its start in the bar, and starts the page with Back', async () => {
   mount({ focus: 'code-reviewer' })
   await settle()
-  const options = container.querySelector('[data-slot="page-options"]')!
-  expect([...options.querySelectorAll('button')].map(button => button.textContent)).toEqual([
-    'Start a conversation as Code reviewer',
+  expect(container.querySelector('[data-topbar="name"] h1')?.textContent).toBe('Code reviewer')
+  expect([...container.querySelectorAll('[data-topbar="acts"] button')].map(button => button.textContent)).toEqual([
+    'Start a conversation',
   ])
-  expect(options.previousElementSibling?.textContent).toBe('Back to Agents')
-  const configuration = options.nextElementSibling!
+  const back = [...container.querySelectorAll('[data-slot="toolbar"]')].find(one => one.textContent === 'Back to Agents')!
+  const configuration = back.nextElementSibling!
   expect(configuration.getAttribute('data-slot')).toBe('toolbar')
   expect(configuration.textContent).toContain('Choose runtime…')
   expect(configuration.querySelector('[data-shape="face"], [data-slot="chip"]')).toBeNull()
@@ -391,7 +391,7 @@ it('opens on the brief’s first paragraph, and opens the rest in the editor', (
 
 it('starts a conversation as it without a second return-to-work after store selection', async () => {
   const { store, onLeave } = mount({ focus: 'judge' })
-  act(() => button('Start a conversation as Judge').click())
+  act(() => button('Start a conversation').click())
   await settle()
   expect(store.startAsAgent).toHaveBeenCalledWith(expect.objectContaining({ id: 'judge' }))
   expect(onLeave).not.toHaveBeenCalled()
@@ -453,7 +453,7 @@ it('opens a file that will not parse on why, with nothing to start', () => {
   const text = container.textContent ?? ''
   expect(text).toContain('Why it will not parse')
   expect(text).toContain('"admin" is not a permission')
-  expect(hasButton('Start a conversation as draft')).toBe(false)
+  expect(hasButton('Start a conversation')).toBe(false)
   expect(hasButton('Remove…')).toBe(true)
 })
 
@@ -1376,7 +1376,7 @@ it('a level its runtime can only be asked to keep says so, and is offered only w
   expect(radios()[2]!.textContent).toContain('The desk\'s own tools still refuse anything above it.')
   act(() => [...document.body.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].find((one) => one.textContent === 'Keep')!.click())
   await settle()
-  act(() => button('Start a conversation as Judge').click())
+  act(() => button('Start a conversation').click())
   await settle()
   expect(seats.store.startAsAgent).toHaveBeenCalledWith(expect.objectContaining({ id: 'judge' }))
   act(() => root.unmount())

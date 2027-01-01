@@ -330,14 +330,12 @@ export interface RuntimeCapabilities {
   readonly readableHistory?: boolean
   /**
    * A full read of a conversation replays every person message the agent
-   * recorded, in order, from the agent's own durable record. Where such a
-   * replay and the desk's saved copy cannot be reconciled, the replay is
-   * adopted as the body (with the desk's own rows put back) rather than held
-   * aside in memory, where a restart loses the newer history. Narrower than
-   * `readableHistory`: a readable record can still be replayed lossily, and an
-   * agent that only reads back part of its record must leave this out. Even
-   * when set, the host adopts nothing that would drop a person message it
-   * holds, and nothing while a turn runs.
+   * recorded, in order, from the agent's own durable record. Where the desk
+   * has a whole copy of the chat, that copy stays the body as it is, and what
+   * such a record goes on with is added behind it; where it has none, the
+   * record is the body. Narrower than `readableHistory`: a readable record can
+   * still be replayed lossily, and an agent that only reads back part of its
+   * record must leave this out. Nothing is added while a turn runs.
    */
   readonly completeReplay?: boolean
   /**
@@ -875,6 +873,8 @@ export interface SessionDeletion {
   readonly warning?: string
   /** The desk's sentence about what went with its worktree besides the files Git has. */
   readonly went?: string
+  /** The test reports from its worktree that are in the Trash. */
+  readonly reports?: readonly string[]
   readonly disposition: 'trash' | 'removed'
   /** How many files or folders moved, when the runtime counted them. */
   readonly removed?: number
@@ -1275,6 +1275,14 @@ export interface AgentRuntime {
    */
   providerAt?(cwd: string): Promise<string | null | undefined>
 
+  /**
+   * How the agent is set up for a session working in `cwd`, as far as it says where its models come from: its command,
+   * its provider and its service address. The desk only compares it with an earlier reading, to know whether what a
+   * person said of this agent was about the one there is now, so it holds nothing secret, and no model. Absent or
+   * empty: nothing to read.
+   */
+  setupAt?(cwd: string): Promise<string>
+
   /** Whether the runtime will start the desk's tool server for a session in this folder. */
   pluginToolsAvailableAt?(cwd: string): Promise<boolean>
   /** A folder-specific explanation when desk tools are withheld, when the runtime can distinguish causes. */
@@ -1503,6 +1511,8 @@ export interface AgentRuntime {
     resolve: (id: SessionId) => SessionReopenFolder | undefined,
     /** A pre-binding conversation's checkout, from the Seat or the durable transcript. */
     recordedCwd?: (id: SessionId) => Promise<string | undefined>,
+    /** The folder the desk has for a conversation of its own that has no binding. It goes before the one the agent lists. */
+    deskCwd?: (id: SessionId) => string | undefined,
   ): void
   /**
    * Load a transcript without making the session live. Where the runtime loads the conversation to read it, and what it
@@ -1560,7 +1570,8 @@ export interface AgentRuntime {
    */
   managerSharesAccount?(conversation: { readonly id: SessionId; readonly cwd: string | null }): Promise<boolean>
 
-  createSession(options: SessionOptions): Promise<AgentSession>
+  /** Identifies the new chat before its first session/started event, when the caller is tracking a first message. */
+  createSession(options: SessionOptions, created?: (id: SessionId) => void): Promise<AgentSession>
   /** Bring an existing session back into memory so it can take turns again. */
   resumeSession(id: SessionId, options?: Partial<SessionOptions>): Promise<AgentSession>
   /**

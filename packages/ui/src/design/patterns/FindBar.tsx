@@ -37,7 +37,8 @@ export const FindBar = ({
   onQueryChange: (query: string) => void
   /** The current match, counted from one, or null when its ordinal is unknown. */
   position: number | null
-  total: number
+  /** Null while what is searched is still being read: the bar says so instead of a count. */
+  total: number | null
   capped?: boolean
   /** Walk to the next (`true`) or the previous (`false`) match. */
   onStep: (forward: boolean) => void
@@ -73,12 +74,12 @@ export const FindBar = ({
       }}
     />
     <Text role="muted" ink="muted" align="end" numeric className="min-w-16 flex-none" aria-live="polite" data-find-count>
-      {query === '' ? '' : total === 0 ? 'No results' : `${position === null ? '' : `${position}/`}${total}${capped ? '+' : ''}`}
+      {query === '' ? '' : total === null ? 'Searching…' : total === 0 ? 'No results' : `${position === null ? '' : `${position}/`}${total}${capped ? '+' : ''}`}
     </Text>
-    <Button variant="ghost" size="icon-sm" type="button" onClick={() => onStep(false)} disabled={total === 0} title="Previous match" aria-label="Previous match">
+    <Button variant="ghost" size="icon-sm" type="button" onClick={() => onStep(false)} disabled={!total} title="Previous match" aria-label="Previous match">
       <ArrowLeftIcon />
     </Button>
-    <Button variant="ghost" size="icon-sm" type="button" onClick={() => onStep(true)} disabled={total === 0} title="Next match" aria-label="Next match">
+    <Button variant="ghost" size="icon-sm" type="button" onClick={() => onStep(true)} disabled={!total} title="Next match" aria-label="Next match">
       <ArrowRightIcon />
     </Button>
     <Button variant="ghost" size="icon-sm" type="button" onClick={onClose} title="Close find" aria-label="Close find">

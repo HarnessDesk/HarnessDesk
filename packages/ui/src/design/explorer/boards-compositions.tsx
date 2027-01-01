@@ -27,7 +27,7 @@ import { AgentCatalogueBoard } from '../../preview/frames-agent-catalogue'
 import { BoardCardExample } from './board-card-example'
 import { TeamOverviewBoard } from '../../preview/frames-team-overview'
 import { TeamBarBoard } from '../../preview/frames-team-frame'
-import { MainDestination, DestinationBody, Page, TopBar, TopBarToolButton } from '..'
+import { BarPlacesProvider, BarViews, MainDestination, DestinationBody, Page, SplitBody, SplitHead, SplitNames, SplitState, SplitWho, TopBar, TopBarToolButton, type BarPlaces } from '..'
 import { FlowHostFacts, FlowHostPreview, FlowConsentFacts, FlowOutputFacts, FlowExample, FlowCard, FlowCardGrid, SelectedFlow, FlowCanvas, FlowCanvasToolbar, FlowCanvasWorkspace, FlowCanvasSurface, FlowCanvasContent } from '..'
 import { GlobeIcon, SquareMenuIcon, FilePlusIcon, PencilIcon, StopIcon, ExpandIcon, ResetIcon } from '../../components/Icons'
 
@@ -264,7 +264,7 @@ import { Specimen } from './specimen'
 import styles from './explorer.module.css'
 import { PlanCard } from '../patterns/PlanCard'
 import { UsageMeterRow } from '../patterns/UsageMeterRow'
-import { ComparisonNotice } from '../patterns/ComparisonNotice'
+import { ComposerStrip, StripRow, StripRows } from '../patterns/ComposerStrip'
 import { DecisionCard } from '../patterns/DecisionCard'
 import { ComparisonDecision } from '../patterns/ComparisonDecision'
 import { ComparisonSummary } from '../patterns/ComparisonSummary'
@@ -3078,14 +3078,16 @@ const ComparisonDecisionBoard = () => <Specimen measure="wide" caption="Recorded
     {COMPARISONDECISION_CATALOG_STATES.map(state => <div key={state} data-catalog-state={state} data-catalog-case={state}>
       <ComparisonDecision title="The judge picked A" reason="“A keeps the retry inside the client.”" primaryLabel="Merge A into main"
         primaryRefusal={state === 'disabled' ? 'This Run has no pending person merge step.' : undefined}
-        onPrimary={() => {}} onCompare={() => {}} keepLabel="Keep B instead" onKeep={() => {}} />
+        onPrimary={() => {}} compare={[{ label: 'A with B', run: () => {} }]} keep={[{ label: 'Keep B', run: () => {} }]} />
     </div>)}
     <ComparisonDecision title="Accept the picked answer" reason="Attempt A made no changes." primaryLabel="Accept" onPrimary={() => {}} />
     {COMPARISONDECISION_CATALOG_VARIANTS.map(variant => <div key={variant} data-catalog-variant={variant}>
       {COMPARISONDECISION_CATALOG_SIZES.map(size => <div key={size} data-catalog-size={size} data-catalog-case="person-pick">
-        <ComparisonDecision title="You picked B" reason="Judge picked A: “A keeps the retry inside the client.”" primaryLabel="Merge B into main" onPrimary={() => {}} onCompare={() => {}} keepLabel="Keep A instead" onKeep={() => {}} />
+        <ComparisonDecision title="You picked B" reason="Judge picked A: “A keeps the retry inside the client.”" primaryLabel="Merge B into main" onPrimary={() => {}} compare={[{ label: 'B with A', run: () => {} }]} keep={[{ label: 'Keep A', run: () => {} }]} />
       </div>)}
     </div>)}
+    <ComparisonDecision title="The judge picked A" primaryLabel="Merge A into main" onPrimary={() => {}}
+      compare={['B', 'C', 'D'].map(one => ({ label: `A with ${one}`, refusal: one === 'D' ? 'D has no recorded commit.' : undefined, run: () => {} }))} keep={['B', 'C'].map(one => ({ label: `Keep ${one}`, run: () => {} }))} />
   </div>
 </Specimen>
 const COMPARISONSUMMARY_CATALOG_VARIANTS = ['default'] as const
@@ -3102,35 +3104,22 @@ const ComparisonSummaryBoard = () => <Specimen measure="wide" caption="Confirmed
   </div>)}
 </Specimen>
 
-const COMPARISONNOTICE_CATALOG_VARIANTS = ['default'] as const
-const COMPARISONNOTICE_CATALOG_SIZES = ['default'] as const
-const COMPARISONNOTICE_CATALOG_STATES = ['default', 'needs-you', 'empty'] as const
-const ComparisonNoticeBoard = () => {
-  const [dismissed, setDismissed] = useState(false)
-  return <>
-    <Specimen measure="wide" caption="Picked, waiting for a person, long recorded text and an empty shelf">
-      <div className="grid gap-4">
-        {COMPARISONNOTICE_CATALOG_STATES.map(state => <div key={state} data-catalog-state={state} data-catalog-case={state === 'default' ? 'picked' : state === 'needs-you' ? 'waiting' : 'empty'}>
-          <Text role="meta">{state === 'default' ? 'Recorded pick — dismiss to inspect the reserved space' : state === 'needs-you' ? 'Waiting for a person' : 'No verdict — space reserved'}</Text>
-          <ComparisonNotice
-            data-catalog-variant={state === 'default' ? COMPARISONNOTICE_CATALOG_VARIANTS[0] : undefined}
-            data-catalog-size={state === 'default' ? COMPARISONNOTICE_CATALOG_SIZES[0] : undefined}
-            title={state === 'empty' || (state === 'default' && dismissed) ? undefined : state === 'needs-you' ? 'Judge is waiting for your pick' : 'Attempt A picked by Judge'}
-            reason={state === 'default' ? 'The attempt keeps the retry bounded and preserves the original error.' : undefined}
-            waiting={state === 'needs-you'}
-            action={state === 'empty' ? undefined : { label: state === 'needs-you' ? 'Pick an attempt…' : 'Merge the picked change', onSelect: () => undefined }}
-            onDismiss={state === 'default' ? () => setDismissed(true) : undefined}
-          />
-        </div>)}
-        <div data-catalog-state="default" data-catalog-case="long-reason">
-          <Text role="meta">Long recorded text — scrolls whole inside the shelf</Text>
-          <ComparisonNotice title="Attempt A picked by Judge" reason={'The selected attempt preserves the original error and keeps every retry within the recorded limit, '.repeat(16) + 'so the next step can continue.'} />
-        </div>
-        <Button variant="ghost" size="sm" disabled={!dismissed} onClick={() => setDismissed(false)}>Restore verdict</Button>
-      </div>
-    </Specimen>
-    <Rule>The shelf keeps its space before a pick and after dismissal. Recorded text scrolls inside it; the next action remains visible while it needs an answer.</Rule>
-  </>
+const COMPOSERSTRIP_CATALOG_VARIANTS = ['default'] as const
+const COMPOSERSTRIP_CATALOG_SIZES = ['default'] as const
+const COMPOSERSTRIP_CATALOG_STATES = ['default', 'needs-you', 'long-title', 'expanded'] as const
+const ComposerStripBoard = () => {
+  const [open, setOpen] = useState(true)
+  return <Specimen measure="wide" caption="One shell, one line or more">
+  <div className="grid gap-2" data-catalog-variants={COMPOSERSTRIP_CATALOG_VARIANTS.join(' ')} data-catalog-sizes={COMPOSERSTRIP_CATALOG_SIZES.join(' ')} data-catalog-states={COMPOSERSTRIP_CATALOG_STATES.join(' ')}>
+    <ComposerStrip mark={<Spinner size="sm" aria-hidden />} name="2 running" words="pnpm test --filter server"
+      fold={{ open, show: 'Show the 2 running commands', hide: 'Hide the running commands', onToggle: () => setOpen(was => !was) }}
+      rows={<StripRows label="Running in this turn"><StripRow name="pnpm test --filter server"><Text role="muted" ink="muted" numeric>1m 12s</Text></StripRow><StripRow name="pnpm typecheck"><Text role="muted" ink="muted" numeric>42s</Text></StripRow></StripRows>}>
+      <Text role="muted" ink="muted" numeric>1m 12s</Text></ComposerStrip>
+    <ComposerStrip mark={<Dot tone="warning" />} name="Your pick is next"><Button variant="secondary" size="xs">Pick an attempt…</Button></ComposerStrip>
+    <ComposerStrip name="Goal" words="Retry the checkout call on a 502, keep the original error for the person who reads it, and leave every other status alone until the budget is spent" />
+    <ComposerStrip whole name="Message not sent." words="The agent is signed out, so nothing was sent and your words are still in the box. Sign in again, then press Send." ><Button variant="secondary" size="xs">Sign in</Button></ComposerStrip>
+  </div>
+</Specimen>
 }
 
 const TOPBAR_CATALOG_VARIANTS = ['light', 'dark'] as const
@@ -3179,6 +3168,48 @@ export const TopBarBoard = () => {
     <TopBar place="Teams" more={close => <MenuItem icon={<ResetIcon />} label="Refresh Teams" onSelect={close} />} />
     <Page width="wide"><PageOptions action={{ label: 'New Team', icon: <PlusIcon />, disabled: 'Open a project folder first.', run: () => {} }} /></Page>
   </section>)}</div>
+}
+
+const BARPLACES_CATALOG_VARIANTS = ['default'] as const
+const BARPLACES_CATALOG_SIZES = ['default'] as const
+const BARPLACES_CATALOG_STATES = ['default', 'selected', 'folded-state', 'long-title'] as const
+/** One page under its own bar, at one width: the page fills the bar's places and draws no head of its own. */
+const HeadedPage = ({ width, title }: { readonly width: number; readonly title: string }) => {
+  const [places, setPlaces] = useState<BarPlaces | null>(null)
+  const [view, setView] = useState('overview'), [words, setWords] = useState('')
+  return <section style={{ width, maxWidth: '100%' }}>
+    <TopBar place={null} places={setPlaces} tools={<TopBarToolButton aria-label="Files" title="Files"><FolderIcon /></TopBarToolButton>}
+      compact={{ more: close => <MenuItem icon={<FolderIcon />} label="Files" onSelect={close} /> }} more={close => <MenuItem icon={<ResetIcon />} label="Refresh" onSelect={close} />} />
+    <BarPlacesProvider value={places}><Page width="wide">
+      <PageOptions title={title} about="What this page is for" search={{ label: 'Search', value: words, change: setWords }}
+        choices={[{ id: 'project', label: 'Project', value: '', mode: 'menu', items: [{ value: '', label: 'All projects' }], change: () => {} }]}
+        action={{ label: 'New item', icon: <PlusIcon />, run: () => {} }} />
+      <BarViews label={`Views at ${width}`} value={view} onChange={setView}
+        items={[{ value: 'overview', label: 'Overview' }, { value: 'items', label: 'Items', count: 12 }, { value: 'chat', label: 'Chat', waiting: true }]} />
+      <Text role="prose">The page starts here, 16 under the bar, and its name stands over this word.</Text>
+    </Page></BarPlacesProvider>
+  </section>
+}
+export const BarPlacesBoard = () => <div data-catalog-variants={BARPLACES_CATALOG_VARIANTS.join(' ')} data-catalog-sizes={BARPLACES_CATALOG_SIZES.join(' ')} data-catalog-states={BARPLACES_CATALOG_STATES.join(' ')}>
+  {[1180, 720, 420].map(width => <HeadedPage key={width} width={width} title={width === 420 ? 'Checkout retry · 長いチーム名' : 'Library'} />)}
+</div>
+
+const SPLIT_CATALOG_VARIANTS = ['default'] as const
+const SPLIT_CATALOG_SIZES = ['default'] as const
+const SPLIT_CATALOG_STATES = ['default', 'selected', 'needs-you', 'long-title'] as const
+export const SplitBoard = () => {
+  const face = <IconTile size="sm" shape="face" tint="violet"><AgentIcon /></IconTile>
+  const doors = <><Button variant="ghost" size="icon-sm" aria-label="Show the browser"><GlobeIcon /></Button><Button variant="ghost" size="icon-sm" aria-label="Actions"><MoreIcon /></Button></>
+  return <div data-catalog-variants={SPLIT_CATALOG_VARIANTS.join(' ')} data-catalog-sizes={SPLIT_CATALOG_SIZES.join(' ')} data-catalog-states={SPLIT_CATALOG_STATES.join(' ')}>
+    {[true, false].map(active => <section key={String(active)} style={{ width: 460, maxWidth: '100%' }}>
+      <SplitHead letter={active ? 'A' : 'B'} active={active} doors={doors} facts={<><SplitState tone={active ? 'success' : 'warning'} pulse={active}>{active ? 'Working' : 'Waiting'}</SplitState>{active && <Chip size="sm" tone="success">Picked</Chip>}</>}
+        who={<SplitWho face={face} name={active ? 'Assistant A' : 'Implementer with a very long name that gives way'} title="Assistant" model="Model A" />} />
+      <SplitBody mode="conversation" clears={false}><Text role="prose">Its words start under its name.</Text></SplitBody>
+    </section>)}
+    <section style={{ width: 420, maxWidth: '100%' }}>
+      <SplitNames shown="a" facts={<SplitState tone="success" pulse>Working</SplitState>} doors={doors}><Tabs value="a"><TabsList aria-label="Chats" data-look="quiet"><TabsTrigger value="a">Assistant A</TabsTrigger><TabsTrigger value="b">Assistant B</TabsTrigger></TabsList></Tabs></SplitNames>
+    </section>
+  </div>
 }
 
 const FIXEDSHELL_CATALOG_VARIANTS = ['light', 'dark'] as const
@@ -3413,7 +3444,9 @@ export const COMPOSITION_BOARDS: BoardSpec[] = [
   { id: 'decision-card', title: 'Decision card', about: 'The question, its evidence and the next action.', render: DecisionCardBoard },
   { id: 'comparison-decision', title:'Comparison decision', about:'A recommendation and the person decision above the composer.', render:ComparisonDecisionBoard },
   { id: 'comparison-summary', title:'Comparison summary', about:'The merged receipt in the same Side by side body.', render:ComparisonSummaryBoard },
-  { id: 'comparison-notice', title: 'Comparison notice', about: 'The real comparison shelf, with a recorded pick, a waiting person and text that scrolls without moving the tiles.', render: ComparisonNoticeBoard },
+  { id: 'bar-places', title: 'A page’s head', about: 'One page under its bar at three widths: name, views, search, choice and act, and what a narrow bar gives back to the page.', render: BarPlacesBoard },
+  { id: 'split', title: 'Chats side by side', about: 'The low heads of several chats, and the names as the head where only one fits.', render: SplitBoard },
+  { id: 'composer-strip', title: 'Over the message box', about: 'The one shell of what stands over the box: a line that is cut and whole on hover, or a sentence that is never cut.', render: ComposerStripBoard },
   { id: 'header-status', title: 'Header status group', about: 'One chip ground, neutral at rest. Hover or focus names every reading; only a condition needing attention takes a tone.', render: HeaderStatusBoard },
   { id: 'library', title: 'Library', about: 'Skills cards and the MCP server list: state, runtime reach, wrapping descriptions and the Matrix switch.', render: LibraryBoard },
   {

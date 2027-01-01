@@ -587,11 +587,17 @@ test('a newer usage event during a silent advanced read is not cleared', async t
     if (!injected) { injected = true; next.emit({ type: 'usage/updated', sessionId: sid, usage: fresh }) }
     return result
   })
-  await assert.rejects(cold.call('session/read', { runtime: next.info.id, sessionId: sid }), /protected|verified/i)
+  // The desk's own save overtook the read: it is answered with both, and its older figures take nothing back.
+  const read = await cold.call('session/read', { runtime: next.info.id, sessionId: sid })
   assert.equal(injected, true)
+  assert.deepEqual(read.usage, fresh)
+  assert.deepEqual(read.turns[0]!.items.map(item => item.id), ['u', 'a', 'a2'])
   assert.deepEqual(cold.registry.get(next.info.id, sid)?.session.usage, fresh, 'the later event retains ownership')
   const db = new TranscriptDatabase(join(dir, 'sessions.sqlite'))
-  try { assert.deepEqual(db.read(next.info.id, sid)!.usage, fresh, 'the later event reaches durable storage') } finally { db.close() }
+  try {
+    assert.deepEqual(db.read(next.info.id, sid)!.usage, fresh, 'the later event reaches durable storage')
+    assert.deepEqual(db.read(next.info.id, sid)!.turns[0]!.items.map(item => item.id), ['u', 'a', 'a2'], 'and so does the later answer')
+  } finally { db.close() }
 })
 
 test('a revoked reopen cannot publish a late adapter transcript after owner death', async t => {

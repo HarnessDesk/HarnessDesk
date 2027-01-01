@@ -18,7 +18,8 @@ for (const width of [1440, 1100]) {
     await expect(page.locator('[data-frame-region="bottom"]')).toBeHidden()
     await expect(right.locator('[data-work-pane-header]')).toHaveCount(1)
     await expect(page.locator('[data-frame-region="rail"]')).toBeHidden()
-    await expect(page.getByRole('button', { name: 'Toggle rail', exact: true })).toHaveAttribute('aria-pressed', 'false')
+    // Beside this pane a 1100 window's bar is narrow, and its tools, this one too, are in More.
+    await expect(page.locator('[data-slot="top-bar"] [data-work-rail-toggle]')).toHaveAttribute('aria-pressed', 'false')
     const panel = (await right.boundingBox())!
     const reading = (await main.boundingBox())!
     const top = (await page.locator('[data-frame-region="top"]').boundingBox())!

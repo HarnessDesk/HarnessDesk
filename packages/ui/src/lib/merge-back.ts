@@ -1,4 +1,4 @@
-import type { WorktreeMergeBack, WorktreeMergeSeen, WorktreeMergeState } from '@harnessdesk/protocol'
+import type { WorktreeMergeAsked, WorktreeMergeBack, WorktreeMergeSeen, WorktreeMergeState } from '@harnessdesk/protocol'
 
 import { sanitizeText } from './sanitize'
 
@@ -20,12 +20,16 @@ import { sanitizeText } from './sanitize'
  * - a merge stopped on conflicts in the worktree: the agent resolves them,
  *   the person does, or the merge is aborted;
  * - merged: done, push, or remove the worktree.
+ *
+ * No merge is offered that cannot be read first (`MergeBackSight`): while the
+ * commits are being read the button waits, and where they cannot be read the
+ * notice says so and has none.
  */
 
-export type MergeBackChoiceId = 'look' | 'commit' | 'review' | 'later' | 'merge' | 'bring' | 'agent' | 'self' | 'abort' | 'push' | 'remove' | 'done' | 'show' | 'archive'
+export type MergeBackChoiceId = 'look' | 'see' | 'history' | 'commit' | 'review' | 'later' | 'merge' | 'bring' | 'agent' | 'self' | 'abort' | 'push' | 'remove' | 'done' | 'show' | 'archive' | 'calloff' | 'again'
 
 export interface MergeBackView {
-  readonly kind: 'moved' | 'uncommitted' | 'ready' | 'hooks' | 'conflicts' | 'merged' | 'pending' | 'project-gone'
+  readonly kind: 'moved' | 'uncommitted' | 'ready' | 'hooks' | 'conflicts' | 'merged' | 'pending' | 'called-off' | 'stopped' | 'project-gone' | 'folder-gone' | 'unread'
   readonly tone: 'neutral' | 'warning' | 'success'
   readonly message: string
   readonly detail?: string
@@ -33,8 +37,15 @@ export interface MergeBackView {
   readonly files?: readonly string[]
   /** The commit's message as proposed; the person may change it. */
   readonly commitMessage?: string
-  readonly choices: readonly { readonly id: MergeBackChoiceId; readonly label: string; readonly primary?: boolean; readonly title?: string; readonly opens?: boolean }[]
+  readonly choices: readonly { readonly id: MergeBackChoiceId; readonly label: string; readonly primary?: boolean; readonly title?: string; readonly opens?: boolean; readonly disabled?: boolean }[]
 }
+
+/**
+ * Whether the person can open what a merge would take before it is taken: its
+ * commits are `shown` in Changes, still being `reading`, or cannot be read
+ * (`commits`); or the worktree itself did not answer (`folder`).
+ */
+export type MergeBackSight = 'shown' | 'reading' | 'commits' | 'folder'
 
 const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`
 
@@ -87,8 +98,9 @@ export interface MergeBackBranches {
  * the conversation is called, `path` where its worktree is. On another branch
  * than the one it was last read for, it first says so (`branches`). Without its
  * project there is nothing to merge into, and that is what it says instead.
+ * `sight` is whether its commits can be opened; it says nothing of work with none.
  */
-export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<WorktreeMergeBack, { kind: 'merged' }> | null, name = '', path = '', { own, read }: MergeBackBranches = { own: null, read: null }): MergeBackView | null => {
+export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<WorktreeMergeBack, { kind: 'merged' }> | null, name = '', path = '', { own, read }: MergeBackBranches = { own: null, read: null }, sight: MergeBackSight = 'shown'): MergeBackView | null => {
   if (state.projectGone) {
     return {
       kind: 'project-gone',
@@ -116,6 +128,8 @@ export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<Worktr
       ],
     }
   }
+  // One line: what helps is on the note that takes the message box's place once the agent has been asked.
+  if (state.folderGone) return { kind: 'folder-gone', tone: 'neutral', message: "This chat's folder is gone, so its changes cannot be shown or merged here.", choices: [{ id: 'later', label: 'Not now' }] }
   const base = state.base
   if (!base || !state.branch || base === state.branch) return null
   const reuse = 'To use this worktree in a new conversation, choose it under Continue earlier work in the Work in menu.'
@@ -126,6 +140,16 @@ export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<Worktr
   // The press merges the whole branch, so what is committed there already is said as well.
   const along = state.ahead > 0 ? `, and ${plural(state.ahead, 'commit')}${on} ${state.ahead === 1 ? 'goes' : 'go'} in with ${state.uncommitted.length > 1 ? 'them' : 'it'}${named}` : ''
   const waiting = `${plural(state.ahead, 'commit')}${on} ${state.ahead === 1 ? 'is' : 'are'} not in ${base} yet`
+  // What it last said may be of a folder that is not there any more: nothing of it can be opened, so nothing is offered.
+  if (sight === 'folder' && (pending || state.ahead > 0)) {
+    return {
+      kind: 'unread',
+      tone: 'warning',
+      message: "This chat's folder could not be read, so its changes cannot be merged here.",
+      detail: `It was at ${path}. The merge is offered again once the changes can be shown.`,
+      choices: [{ id: 'later', label: 'Not now' }],
+    }
+  }
   // Its commits were made for something else, and the person read the notice for another branch: they look before they press.
   if (read !== null && state.branch !== read && (pending || state.ahead > 0)) {
     return {
@@ -139,6 +163,9 @@ export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<Worktr
       ],
     }
   }
+  const unread = state.ahead > 0 && sight === 'commits'
+  // Nobody presses for commits that are not there to open yet. It is a moment, so the button keeps its place.
+  const wait = state.ahead > 0 && sight === 'reading' ? { disabled: true, title: 'Reading the changes first' } : {}
   if (state.merging && state.conflicts.length > 0) {
     return {
       kind: 'conflicts',
@@ -147,10 +174,12 @@ export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<Worktr
       message: state.conflicts.length === 1
         ? `The merge into ${base} stopped: ${someFiles(state.conflicts)} conflicts.`
         : `The merge into ${base} stopped: ${state.conflicts.length} files conflict.`,
-      ...(state.conflicts.length > 1 ? { detail: someFiles(state.conflicts) } : {}),
+      // Handing it to the agent asks for the merge as well, and that is of the commits on this branch too.
+      ...(state.conflicts.length > 1 || unread ? { detail: [...(state.conflicts.length > 1 ? [someFiles(state.conflicts)] : []),
+        ...(unread ? [`What this branch changes could not be read, so its merge into ${base} cannot be asked for ahead.`] : [])].join('. ') } : {}),
       choices: [
-        { id: 'agent', label: 'Let the agent resolve it', primary: true },
-        { id: 'self', label: 'Resolve myself', opens: true },
+        ...(unread ? [] : [{ id: 'agent' as const, label: 'Let the agent resolve it', primary: true, ...wait }]),
+        { id: 'self', label: 'Resolve myself', opens: true, ...(unread ? { primary: true } : {}) },
         { id: 'abort', label: 'Abort merge' },
       ],
     }
@@ -167,6 +196,18 @@ export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<Worktr
       ],
     }
   }
+  if (unread) {
+    return {
+      kind: 'unread',
+      tone: 'warning',
+      message: `${waiting}.`,
+      detail: `What ${state.ahead === 1 ? 'it changes' : 'they change'} could not be read, so no merge is offered here. History lists the commits one by one.`,
+      choices: [
+        { id: 'history', label: 'Open History', primary: true, opens: true },
+        state.merging ? { id: 'abort', label: 'Abort merge' } : { id: 'later', label: 'Not now' },
+      ],
+    }
+  }
   if (pending) {
     // A merge whose conflicts are resolved but not yet committed is the same
     // question — commit, then merge — with a way back out of the merge.
@@ -178,7 +219,7 @@ export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<Worktr
       detail: `${state.merging ? `Conflicts resolved, ${count}` : count}${listed ? along : ', too many to name here'}.${listed && without ? ` ${without}` : ''}`,
       ...(listed ? { files, commitMessage: state.mergeMessage?.split('\n')[0] || commitSubject(name, files) } : {}),
       choices: [
-        ...(listed ? [{ id: 'commit' as const, label: `Commit and merge to ${base}`, primary: true }] : []),
+        ...(listed ? [{ id: 'commit' as const, label: `Commit and merge to ${base}`, primary: true, ...wait }] : []),
         { id: 'review', label: 'Review first', opens: true, ...(listed ? {} : { primary: true }), title: 'Open the Changes panel to read every uncommitted file before anything is committed' },
         state.merging ? { id: 'abort', label: 'Abort merge' } : { id: 'later', label: 'Not now' },
       ],
@@ -192,7 +233,8 @@ export const mergeBackView = (state: WorktreeMergeState, merged?: Extract<Worktr
     message: `${waiting}.`,
     detail: `${named ? `${named.slice(2)}. ` : ''}${state.behind > 0 ? `${base} has ${plural(state.behind, 'new commit')} since this branch started. ` : ''}${reuse}`,
     choices: [
-      { id: 'merge', label: `Merge into ${base}`, primary: true, title: `Brings ${state.branch} into ${base}, so new sessions in this project start with this work` },
+      { id: 'merge', label: `Merge into ${base}`, primary: true, title: `Brings ${state.branch} into ${base}, so new sessions in this project start with this work`, ...wait },
+      { id: 'see', label: 'See changes', opens: true, title: 'Open everything this merge would bring, in Changes' },
       ...(state.behind > 0 ? [{ id: 'bring' as const, label: `Bring ${base} in first` }] : []),
       { id: 'later', label: 'Not now' },
     ],
@@ -221,7 +263,7 @@ export const mergeBackMergingView = (base: string): MergeBackView => ({
 
 /**
  * The one thing the notice says while an answer it handed the agent is under
- * way — the conflicts — and the merge armed behind it. The read
+ * way — the conflicts — and the merge the host makes behind it. The read
  * from before that turn is out of date by then, so its offer is not shown
  * again beside a commit already made (M21).
  */
@@ -230,8 +272,33 @@ export const mergeBackPendingView = (base: string, outlasting = false): MergeBac
   tone: 'neutral',
   // The turn may be over with something it started still running; the merge waits for that too.
   message: outlasting ? `Merging into ${base} when the running work ends.` : `Merging into ${base} when this turn ends.`,
-  choices: [],
+  // The way back out, for as long as it waits.
+  choices: [{ id: 'calloff', label: "Don't merge" }],
 })
+
+/**
+ * Where the waiting line stood: the merge asked for will not be made, and why. While its work is `on` it can be asked for
+ * again, but not once that was stopped. With its work over this stands only until the worktree has answered.
+ */
+export const mergeBackCalledOffView = (asked: WorktreeMergeAsked): MergeBackView => ({
+  kind: 'called-off',
+  // What the person did is no trouble. What stopped by itself needs them.
+  tone: asked.phase === 'off' ? 'neutral' : 'warning',
+  message: sanitizeText(asked.reason ?? `Not merged into ${asked.base}.`),
+  choices: asked.work === 'on' ? [{ id: 'again', label: 'Merge when this turn ends', primary: true }] : [],
+})
+
+/**
+ * A merge the host could not make, or that the person called off, where what the worktree holds now asks nothing by itself (`mergeBackView` is null):
+ * the work is in the base by now, or there is nothing to merge from or into. It still waits to be read, so it is said
+ * and can be put away. `state` is null when the worktree could not be read.
+ */
+export const mergeBackStoppedView = (asked: WorktreeMergeAsked, state: WorktreeMergeState | null): MergeBackView => {
+  if (state?.base && state.branch && state.base !== state.branch && state.ahead === 0) {
+    return { kind: 'merged', tone: 'success', message: `${state.base} already has this work.`, choices: [{ id: 'done', label: 'Done', primary: true }] }
+  }
+  return { kind: 'stopped', tone: 'warning', message: sanitizeText(asked.reason ?? `Not merged into ${asked.base}.`), choices: [{ id: 'later', label: 'Not now' }] }
+}
 
 /**
  * What a press on the notice goes with: the work it was read for, so nothing that came since goes in unseen. With
@@ -243,7 +310,7 @@ export const mergeBackShown = (state: WorktreeMergeState): WorktreeMergeSeen => 
 
 /** The state a dismissal is held against: new work shows the notice again. */
 export const mergeBackMark = (state: WorktreeMergeState): string =>
-  [state.branch, state.ahead, state.uncommitted.join('\0'), state.merging, state.conflicts.join('\0'), ...(state.projectGone ? [state.projectGone] : [])].join('|')
+  [state.branch, state.ahead, state.uncommitted.join('\0'), state.merging, state.conflicts.join('\0'), ...(state.projectGone ? [state.projectGone] : []), ...(state.folderGone ? ['gone'] : [])].join('|')
 
 /** What the agent was asked for the commit before the desk made it itself. Sent no more; conversations from then have it (`app-actions.ts`). */
 export const commitPrompt = (base: string): string =>

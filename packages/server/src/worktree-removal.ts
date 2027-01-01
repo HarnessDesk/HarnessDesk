@@ -33,8 +33,8 @@ import { assertNoOtherDisk } from './worktree-mounts.js'
  * (`WorktreeAsideError`, `setAsideOf`), until it can go back.
  *
  * Some removals are one half of something else: the main checkout takes the
- * worktree's branch (`First`). That half can fail, so it comes while the folder
- * still has its first name and all that is in it.
+ * worktree's branch, or the Trash takes a test report (`First`). That half can
+ * fail, so it comes while the folder still has its first name and all that is in it.
  */
 
 const run = promisify(execFile)
@@ -65,7 +65,7 @@ export class WorktreeAsideError extends Error {
   /** The window offers to open the folder with it. */
   readonly wireCode = 'worktreeAside'
   constructor(readonly path: string, readonly folder: string, why: unknown, before = '') {
-    super(`${before && `${before} `}The folder could not be put back at ${path}: ${why instanceof Error ? why.message : String(why)} All its files are in ${folder}.`)
+    super(`${before && `${before} `}The folder could not be put back at ${path}: ${why instanceof Error ? why.message : String(why)} Its files are in ${folder}.`)
   }
 }
 
@@ -79,14 +79,14 @@ const isWhole = async (entry: string): Promise<boolean> =>
   (await Promise.all(['gitdir', 'HEAD', 'commondir'].map(name => present(join(entry, name))))).every(Boolean)
 
 /**
- * What has to succeed before the worktree may go, and needs its branch free:
+ * What has to succeed before the worktree may go. With `branch` it needs that free:
  * Git has a branch checked out in one place only. While `work` runs the
  * worktree is on the same commit and no branch. Where it throws, or anything
  * after it, the folder goes back whole and gets its branch again, unless that
  * is checked out elsewhere by then. So it does after a start, when the desk
  * ended in the middle (`settleUnjudged`).
  */
-export interface First { readonly branch: string; readonly work: (moved: Checkout) => Promise<void> }
+export interface First { readonly branch?: string; readonly work: (moved: Checkout) => Promise<void> }
 
 /** The branch a worktree gave up for that, in its entry until it is settled whose it is. */
 const LENT = 'harnessdesk-branch'
@@ -193,7 +193,7 @@ const removePrepared = async ({ path, entry, command, locked, look, ready, first
       await look(moved)
       ready?.()
       if (first) {
-        await lendBranch(moved, first.branch)
+        if (first.branch !== undefined) await lendBranch(moved, first.branch)
         await first.work(moved)
         ready?.()
       }

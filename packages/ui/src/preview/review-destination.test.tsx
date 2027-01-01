@@ -38,8 +38,8 @@ it('history hydration preserves the navigation fixture’s current retained tran
 })
 it('working, staged and filtered reviews retain their exact file counts and paths', async () => {
   await mount('tree')
-  expect(container.textContent).toContain('2 files · +3 −1')
-  expect(container.querySelectorAll('[data-review-file]')).toHaveLength(2)
+  expect(container.textContent).toContain('3 files · +4 −1')
+  expect(container.querySelectorAll('[data-review-file]')).toHaveLength(3)
   const field = container.querySelector<HTMLInputElement>('[aria-label="Filter files"]')!
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'src/a')

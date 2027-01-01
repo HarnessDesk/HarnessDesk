@@ -1,0 +1,2 @@
+# Each change appends its own section to the decisions, so a merge keeps both sides.
+docs/decisions.md merge=union

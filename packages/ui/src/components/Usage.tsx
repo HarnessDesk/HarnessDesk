@@ -276,12 +276,12 @@ export const DashboardPage = ({ view, scope, onView, onScope, onSignIn, onOpenPl
   // Every range, measure and chart choice here opens an in-page menu: a native popup is drawn outside the page,
   // where a view of the desk never shows it (`PageOptionsMenus`).
   return <HostTimeProvider interval={hostTime}><PageOptionsMenus><Page width="wide">
-    <PageOptions title="Dashboard" choices={[{ id: 'scope', label: 'Scope the dashboard to one runtime', mode: 'menu',
+    <PageOptions title="Dashboard" about={HISTORY_SCOPE} choices={[{ id: 'scope', label: 'Scope the dashboard to one runtime', mode: 'menu',
       value: scope ?? '', items: scopeItems, change: value => onScope(value ? value as RuntimeId : null) }]}
       read={readNote}
       action={{ label: refreshing ? 'Refreshing…' : 'Refresh', quiet: true, disabled: refreshing, run: () => void refresh() }} />
     <DashboardBar view={view} attention={lowCount} changeView={onView} />
-    <PageExplanation>{blurb ? `${HISTORY_SCOPE} ${blurb}` : HISTORY_SCOPE}</PageExplanation>
+    {(blurb || newest && ageOf(newest.fetchedAt) === null) && <PageExplanation>{[newest && ageOf(newest.fetchedAt) === null && 'When these figures were read could not be verified.', blurb].filter(Boolean).join(' ')}</PageExplanation>}
     <NoticeStripOutlet host={active} area="main" placement="page" />
           {view === 'overview' && (
             <OverviewView

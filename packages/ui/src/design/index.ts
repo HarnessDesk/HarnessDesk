@@ -74,6 +74,7 @@ export {
   SectionHead,
   Rows,
   Row,
+  CheckRow,
   RowAction,
   RowButton,
   RowChoice,
@@ -162,7 +163,7 @@ export {
 
 export { ConfirmDialog } from './patterns/ConfirmDialog'
 export { ConversationEmptyState, ConversationEmptyAside, ConversationEmptySection } from './patterns/ConversationEmptyState'
-export { CodeBlock, type CodeBlockProps } from './patterns/CodeBlock'
+export { CodeBlock, exitLine, type CodeBlockProps } from './patterns/CodeBlock'
 // Only for their stylesheets, which stand here: where two rules are as strong as each other the later one wins.
 import './ui/flow-step'
 import '../components/TurnTail'
@@ -195,7 +196,7 @@ export {
   TurnWorkLive,
   type TurnWorkState,
 } from './patterns/TurnWork'
-export { PaneColumn, PaneTabsRow, ReadingMeasure, useComposerHeightVar, type PaneColumnProps, type PaneColumnInset } from './patterns/PaneColumn'
+export { PaneColumn, ReadingMeasure, useComposerHeightVar, type PaneColumnProps, type PaneColumnInset } from './patterns/PaneColumn'
 export { ComposerFact, ComposerTrack, type ComposerTrackName } from './patterns/ComposerTrack'
 export {
   ApprovalChoiceHint,
@@ -230,6 +231,9 @@ export {
 export {
   DISMISS_OVERLAYS,
   Popover,
+  PopoverColumn,
+  PopoverColumns,
+  PopoverColumnsFoot,
   dismissOverlays,
   PopoverGroupLabel,
   PopoverSurface,
@@ -272,16 +276,18 @@ export { UsageMeterRow } from './patterns/UsageMeterRow'
 export { FlowCanvas, FLOW_CANVAS_CARD_WIDTH, FLOW_CANVAS_RUN_CARD_HEIGHT, type FlowCanvasStep, type FlowCanvasNode, type FlowCanvasEdge, type FlowCanvasNodeChange, type FlowCanvasEdgeChange, type FlowCanvasNodeProps, type FlowCanvasProps } from './patterns/FlowCanvas'
 
 export { HeaderStatusGroup, HeaderStatusReading, useHeaderStatusGroup } from './patterns/HeaderStatusGroup'
-export { ComparisonNotice } from './patterns/ComparisonNotice'
+export { ComposerStrip, StripRow, StripRows } from './patterns/ComposerStrip'
 export { DecisionActionGroup, DecisionCard, DecisionCardContent } from './patterns/DecisionCard'
 export { hasStood, useAnswerPress } from './ui/answer-press'
-export { TYPING, backToWords, holdDigit, mayAnswer, startsWithDigit, types, unsent } from './ui/typed-words'
+export { TYPING, backToWords, composes, goesOn, holdDigit, mayAnswer, startsWithDigit, takeBack, types } from './ui/typed-words'
 export { ComparisonDecision } from './patterns/ComparisonDecision'
 export { ComparisonSummary } from './patterns/ComparisonSummary'
 
 export { MergeDialog, DiffRangeDialog } from './patterns/GitComparisonDialogs'
 
-export { TopBar, TopBarToolButton, type TopBarProps, type TopBarAction, type TopBarTab } from './patterns/TopBar'
+export { SplitBody, SplitHead, SplitNames, SplitState, SplitWho } from './patterns/Split'
+export { TopBar, TopBarToolButton, type TopBarProps, type TopBarAction } from './patterns/TopBar'
+export { ActInPage, BarAct, BarMark, BarPart, BarPlacesProvider, BarViews, ViewRow, useBarPlaces, type BarPlaces, type BarView } from './patterns/BarPlaces'
 
 export { ToolBody, ToolBodySections, ToolBodyControls, ToolBodyControlsName, ToolBodyPinnedFoot, ToolSection, ToolGroup, ToolProse, ToolEntries, ToolFold, ToolRow } from './patterns/ToolBody'
 export { ToolFooterProvider, ToolFooterScope, ToolFooterPublisher, ToolFooterOutlet, ToolFooterSuppressed, type ToolFoot } from './patterns/ToolFooter'
@@ -314,7 +320,7 @@ export { InboxMenu } from './patterns/InboxMenu'
 export { MainDestination, DestinationBody } from './patterns/MainDestination'
 
 export { PageControls, ShortcutKeys, PageExplanation, PreservedText, InlineQualifier, PageNotes, type PageChoice } from './patterns/PageControls'
-export { PageOptions, PageOptionsMenus, type PageOption } from './patterns/PageOptions'
+export { PageName, PageOptions, PageOptionsMenus, type PageOption } from './patterns/PageOptions'
 export { PictureChoices, AccentChoices, RingChoices } from './patterns/SettingsChoices'
 export { RadioGroup, RadioGroupItem } from './ui/radio-group'
 
@@ -334,7 +340,7 @@ export { CustomizeTabs, type CustomizeSection } from './patterns/CustomizeTabs'
 export { LeadContract } from './patterns/lead-contract'
 export { LeadPlanFlow } from './patterns/LeadPlanFlow'
 
-export { ConversationShell, ConversationThread, ConversationDock, ConversationComposerFrame, TranscriptAssistantMessage, scrollThreadToEnd, threadFollowsEnd } from './patterns/ConversationShell'
+export { ConversationShell, ConversationThread, ConversationDock, ConversationComposerFrame, TranscriptAssistantMessage, TurnBlock, TurnDivider, TurnFrame, TurnsWaiting, scrollThreadToEnd, threadFollowsEnd, type TurnRun } from './patterns/ConversationShell'
 export { LeadAvatar, LeadGreeting, LeadIdentity, LeadLineNote, LeadNameChoice, LeadSlot, LeadTurn } from './patterns/LeadAvatar'
 
 export { LeadAskOptions } from './patterns/LeadAskOptions'

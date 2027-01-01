@@ -31,7 +31,7 @@ You review a change somebody else wrote. …
 | `ceiling` | The most it may do — `read`, `edit`, `publish` or `merge`. A limit, never a grant: see *Held and asked* below. |
 | `permission` | The supported legacy spelling — `read`, `publish` or `merge`. Legacy `read` means `edit` on the ceiling ladder. Do not put both keys in one file. |
 | `answers` | The verdicts it may give. |
-| `produces` | What it leaves behind. |
+| `produces` | What it leaves behind. `review` makes it a member that reviews: a Team without a Flow gives it each commit to read. |
 | `skills` | The skills it expects, by name. Omitted or empty means the runtime's own defaults, never "none". |
 | `mcp` | The MCP servers it expects, by name. Same empty-means-default rule as `skills`. |
 | `runtime-servers` | Native configured server names, case-sensitive. Omitted keeps defaults; `[]` means none. A blank value is refused. |

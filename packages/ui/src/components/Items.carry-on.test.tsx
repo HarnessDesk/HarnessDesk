@@ -65,6 +65,9 @@ it('the old conversation links forward to the new one, and the new one back', ()
   const forward = { runtime: runtimeId('claude'), sessionId: sessionId('new-chat') }
   render({ ...base, phase: 'left', mode: 'handoff', to: { name: 'Claude Code', model: 'Opus' }, link: forward })
   expect(headline()).toBe('Continued in a new conversation with Claude Code · Opus')
+  // One line, with its one link on it; why it stopped is on hover, and in the conversation that goes on.
+  expect(marker()?.textContent).toBe('Continued in a new conversation with Claude Code · OpusOpen')
+  expect(marker()?.getAttribute('title')).toBe('Codex · work reached its usage limit · resets ' + formatReset(RESET) + '.')
   const open = [...container.querySelectorAll('button')].find(button => button.textContent === 'Open')!
   act(() => open.click())
   expect(openSession).toHaveBeenLastCalledWith('new-chat', { runtime: 'claude' })
@@ -81,6 +84,16 @@ it('a read-only transcript names the move but offers no link that would direct t
   render({ ...base, phase: 'left', link: { runtime: runtimeId('claude'), sessionId: sessionId('new-chat') } }, true)
   expect(headline()).toContain('Continued in a new conversation')
   expect(container.querySelector('button')).toBeNull()
+})
+
+it('the marker says what ran out', () => {
+  render({ ...base, phase: 'arrived', mode: 'handoff', resetsAt: undefined, limit: { budget: 'group' }, note: 'Not passed on: “shot.png”' })
+  expect(marker()?.textContent).toContain('Codex · work used up the budget its group shares. Not passed on: “shot.png”.')
+})
+
+it('an agent’s bare default is not a model’s name', () => {
+  render({ ...base, phase: 'arrived', mode: 'handoff', to: { name: 'Claude', model: 'default' } })
+  expect(headline()).toBe('Continued from Codex · work · Sol on Claude')
 })
 
 it('waiting, resumed and stopped say the account and the reset in plain words', () => {

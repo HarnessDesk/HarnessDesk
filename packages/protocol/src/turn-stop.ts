@@ -1,3 +1,4 @@
+import { endConnectionGaps } from './connection-gaps.js'
 import { deskContextContent, wrapContext } from './context-envelope.js'
 import type { AgentItem, UserContent } from './items.js'
 import type { Turn } from './session.js'
@@ -7,6 +8,18 @@ export const STOPPED_TURN_LINE = 'Stopped. Send a message to continue.'
 
 /** The line under a turn whose agent's program ended by itself, by the name the agent wears on screen. */
 export const agentClosedMessage = (name: string): string => `${name} closed unexpectedly. Send a message to continue.`
+
+/** What a turn reads when the agent's service refused its sign-in, by the name the agent wears on screen. */
+export const signedOutMessage = (name: string): string => `${name} is signed out.`
+
+/** The same refusal where the agent goes by a key the person set: nobody is signed out, and another key is the way on. */
+export const REJECTED_KEY_MESSAGE = 'The provider rejected the configured API key.'
+
+/**
+ * What a turn reads when the agent's service had too many requests at once. That is over in moments: it is
+ * not a usage limit, and no reason to change agents.
+ */
+export const tooManyRequestsMessage = (name: string): string => `${name} is getting too many requests. Try again in a moment.`
 
 /**
  * What a turn reads when the app closed under it. The words are the stopped
@@ -61,6 +74,7 @@ export const cutTurn = (turn: Turn, endedAt: number, message = QUIT_CUT_MESSAGE,
     ...(unstarted.length ? { unstartedItems: unstarted.map((item) => item.id) } : {}),
     completedAt: endedAt,
     durationMs: duration,
+    ...(turn.connectionGaps ? { connectionGaps: endConnectionGaps(turn.connectionGaps, endedAt) } : {}),
   }
 }
 

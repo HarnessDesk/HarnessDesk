@@ -45,7 +45,8 @@ export const ToolSection = ({ label, wrapLabel = false, children, action, value,
   label: string
   /** The label is a sentence of somebody's own: it wraps, and the value keeps its width up to half the head. */
   wrapLabel?: boolean
-  children?: ReactNode
+  /** A function draws the content only while the card is open: for a long list, which a folded card would still pay for. */
+  children?: ReactNode | (() => ReactNode)
   action?: ReactNode
   /** The card's summary, read whether or not it is open: a state, a count. */
   value?: ReactNode
@@ -94,7 +95,7 @@ export const ToolSection = ({ label, wrapLabel = false, children, action, value,
       {action && <span data-slot="tool-section-actions" data-edge-pull-slot="" className={`${fold || summary ? '' : 'ms-auto '}flex shrink-0 items-center gap-(--hd-space-1)`}>{action}</span>}
     </GroupLabel>}
     {summary && valueTitle && <span id={`${bodyId}-summary-full`} hidden>{valueTitle}</span>}
-    {children !== undefined && children !== null && <div id={bodyId} data-slot="tool-section-body" hidden={!shown} className={cn('min-w-0', showHeading && 'mt-(--hd-space-1)')}>{children}</div>}
+    {children !== undefined && children !== null && <div id={bodyId} data-slot="tool-section-body" hidden={!shown} className={cn('min-w-0', showHeading && 'mt-(--hd-space-1)')}>{typeof children === 'function' ? shown && children() : children}</div>}
   </section>
 }
 /** The rest of a card behind one quiet line: "All facts", "Show all". */

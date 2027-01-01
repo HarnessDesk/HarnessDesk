@@ -10,6 +10,7 @@ import type { AgentRuntime, InstallationCheck, RuntimeId, WireNotification } fro
 
 import { AgentDirectory, AgentRegistryStore, slugOf } from '../src/agent-registry.js'
 import { InstallService } from '../src/installs/service.js'
+import { agentSetup } from '../src/installs/setup.js'
 import { currentNameOf, knownAgent } from '../src/installs/known-agents.js'
 import { Host, Logger, StateStore } from '../src/index.js'
 import { FakeRuntime } from './fixtures/fake-runtime.js'
@@ -240,6 +241,25 @@ test('saved agents survive when the registry cannot be read', async (t) => {
   assert.deepEqual(store.configs(), [saved])
   store.add(added)
   assert.deepEqual(new AgentRegistryStore(file).entries(), [saved, added])
+})
+
+test('an agent removed and added again under the same name is told from the one before', async (t) => {
+  const dir = await tempDir()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  let now = 1_000
+  t.mock.method(Date, 'now', () => now)
+  const store = new AgentRegistryStore(join(dir, 'agents.json'))
+  const directory = new AgentDirectory({ store, registry: stubRegistry(), which: async () => '/bin/fake', usageFor: () => null,
+    build: config => new FakeRuntime({ id: config.id as RuntimeId, name: config.name }) })
+  const add = async () => {
+    await directory.register({ custom: { name: 'Mine', command: '/bin/fake' } }, new Set())
+    return agentSetup(store.entry('mine')!, undefined, { env: {} })
+  }
+  const first = await add()
+  assert.equal(await agentSetup(store.entry('mine')!, undefined, { env: {} }), first)
+  store.remove('mine')
+  now = 2_000
+  assert.notEqual(await add(), first)
 })
 
 test('slugOf turns a display name into a usable id', () => {

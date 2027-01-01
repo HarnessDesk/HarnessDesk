@@ -10,18 +10,23 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { Lexer, Marked, Renderer, type TokenizerAndRendererExtension, type Tokens } from 'marked'
+import { Lexer, Renderer, type Token, type Tokens } from 'marked'
 
 import { Button, CopyButton, Lightbox, RadioGroup, RadioGroupItem, Text, copyButtonIconMarkup, renderShellSlot } from '../design'
 import { diagramAlt, hasDiagramColors, readDiagramPalette, supportsDiagram, type DiagramPalette } from '../lib/diagram-source'
 import { ensureHighlighter, highlight, onHighlighterReady } from '../lib/highlight'
+import { colourLongCode } from '../lib/long-code-colour'
+import { isLongCode, splitLongCode } from '../lib/long-code'
 import { separateListReferences } from '../lib/markdown-list-references'
+import { codeLabel, marked, markedDocument } from '../lib/markdown-parser'
 import { sanitizeHtml } from '../lib/sanitize'
+import { appendToFence, canReuseMarkdown, growingFence, settledMarkdown, type GrowingFence } from '../lib/streaming-markdown'
 import { tableToTsv } from '../lib/table-copy'
 import { FindQueryContext, textMatches } from '../lib/transcript-find'
 import { keepFocusVisible, transcriptKeyboardFocus } from '../lib/transcript-focus'
+import { TurnUnseenContext } from '../lib/use-conversation-history'
 import { useStore } from '../state/context'
-import { useTheme } from '../state/theme'
+import { useResolvedTheme } from '../state/theme'
 import { CopyIcon } from './Icons'
 import styles from './Markdown.module.css'
 
@@ -33,46 +38,6 @@ import styles from './Markdown.module.css'
  * anything that could execute or navigate somewhere unexpected — a transcript
  * must be safe to render even when the model was asked to output HTML.
  */
-
-/**
- * Two parsers, and the difference is one option that matters a lot.
- *
- * `breaks: true` turns every single newline into a `<br>`. That is right for
- * an agent's output, which is streamed prose where a lone newline is meant as
- * a line break — without it, a model's carefully laid-out list runs together.
- *
- * It is wrong for a **file**. A `SKILL.md` is written by a person in an
- * editor and hard-wrapped at seventy or eighty columns, so every paragraph in
- * it contains newlines that mean nothing at all. Rendered with `breaks`, a
- * wrapped sentence comes out broken at the author's column width — which is
- * what the skill page showed the first time a real definition went through
- * it, and it reads as a bug in the document rather than in the renderer.
- */
-/**
- * A bare address on a bracketed IPv6 host, as a link.
- *
- * GFM's autolink stops at the bracket, so the `http://[::1]:5173/` an agent
- * gives for a dev server bound to IPv6 came out as plain text: clicking it
- * did nothing, and the page had to be typed into the Browser pane by hand
- * (UX round 12-15). Read as a link, it opens there like any local address
- * (`loopbackUrl`). Trailing punctuation and emphasis marks stay text.
- */
-export const bracketHostLink: TokenizerAndRendererExtension = {
-  name: 'bracketHostLink',
-  level: 'inline',
-  start: (source: string) => /https?:\/\/\[/i.exec(source)?.index,
-  tokenizer(source: string) {
-    const match = /^https?:\/\/\[[0-9a-f:.]+\](?::\d{1,5})?(?:[/?#][^\s<>"'`]*)?/i.exec(source)
-    if (!match) return undefined
-    const raw = match[0].replace(/[.,;:!?)*_~]+$/, '')
-    return { type: 'link', raw, href: raw, title: null, text: raw, tokens: [{ type: 'text', raw, text: raw, escaped: false }] }
-  },
-}
-
-const marked = new Marked({ gfm: true, breaks: true, async: false }).use({ extensions: [bracketHostLink] })
-
-/** The same GFM, reading newlines the way a Markdown file means them. */
-const markedDocument = new Marked({ gfm: true, breaks: false, async: false }).use({ extensions: [bracketHostLink] })
 
 const copiedTimers = new WeakMap<HTMLButtonElement, number>()
 
@@ -208,7 +173,7 @@ const MarkdownDiagram = ({ source, dark, holdCode, onCopyError }: {
               </RadioGroupItem>
             ))}
           </RadioGroup>
-        ) : <span data-code-language="">Diagram</span>}
+        ) : <span data-code-language="">{codeLabel('mermaid')}</span>}
         <CopyButton text={source} label="Copy this code" className={styles.codeCopy} onError={onCopyError} />
       </div>
       <div data-diagram-stage="" className={supported && !held ? styles.diagramStage + (drawing && authored ? ' ' + styles.authoredDiagram : '') : undefined}>
@@ -230,12 +195,31 @@ const MarkdownDiagram = ({ source, dark, holdCode, onCopyError }: {
   )
 }
 
+const codeChunk = (text: string): HTMLSpanElement => {
+  const chunk = document.createElement('span')
+  chunk.className = styles.codeChunk!
+  chunk.textContent = text
+  return chunk
+}
+
+type OpenFence = GrowingFence & { source: HTMLElement; mounted: HTMLElement }
+type SettledMarkup = { offset: number; nodes: number; links: number }
+
+const appendCode = (code: HTMLElement, suffix: string, trim: number): void => {
+  const last = code.lastElementChild
+  const node = last?.firstChild as CharacterData | null | undefined
+  if (node?.nodeType !== Node.TEXT_NODE) return
+  const unchanged = node.length - trim
+  const [first = '', ...rest] = splitLongCode(node.data.slice(0, unchanged) + suffix)
+  node.replaceData(unchanged, trim, first.slice(unchanged))
+  for (const text of rest) code.append(codeChunk(text))
+}
+
 /** Replaces fenced blocks with highlighted markup and gives each one its plate chrome. */
-const renderCodeBlocks = (html: string, dark: boolean, marker?: string) => {
-  const template = document.createElement('template')
-  template.innerHTML = html
+const renderCodeBlocks = (content: DocumentFragment, dark: boolean, plain: boolean, marker?: string) => {
   const diagrams: { source: string; blockIndex: number }[] = []
-  const blocks = Array.from(template.content.querySelectorAll('pre > code'))
+  let hasLongCode = false
+  const blocks = Array.from(content.querySelectorAll<HTMLElement>('pre > code'))
   for (const [blockIndex, block] of blocks.entries()) {
     if (marker && block.classList.contains(`language-${marker}`) && block.parentElement) {
       diagrams.push({ source: block.textContent ?? '', blockIndex })
@@ -249,7 +233,18 @@ const renderCodeBlocks = (html: string, dark: boolean, marker?: string) => {
       .find((name) => name.startsWith('language-'))
       ?.slice('language-'.length)
     let pre = block.parentElement
-    const highlighted = highlight(block.textContent ?? '', language, dark)
+    const source = block.textContent ?? ''
+    const textOnly = block.childElementCount === 0
+    const long = textOnly && language?.toLowerCase() !== 'mermaid' && isLongCode(source)
+    const highlighted = long || !textOnly || plain ? null : highlight(source, language, dark)
+    if (long) {
+      hasLongCode = true
+      block.dataset.longCode = language ?? ''
+      block.replaceChildren()
+      for (const text of splitLongCode(source)) {
+        block.append(codeChunk(text))
+      }
+    }
     if (highlighted) {
       const wrapper = document.createElement('template')
       wrapper.innerHTML = highlighted
@@ -275,7 +270,7 @@ const renderCodeBlocks = (html: string, dark: boolean, marker?: string) => {
     if (language) {
       const label = document.createElement('span')
       label.dataset.codeLanguage = ''
-      label.textContent = language.toLowerCase() === 'mermaid' ? 'Diagram' : language
+      label.textContent = codeLabel(language)
       header.append(label)
     }
     const copyMarkup = document.createElement('template')
@@ -297,14 +292,12 @@ const renderCodeBlocks = (html: string, dark: boolean, marker?: string) => {
     pre.replaceWith(plate)
     plate.append(header, pre)
   }
-  return { html: template.innerHTML, diagrams }
+  return { diagrams, hasLongCode }
 }
 
 /** Add the table copy controls and collect link identities in final DOM order. */
-const finishMarkup = (html: string, linkSources: ReadonlyMap<string, string>) => {
-  const template = document.createElement('template')
-  template.innerHTML = html
-  for (const table of template.content.querySelectorAll('table')) {
+const finishMarkup = (content: DocumentFragment, linkSources: ReadonlyMap<string, string>) => {
+  for (const table of content.querySelectorAll('table')) {
     const plate = document.createElement('div')
     plate.className = styles.tableBlock!
     plate.dataset.tableBlock = ''
@@ -334,7 +327,7 @@ const finishMarkup = (html: string, linkSources: ReadonlyMap<string, string>) =>
   }
   // Only surviving anchors count. An HTML link has no Markdown source,
   // and text in a comment or a discarded subtree has no anchor at all.
-  const links = Array.from(template.content.querySelectorAll('a'), anchor => {
+  const links = Array.from(content.querySelectorAll('a'), anchor => {
     const marker = anchor.previousSibling
     if (marker?.nodeType !== Node.COMMENT_NODE) return ''
     const source = linkSources.get(marker.nodeValue ?? '')
@@ -342,7 +335,7 @@ const finishMarkup = (html: string, linkSources: ReadonlyMap<string, string>) =>
     marker.remove()
     return source
   })
-  return { markup: template.innerHTML, links }
+  return links
 }
 
 /**
@@ -482,6 +475,96 @@ const writeTable = (table: HTMLTableElement): Promise<void> => {
   ])
 }
 
+const parseMarkup = (html: string) => {
+  const template = document.createElement('template')
+  template.innerHTML = html
+  return template
+}
+
+type MarkdownOptions = { dark: boolean; isDocument: boolean; streaming: boolean; plain: boolean; folder?: string; grammars: number }
+type CachedMarkup = { text: string; dom: string | HTMLTemplateElement; settled?: SettledMarkup; links: string[] }
+type RenderedMarkup = Omit<CachedMarkup, 'text'> & {
+  fence?: GrowingFence
+  diagrams: ReturnType<typeof renderCodeBlocks>['diagrams']
+  hasLongCode: boolean
+}
+
+const renderMarkdown = (text: string, { dark, isDocument, streaming, plain, folder }: MarkdownOptions, previous?: CachedMarkup): RenderedMarkup => {
+  let marker: string | undefined
+  const renderer = new Renderer()
+  const linkSources = new Map<string, string>()
+  let linkPrefix: string | undefined
+  renderer.link = function (token) {
+    // Carry an opaque key through sanitization, never the source text.
+    // Remove it before comparing or mounting the finished markup.
+    const link = Renderer.prototype.link.call(this, token)
+    if (!link.startsWith('<a ')) return link
+    linkPrefix ??= `link-${crypto.getRandomValues(new Uint32Array(4)).join('-')}`
+    const key = `${linkPrefix}-${linkSources.size}`
+    linkSources.set(key, token.raw)
+    return `<!--${key}-->${link}`
+  }
+  if (!streaming && /mermaid/i.test(text)) {
+    // Only the parser can mark a completed fence. Raw reply HTML cannot
+    // mint the per-parse class or the post-sanitization portal slots.
+    const language = marker = `diagram-${crypto.getRandomValues(new Uint32Array(4)).join('-')}`
+    renderer.code = function (token) {
+      const source = closedDiagramSource(token)
+      if (source === undefined) return Renderer.prototype.code.call(this, token)
+      const escaped = source.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+      return `<pre><code class="language-${language}">${escaped}</code></pre>\n`
+    }
+  }
+  const parser = isDocument ? markedDocument : marked
+  const options = { ...parser.defaults, renderer }
+  const suffix = previous?.settled && text.slice(previous.settled.offset)
+  // A new definition can resolve links in a settled block, including a link
+  // in the preceding list. Re-read all the source when the suffix could hold one.
+  const reuse = suffix !== undefined && canReuseMarkdown(suffix) && previous?.dom instanceof HTMLTemplateElement
+    ? previous.settled : undefined
+  const input = reuse ? suffix! : text
+  const source = separateListReferences(input)
+  const tokens = streaming ? parser.lexer(source) : undefined
+  const containsHtml = (blocks: Token[]) => {
+    let found = false
+    parser.walkTokens(blocks, token => { if (token.type === 'html') found = true })
+    return found
+  }
+  const sealed = tokens && source === input ? settledMarkdown(tokens, input) : undefined
+  const parse = (blocks: Token[]) => parser.parser(blocks, options)
+  const template = parseMarkup(sanitizeHtml(tokens
+    ? parse(sealed ? tokens.slice(sealed.blocks) : tokens)
+    : parser.parse(source, { async: false, renderer }) as string, folder))
+  const rendered = renderCodeBlocks(template.content, dark, plain, marker)
+  let links = finishMarkup(template.content, linkSources)
+  const code = rendered.hasLongCode ? Array.from(template.content.querySelectorAll('pre > code')).at(-1) : undefined
+  const fence = tokens && code?.hasAttribute('data-long-code') && source === input && !containsHtml(tokens)
+    ? growingFence(tokens, input, code.textContent ?? '') : undefined
+
+  let settled: SettledMarkup | undefined
+  if (sealed) {
+    const head = parseMarkup(sanitizeHtml(parse(tokens!.slice(0, sealed.blocks)), folder))
+    const headCode = renderCodeBlocks(head.content, dark, plain)
+    rendered.hasLongCode ||= headCode.hasLongCode
+    const headLinks = finishMarkup(head.content, linkSources)
+    settled = { offset: sealed.offset, nodes: head.content.childNodes.length, links: headLinks.length }
+    links = headLinks.concat(links)
+    template.content.prepend(head.content)
+  }
+  if (reuse && previous?.dom instanceof HTMLTemplateElement) {
+    const head = document.createDocumentFragment()
+    const nodes = previous.dom.content.childNodes
+    for (let index = 0; index < reuse.nodes; index++) head.append(nodes[index]!.cloneNode(true))
+    template.content.prepend(head)
+    links = previous.links.slice(0, reuse.links).concat(links)
+    settled = settled
+      ? { offset: reuse.offset + settled.offset, nodes: reuse.nodes + settled.nodes, links: reuse.links + settled.links }
+      : reuse
+  }
+  return { ...rendered, hasLongCode: rendered.hasLongCode || Boolean(reuse && template.content.querySelector('[data-long-code]')),
+    dom: streaming || rendered.hasLongCode ? template : template.innerHTML, links, fence, settled }
+}
+
 /**
  * The folder of the chat this Markdown is read in, where there is one. The
  * transcript's items provide it, so a file link written the way that folder's
@@ -492,7 +575,7 @@ export const MarkdownFolder = createContext<string | undefined>(undefined)
 export const Markdown = ({
   text,
   chat = false,
-  document = false,
+  document: isDocument = false,
   streaming = false,
 }: {
   text: string
@@ -505,11 +588,14 @@ export const Markdown = ({
   document?: boolean
 }) => {
   const store = useStore()
-  const theme = useTheme()
+  const theme = useResolvedTheme()
   const folder = useContext(MarkdownFolder)
+  // Colouring code takes longer than everything else in a reply, and is for the
+  // eye alone. A turn that was never in sight has its code plain until it is.
+  const plain = useContext(TurnUnseenContext) && /```|~~~/.test(text)
   const [grammars, setGrammars] = useState(0)
   const prose = useRef<HTMLDivElement>(null)
-  const previousMarkup = useRef<{ text: string; html: string; links: string[]; hasDiagrams: boolean; streaming: boolean } | undefined>(undefined)
+  const previousMarkup = useRef<(CachedMarkup & { openFence?: OpenFence; hasDiagrams: boolean; hasLongCode: boolean; options: MarkdownOptions }) | undefined>(undefined)
   const restoreAfterMount = useRef<(() => void) | undefined>(undefined)
   const [mounts, setMounts] = useState<HTMLDivElement[]>([])
   const mountedSlots = useRef(mounts)
@@ -521,49 +607,59 @@ export const Markdown = ({
     return onHighlighterReady(() => setGrammars((value) => value + 1))
   }, [])
 
-  const { markup, diagrams, links } = useMemo(() => {
-    let marker: string | undefined
-    const renderer = new Renderer()
-    const linkSources = new Map<string, string>()
-    let linkPrefix: string | undefined
-    renderer.link = function (token) {
-      // Carry an opaque key through sanitization, never the source text.
-      // Remove it before comparing or mounting the finished markup.
-      const link = Renderer.prototype.link.call(this, token)
-      if (!link.startsWith('<a ')) return link
-      linkPrefix ??= `link-${crypto.getRandomValues(new Uint32Array(4)).join('-')}`
-      const key = `${linkPrefix}-${linkSources.size}`
-      linkSources.set(key, token.raw)
-      return `<!--${key}-->${link}`
-    }
-    if (!streaming && /mermaid/i.test(text)) {
-      // Only the parser can mark a completed fence. Raw reply HTML cannot
-      // mint the per-parse class or the post-sanitization portal slots.
-      const language = marker = `diagram-${crypto.getRandomValues(new Uint32Array(4)).join('-')}`
-      renderer.code = function (token) {
-        const source = closedDiagramSource(token)
-        if (source === undefined) return Renderer.prototype.code.call(this, token)
-        const escaped = source.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-        return `<pre><code class="language-${language}">${escaped}</code></pre>\n`
-      }
-    }
-    const parsed = (document ? markedDocument : marked).parse(separateListReferences(text), { async: false, renderer }) as string
-    const rendered = renderCodeBlocks(sanitizeHtml(parsed, folder), theme === 'dark', marker)
-    return { ...finishMarkup(rendered.html, linkSources), diagrams: rendered.diagrams }
-    /* `grammars` is read by nothing here, and it is the point: a grammar that
-       lands after the first paint has to rebuild this HTML, or a finished
-       message — whose text never changes again — keeps its code plain. */
-  }, [text, theme, document, grammars, streaming, folder])
+  const rendered = useMemo(() => {
+    const previous = previousMarkup.current
+    const options = { dark: theme === 'dark', isDocument, streaming, plain, folder, grammars }
+    const unchanged = streaming && previous?.options.streaming && previous.options.dark === options.dark &&
+      previous.options.isDocument === isDocument && previous.options.plain === plain && previous.options.folder === folder && previous.options.grammars === grammars
+    const cache = unchanged && text.startsWith(previous.text) ? previous : undefined
+    const append = cache?.openFence ? appendToFence(cache.text, text, cache.openFence) : undefined
+    if (append !== undefined) return { previous, append } as const
+    return renderMarkdown(text, options, cache)
+    // A grammar landing repaints ordinary blocks even when the text is equal.
+  }, [text, theme, isDocument, plain ? 0 : grammars, streaming, plain, folder])
+  const diagrams = 'diagrams' in rendered ? rendered.diagrams : []
+  const hasLongCode = 'hasLongCode' in rendered && rendered.hasLongCode
 
   useLayoutEffect(() => {
     const host = prose.current
     if (!host) return
     const previous = previousMarkup.current
-    previousMarkup.current = { text, html: markup, links, hasDiagrams: diagrams.length > 0, streaming }
-    if (previous?.html === markup) return
+    if ('append' in rendered && rendered.previous === previous && previous?.openFence) {
+      const append = rendered.append
+      if (!append) return
+      // New code is text, and follows the same sanitiser as the first piece.
+      const escaped = codeChunk(append.endsWith('\n') ? append : append + '\n').innerHTML
+      const safe = document.createElement('template')
+      safe.innerHTML = sanitizeHtml(escaped, folder)
+      const suffix = safe.content.textContent ?? ''
+      const trim = previous.text.endsWith('\n') ? 0 : 1
+      appendCode(previous.openFence.source, suffix, trim)
+      appendCode(previous.openFence.mounted, suffix, trim)
+      previousMarkup.current = { ...previous, text }
+      return
+    }
+    const options = { dark: theme === 'dark', isDocument, streaming, plain, folder, grammars }
+    const { dom, diagrams, links, hasLongCode, fence, settled } = 'dom' in rendered ? rendered : renderMarkdown(text, options)
+    const current = { text, dom, links, settled, hasDiagrams: diagrams.length > 0, hasLongCode, options }
+    const save = () => {
+      const source = fence && typeof dom !== 'string' ? Array.from(dom.content.querySelectorAll<HTMLElement>('pre > code')).at(-1) : undefined
+      const mounted = source ? Array.from(host.querySelectorAll<HTMLElement>('pre > code')).at(-1) : undefined
+      previousMarkup.current = { ...current, openFence: fence && source && mounted ? { ...fence, source, mounted } : undefined }
+    }
+    const beforeDom = previous?.dom
+    const unchanged = beforeDom === dom || (beforeDom !== undefined &&
+      (typeof beforeDom !== 'string' || typeof dom !== 'string') &&
+      (typeof beforeDom === 'string' ? parseMarkup(beforeDom) : beforeDom).content.isEqualNode(
+        (typeof dom === 'string' ? parseMarkup(dom) : dom).content,
+      ))
+    if (unchanged) {
+      save()
+      return
+    }
     const focused = transcriptKeyboardFocus(host)
     let restorePosition: (() => void) | undefined
-    if (previous?.streaming && !streaming && diagrams.length > 0) {
+    if (previous?.options.streaming && !streaming && diagrams.length > 0) {
       restorePosition = keepReadingPosition(host)
       const transcript = host.closest<HTMLElement>('[data-transcript]')
       const viewportTop = Math.max(0, transcript?.getBoundingClientRect().top ?? 0)
@@ -583,13 +679,11 @@ export const Markdown = ({
     // Replacing the whole reply would discard keyboard focus on an
     // unchanged link or copy button when the next paragraph arrives.
     let restoreFocus: (() => void) | undefined
-    if (previous && (previous.hasDiagrams || diagrams.length > 0 || focused)) {
-      const before = host.ownerDocument.createElement('template')
-      const after = host.ownerDocument.createElement('template')
-      before.innerHTML = previous.html
-      after.innerHTML = markup
+    if (previous && (previous.hasDiagrams || diagrams.length > 0 || previous.hasLongCode || hasLongCode || previous.settled || focused)) {
       const findTarget = focused && markdownFocusTarget(host, focused, previous.links, links, text.startsWith(previous.text))
       const reveal = focused && findTarget && keepFocusVisible(focused)
+      const before = typeof previous.dom === 'string' ? parseMarkup(previous.dom) : previous.dom
+      const after = typeof dom === 'string' ? parseMarkup(dom) : dom
       patchMarkdown(host, before.content, after.content)
       if (findTarget) restoreFocus = () => {
         const active = host.ownerDocument.activeElement
@@ -600,10 +694,13 @@ export const Markdown = ({
           reveal?.(target)
         }
       }
+    } else if (typeof dom === 'string') {
+      host.innerHTML = dom
     } else {
-      host.innerHTML = markup
+      host.replaceChildren(dom.content.cloneNode(true))
     }
 
+    save()
     const slots = diagrams.length ? Array.from(host.querySelectorAll<HTMLDivElement>('[data-diagram-slot]')) : []
     if (slots.length !== mountedSlots.current.length || slots.some((slot, index) => slot !== mountedSlots.current[index])) {
       // Resolve the fence position only after every diagram has its copy
@@ -615,13 +712,20 @@ export const Markdown = ({
       mountedSlots.current = slots
       setMounts(slots)
     } else restoreFocus?.()
-  }, [text, markup, diagrams.length, streaming, links])
+  }, [text, rendered, streaming, theme, isDocument, plain, folder, grammars])
 
   useLayoutEffect(() => {
     if (mounts !== mountedSlots.current) return
     restoreAfterMount.current?.()
     restoreAfterMount.current = undefined
   }, [mounts])
+
+  useEffect(() => {
+    if (streaming || !hasLongCode || !prose.current) return
+    const cleanups = Array.from(prose.current.querySelectorAll<HTMLElement>('code[data-long-code]'),
+      code => colourLongCode(code, theme === 'dark'))
+    return () => cleanups.forEach(cleanup => cleanup?.())
+  }, [hasLongCode, text, streaming, theme, folder, isDocument])
 
   const copyCode = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     const target = event.target instanceof Element ? event.target : null

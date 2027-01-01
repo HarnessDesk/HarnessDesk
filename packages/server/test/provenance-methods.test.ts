@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { canonical } from '../src/evidence/revision.js'
+import { SeatBook } from '../src/evidence/seats.js'
+import { makeRepo as deskRepo } from './fixtures/evidence-desk.js'
 import { mkdir, open, rename, stat } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { test } from 'node:test'
@@ -145,6 +148,43 @@ test('indexed reads dedupe in order, never queue while off, and preserve histori
   assert.ok(pending.revision > read.revision)
 })
 
+
+test('a commit’s Seats say what their turns ran on, as every other page does', async (t) => {
+  // A repository made with a person's own environment, so that this asks nothing of whichever `git` is first in PATH but what a person does.
+  const dir = await canonical((await deskRepo()).dir)
+  const repo = { dir, stateDir: tempDir('provenance-seats-state-') }
+  const store = new EvidenceStore(join(repo.stateDir, 'evidence'))
+  const book = new SeatBook(store, () => 100)
+  const seat = await book.opened({
+    agent: null, briefDigest: null, seat: { runtime: 'fixture' }, seatLabel: 'Fixture · Asked', passedOver: [],
+    standing: { kind: 'permission', permission: 'read' }, ceiling: null, cwd: repo.dir, project: repo.dir,
+    session: { runtime: 'fixture', sessionId: 'reviewed' }, board: null, role: null,
+  })
+  await store.append(repo.dir, 'seats', [{ type: 'seat-turn', turn: { seat: seat.id, turn: 't1', startedAt: 110, endedAt: 150, workedMs: 40,
+    on: [{ model: 'Ran', effort: null, at: 110, did: true }] } }])
+  const sha = 'c'.repeat(40)
+  await new ProvenanceJournal(join(store.folderOf(repo.dir), 'provenance.ndjson'))
+    .append('link', { id: 'link-1', sha, seats: [seat.id], sourceIds: [], evidenceIds: [], retainedPaths: [], coverage: 'complete', via: 'observed', reason: null, at: 160 })
+  const restarted = new SeatBook(new EvidenceStore(join(repo.stateDir, 'evidence')))
+  await restarted.load()
+  const plane = new ProvenancePlane({
+    evidence: { store, seats: restarted } as unknown as EvidencePlane,
+    stateDir: repo.stateDir, projects: () => [repo.dir], push: () => {}, log: () => {},
+  })
+  t.after(() => plane.close())
+  await plane.start()
+  const deadline = Date.now() + 10_000
+  while (!(await plane.status()).length) {
+    assert.ok(Date.now() < deadline, 'project registration completed')
+    await delay(10)
+  }
+  await plane.setCapture(repo.dir, false)
+  const read = await plane.read(repo.dir, [sha])
+  assert.deepEqual(read.commits[0]?.seats.map((one) => one.seatLabel), ['Fixture · Ran'])
+  // A turn after the capture last read the store, which a turn alone never makes it do again.
+  await restarted.keepTurn(seat.id, { turn: 't2', startedAt: 170, endedAt: 190, workedMs: 20, on: [{ model: 'Later', effort: null, at: 170, did: true }] })
+  assert.deepEqual((await plane.read(repo.dir, [sha])).commits[0]?.seats.map((one) => one.seatLabel), ['Fixture · Later, earlier Ran'])
+})
 
 test('Host.call reaches the real built provenance context without starting a runtime or listener', async () => {
   const host = new Host({

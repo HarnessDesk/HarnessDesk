@@ -1,9 +1,10 @@
-import { WALKTHROUGH_FENCE, isWalkthroughPrompt, walkthroughChatText, cutOffByStop, effectiveItemStatus, formatWorkDuration, shellCommandOf, stepWasStopped, toolSentence, transcriptToolTitle, turnElapsedMs, turnWorkCounts, unwrapGitCommand } from '@harnessdesk/protocol'
-import type { AgentItem, BackgroundTask, FileChange, GitCommitFile, Turn } from '@harnessdesk/protocol'
+import { WALKTHROUGH_FENCE, isWalkthroughPrompt, readLimitRefusal, walkthroughChatText, carryOnEndsTurn, connectionWaitWords, cutOffByStop, effectiveItemStatus, elapsedSinceStamp, formatWorkDuration, shellCommandOf, stepWasStopped, toolSentence, transcriptToolTitle, turnElapsedMs, turnOfflineMs, turnWorkCounts, unwrapGitCommand } from '@harnessdesk/protocol'
+export { shellWrittenPaths } from '@harnessdesk/protocol'
+import type { AgentItem, BackgroundTask, FileChange, GitCommitFile, Turn, TurnRetry } from '@harnessdesk/protocol'
 
 import { changeLines, countChanges, isBinaryDiff, splitByFile } from '../editor'
 import { sanitizeText } from './sanitize'
-import { isUsageWindowRefusal, reportedUsageLimit } from './turn-error'
+import { reportedUsageLimit } from './turn-error'
 import { browserDoing, isBrowserCall } from './browser-stretch'
 import { GROUP_THRESHOLD, describedTitle, isDescribed, isPlanCall, isSilentReasoning } from './group-items'
 
@@ -76,8 +77,7 @@ const opensTurn = (item: AgentItem): boolean =>
  * Read by phase rather than by the turn's status: a continuing turn can fail
  * at a limit of its own, and its `switched` still belongs on top.
  */
-const closesTurn = (item: Extract<AgentItem, { type: 'carryOn' }>): boolean =>
-  item.phase === 'left' || item.phase === 'waiting' || item.phase === 'stopped' || item.phase === 'exhausted'
+const closesTurn = (item: Extract<AgentItem, { type: 'carryOn' }>): boolean => carryOnEndsTurn(item.phase)
 
 export const splitTurn = (turn: Turn): TurnView => {
   const prompt: AgentItem[] = []
@@ -117,7 +117,7 @@ export const splitTurn = (turn: Turn): TurnView => {
       if (!text && !suppliedWalkthrough) return
       item = { ...item, text: text || 'See Walkthrough in Review.' }
     }
-    if (limit && item.type === 'assistantMessage' && isUsageWindowRefusal(item.text)) return
+    if (limit && item.type === 'assistantMessage' && readLimitRefusal(item.text)) return
     if (item.type === 'carryOn') {
       ;(closesTurn(item) ? closing : opening).push(item)
       return
@@ -450,83 +450,6 @@ export const committedTotals = (commits: readonly { readonly files: readonly Git
 const countOf = (diff: string): { added: number; removed: number; binary?: true } =>
   isBinaryDiff(diff) ? { added: 0, removed: 0, binary: true } : countChanges(diff)
 
-/** Explicit write operands only; scripts and implicit tree-wide writes cannot
- * prove which already-dirty files belong to this turn. Quotes stay together so
- * a command mentioned in an echo or a sed expression is never run here. */
-const writeOperands = (command: string): string[] => {
-  const tokens = command.match(/(?:[^\s'"\\;&|<>()]|\\.|"(?:[^"\\]|\\.)*"|'[^']*')+|\d*(?:>>?|<<?)&?|&>>?|&&|\|\||[;&|()\n]/g) ?? []
-  const word = (token: string): string => token.replace(/"((?:[^"\\]|\\.)*)"|'([^']*)'|\\(.)/g, (_match, double: string | undefined, single: string | undefined, escaped: string | undefined) => double ?? single ?? escaped ?? '')
-  const writes: string[] = []
-  let words: string[] = []
-  const take = (): void => {
-    const [verb, ...args] = words
-    const operands = args.filter((arg) => !arg.startsWith('-'))
-    if (verb === 'cp') writes.push(...operands.slice(-1))
-    else if (verb === 'mv' || verb === 'rm' || verb === 'touch' || verb === 'tee') writes.push(...operands)
-    else if (verb === 'sed') {
-      let script = false
-      let inPlace = false
-      const files: string[] = []
-      for (let at = 0; at < args.length; at += 1) {
-        const arg = args[at]!
-        if (arg === '-e' || arg === '-f') { script = true; at += 1 }
-        else if (arg === '-i') { inPlace = true; if (args[at + 1] === '') at += 1 }
-        else if (/^-\w*i/.test(arg)) inPlace = true
-        else if (arg.startsWith('-')) continue
-        else if (!script) script = true
-        else files.push(arg)
-      }
-      if (inPlace) writes.push(...files)
-    } else if (verb === 'git' && ['checkout', 'restore', 'reset', 'clean'].includes(args[0] ?? '')) {
-      const separator = args.indexOf('--')
-      if (separator >= 0) writes.push(...args.slice(separator + 1))
-      else if (args[0] === 'restore' || args[0] === 'clean') writes.push(...operands.slice(1))
-    }
-    words = []
-  }
-  for (let at = 0; at < tokens.length; at += 1) {
-    const token = tokens[at]!
-    if (/^(?:&&|\|\||[;&|()\n])$/.test(token)) take()
-    else if (/^(?:\d*|&)(?:>>?|<<?)&?$/.test(token)) {
-      const target = tokens[++at]
-      if (target && /^(?:\d*|&)>>?$/.test(token)) writes.push(word(target))
-    } else words.push(word(token))
-  }
-  take()
-  return writes.filter((path) => !/^(?:\/dev\/null$|\/tmp\/|\/var\/|\/private\/)/.test(path))
-}
-
-/**
- * Which of the working tree's changed paths this turn's own shell commands
- * name. The renderer has no snapshot of what was already dirty when the turn
- * began, so a count of "everything dirty" would charge the person's earlier
- * work, and the previous turn's, to this one. A path written out in a command
- * that can write is evidence that is this turn's. Build output and files a
- * script writes by itself are not named, and are not counted.
- */
-export const shellWrittenPaths = (turn: Turn, dirty: readonly string[], root: string | null = null): string[] => {
-  const base = root ? root.replace(/\/$/, '') : null
-  const commands = turn.items
-    .flatMap((item) => (item.type === 'command' ? [{ text: unwrapGitCommand(item.command), cwd: item.cwd }] : []))
-    .map(({ text, cwd }) => {
-      // The command's directory below the repository root, which its relative
-      // paths are written from; null when it ran outside the repository.
-      const below = base && cwd === base ? '' : base && cwd.startsWith(`${base}/`) ? cwd.slice(base.length + 1).replace(/\/$/, '') : null
-      return { paths: writeOperands(text).map((path) => path.replace(/^\.\//, '')), below }
-    })
-  if (commands.length === 0) return []
-  return dirty.filter((path) => commands.some(({ paths, below }) => {
-    if (base && paths.includes(`${base}/${path}`)) return true
-    if (below === null) return base === null ? paths.includes(path) : false
-    if (below === '') return paths.includes(path)
-    // From a subdirectory a path is named relative to it (`generated.ts`),
-    // or climbs back out of it (`../other.ts`).
-    if (path.startsWith(`${below}/`)) return paths.includes(path.slice(below.length + 1))
-    const depth = below.split('/').length
-    return paths.includes(`${'../'.repeat(depth)}${path}`)
-  }))
-}
-
 /**
  * Whether the conversation's command strip (`JobsBar`) lists this item: a
  * command still running that no background task points at. The turn's live
@@ -564,6 +487,15 @@ export const liveActivity = (work: readonly AgentItem[], { writing = true, shown
   if (last?.type === 'reasoning') return isSilentReasoning(last) ? 'Thinking' : (last.summary[0] ?? 'Thinking')
   return writing ? null : 'Thinking'
 }
+
+/**
+ * The live line while the agent sends a failed request again: that there is no
+ * connection, or else which try it is, when the agent says. A count of tries
+ * says nothing about a network that is away.
+ */
+export const retryLine = ({ attempt, of, offline }: TurnRetry): string =>
+  offline ? 'No connection. Trying again…'
+    : attempt !== undefined && of !== undefined ? `Trying again, ${attempt} of ${of}…` : 'Trying again…'
 
 /**
  * When the step `liveActivity` names began, as far as the items say: the
@@ -616,6 +548,12 @@ export const formatElapsed = formatWorkDuration
 
 /** How long a turn has taken, or took (`turnElapsedMs`, which the host uses for the phone's line too). */
 export const elapsedOf = (turn: Turn, now: number): number | null => turnElapsedMs(turn, now)
+
+/** A running turn's clock for a surface that has only "since it began": the time without a connection is not counted. */
+export const runningElapsed = (turn: Turn, now: number): number | null => {
+  const span = elapsedSinceStamp(turn.startedAt, now)
+  return span === null ? null : Math.max(0, span - turnOfflineMs(turn, now))
+}
 
 /** The one line that stands in for a folded turn. */
 export interface TurnWorkLine {
@@ -758,7 +696,9 @@ export const describeTurnWork = (
   const cutOff = turn.status === 'failed' && turn.error?.code === 'interrupted'
   const declinedLast = running ? null : endedOnDecline(turn, work)
   const decline = declinedLast ? declinedHead(declinedLast) : null
-  const head = decline?.head ?? (running
+  // The time above is work only; a wait for the network is said beside it, when it was long enough to say.
+  const wait = connectionWaitWords(turn, now)
+  const clock = running
     ? took !== null
       ? `Working for ${took}`
       : 'Working…'
@@ -768,8 +708,11 @@ export const describeTurnWork = (
         : 'Stopped'
       : took !== null
         ? `Worked for ${took}`
-        : 'Worked')
-  const headTitle = decline?.declinedTarget ?? (took !== null && !decline ? 'Elapsed turn time, including any waits for approval.' : undefined)
+        : 'Worked'
+  const head = decline?.head ?? (wait === null ? clock : `${clock} · ${wait}`)
+  const headTitle = decline?.declinedTarget ?? (took !== null && !decline
+    ? `Elapsed turn time, including any waits for approval${wait === null ? '' : ', not counting time without a connection'}.`
+    : undefined)
 
   const heading = { head, ...(headTitle ? { headTitle } : {}), ...(decline?.declinedTarget ? { declinedTarget: decline.declinedTarget } : {}) }
 

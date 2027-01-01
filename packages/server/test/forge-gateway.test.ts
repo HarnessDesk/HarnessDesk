@@ -17,6 +17,7 @@ import { agent, goalRig } from './fixtures/flow-goal-rig.js'
 import { sourceDigest } from '../src/flow-execution.js'
 import { CeilingGate, GatedRegistry } from '../src/ceilings/gate.js'
 import type { HeldQuestion } from '../src/ceilings/gate.js'
+import './fixtures/own-git.js'
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim()
 const fixture = async (t: { after(fn: () => void | Promise<void>): void }) => {
@@ -222,6 +223,10 @@ test('kernel pushes pin once, continue without a question, ask for rewrites, and
   assert.equal(f.questions[0]!.summary, 'Push feature/widgets to acme/widgets')
   assert.deepEqual(f.questions[0]!.facts?.map(fact => fact.label), ['Repository', 'Branch', 'Head'])
   assert.deepEqual(f.questions[0]!.options?.map(option => option.label), ['Push', 'Push this branch without asking', "Don't push"])
+  // It pins the repository, and what this conversation pushes to the new branch after it is not asked about.
+  assert.equal(f.questions[0]!.options?.[0]?.lasts, 'project')
+  assert.match(f.questions[0]!.reason, /pin this repository for the project/)
+  assert.match(f.questions[0]!.reason, /later pushes to it from this conversation go through without asking/i)
   git(f.checkout, 'commit', '--allow-empty', '-qm', 'Next')
   await f.run('git_push', {})
   assert.equal(f.questions.length, 1)
@@ -232,6 +237,7 @@ test('kernel pushes pin once, continue without a question, ask for rewrites, and
   await f.run('git_push', {})
   assert.equal(f.questions.length, 2)
   assert.match(f.questions[1]!.reason, /rewrites/)
+  assert.equal(f.questions[1]!.options?.[0]?.lasts, undefined, 'a rewrite is asked about every time')
   assert.equal(git(f.remote, 'rev-parse', 'refs/heads/feature/widgets'), first)
   for (const branch of ['main', 'release']) {
     git(f.checkout, 'branch', '-m', branch)

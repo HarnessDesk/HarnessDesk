@@ -124,7 +124,7 @@ export class AdjacentReadChanges {
   quietBeforeBody: number | null | undefined
   /** Index notifications own the metadata they applied to the open conversation. */
   observeIndex(before: Session, after: Session): void {
-    for (const key of ['title', 'archived', 'quietSince']) {
+    for (const key of ['title', 'named', 'archived', 'quietSince']) {
       const first = field(before, key), last = field(after, key)
       if (same(first, last)) continue
       this.indexFields.set(key, this.update(this.indexFields.get(key), first, last))
@@ -178,14 +178,14 @@ export class AdjacentReadChanges {
   }
   observe(event: AgentEvent, before: Session | undefined, after: Session | undefined): void {
     if (!before || !after) {
-      if (event.type === 'session/started' || event.type === 'session/status' || event.type === 'session/title' || event.type === 'session/settings' || event.type === 'session/options' || event.type === 'session/memory' || event.type === 'session/goal' || event.type === 'session/detached' || event.type === 'session/closed' || event.type === 'usage/updated' || event.type === 'turn/started' || event.type === 'turn/completed' || event.type.startsWith('item/') || event.type === 'turn/diff' || event.type === 'turn/plan') this.unseen = true
+      if (event.type === 'session/started' || event.type === 'session/status' || event.type === 'session/title' || event.type === 'session/settings' || event.type === 'session/options' || event.type === 'session/memory' || event.type === 'session/goal' || event.type === 'session/detached' || event.type === 'session/closed' || event.type === 'usage/updated' || event.type === 'turn/started' || event.type === 'turn/completed' || event.type.startsWith('item/') || event.type === 'turn/diff' || event.type === 'turn/plan' || event.type === 'turn/connection') this.unseen = true
       return
     }
     this.record(this.fields, before, after, ['turns'])
     if (event.type === 'turn/started' || event.type === 'turn/completed') {
       this.#compareTurn(event.turn.id, before.turns.find(t => t.id === event.turn.id), after.turns.find(t => t.id === event.turn.id)); return
     }
-    if (event.type === 'turn/diff' || event.type === 'turn/plan') {
+    if (event.type === 'turn/diff' || event.type === 'turn/plan' || event.type === 'turn/connection') {
       this.#compareTurn(event.turnId, before.turns.find(t => t.id === event.turnId), after.turns.find(t => t.id === event.turnId)); return
     }
     if (event.type === 'item/started' || event.type === 'item/completed' || event.type === 'item/delta') {

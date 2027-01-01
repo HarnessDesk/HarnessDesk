@@ -20,6 +20,8 @@ import { WorkViewControlsOutlet, TopBarOutlet, TopBarProvider } from '../panels/
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
 import { dismissOverlays } from '../design'
 import { cardEvidence, checkView, ciView, factView, PREVIEW_UNSEEN, prView } from '../preview/evidence-fixture'
+import { overviewRun } from '../preview/team-overview-fixture'
+import { takeTaskChange, useTaskChange } from '../lib/changes-reveal'
 import { ARM_MS } from './RunCheck'
 import { TeamBoardPane } from './TeamBoardPane'
 
@@ -244,7 +246,7 @@ it('B6 registers New job and Board/List in the shell with content facts', async 
   const { store } = rig([intent({})])
   await render(store)
   expect(container.querySelector('[data-slot="view-bar"]')).toBeNull()
-  const add = container.querySelector<HTMLButtonElement>('[data-slot="page-options"] > button[aria-label="New job"]')
+  const add = container.querySelector<HTMLButtonElement>('[data-bar-act] > button[aria-label="New job"]')
   expect(add).not.toBeNull()
   expect(add!.textContent).toBe('New job')
   expect(add!.querySelector('svg')).not.toBeNull()
@@ -254,7 +256,7 @@ it('B6 registers New job and Board/List in the shell with content facts', async 
 })
 
 const chooseBoardView = async (label: 'Board' | 'List'): Promise<void> => {
-  await act(async () => container.querySelector<HTMLButtonElement>('[data-slot="page-options"] button[title="View"]')!.click())
+  await act(async () => container.querySelector<HTMLButtonElement>(':is([data-bar-act], [data-slot="work-view-row"]) button[title="View"]')!.click())
   const choice = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(one => one.textContent === label)!
   expect(choice).toBeDefined()
   await act(async () => choice.click())
@@ -1977,6 +1979,50 @@ it('keeps list actions routed to the same host verbs and opens the exact assigne
   expect(whyField()).not.toBeNull()
 })
 
+/** The Changes tool beside the Board, as far as a task's change goes. */
+const asked: { change: ReturnType<typeof useTaskChange> } = { change: null }
+const ChangesProbe = () => { const change = useTaskChange(ROOM); if (change) asked.change = change; return null }
+const changeDoors = () => [...container.querySelectorAll<HTMLButtonElement>('button')].filter(one => (one.getAttribute('aria-label') ?? one.textContent)?.startsWith('See changes'))
+
+it('opens the commits of a task in one press, from the card and from the list', async () => {
+  const from = 'a'.repeat(40), to = 'b'.repeat(40)
+  const { store } = rig([intent({ id: 1, state: 'done' }), intent({ id: 2, title: 'Nothing committed', state: 'done' })], { root: '/repo' }, {
+    room: ROOM, stamp: 1, checks: [], refused: [], unreadable: null,
+    cards: [cardEvidence(1, [factView({ kind: 'diff', files: 2, added: 9, removed: 1, from, to, commits: [to] })]),
+      cardEvidence(2, [factView({ kind: 'diff', files: 0, added: 0, removed: 0, from, to: from })])],
+  })
+  const openDetailsTab = vi.fn()
+  Object.assign(store, { openDetailsTab })
+  const probeRoot = createRoot(document.createElement('div'))
+  act(() => probeRoot.render(<ChangesProbe />))
+  try {
+    await render(store)
+    for (const view of ['Board', 'List'] as const) {
+      asked.change = null
+      if (view === 'List') await chooseBoardView('List')
+      expect(changeDoors(), view).toHaveLength(1)
+      act(() => changeDoors()[0]!.click())
+      expect(openDetailsTab).toHaveBeenLastCalledWith('changes')
+      expect(asked.change).toMatchObject({ room: ROOM, task: 1, from, to, commits: [to], counted: { files: 2, added: 9, removed: 1 } })
+      expect(asked.change!.folders.at(-1)).toBe('/repo')
+      act(() => takeTaskChange(asked.change!))
+    }
+    expect(openDetailsTab).toHaveBeenCalledTimes(2)
+  } finally { act(() => probeRoot.unmount()) }
+})
+
+it('leaves the cards of a Team with a recorded Flow range as they are', async () => {
+  const run = { ...overviewRun(), goal: ROOM, target: { kind: 'branch' as const, pr: null, label: 'Checkout', base: 'c'.repeat(40), head: 'd'.repeat(40), dirty: false, independence: 'unknown' as const } }
+  const goal = { goal: { id: ROOM, root: '/repo', state: 'open', origin: { kind: 'person' } }, members: [], pastMembers: [] } as unknown as GoalView
+  const { store } = rig([intent({ id: 1, state: 'done' })], { root: '/repo' }, {
+    room: ROOM, stamp: 1, checks: [], refused: [], unreadable: null,
+    cards: [cardEvidence(1, [factView({ kind: 'diff', files: 2, added: 9, removed: 1, from: 'a'.repeat(40), to: 'b'.repeat(40) })])],
+  }, goal)
+  Object.assign(store.getSnapshot(), { flowExecutions: new Map([[run.id, run]]), worktrees: [{ path: '/repo', branch: 'main', head: 'd', isMain: true, managed: false }] })
+  await render(store)
+  expect(changeDoors()).toHaveLength(0)
+})
+
 it('keeps stale checks qualified and separates pull requests and changes in the list', async () => {
   const { store } = rig([intent({ state: 'done' })], {}, {
     room: ROOM, stamp: 1, checks: [], refused: [], unreadable: null,
@@ -2255,4 +2301,63 @@ it('shows the attributed live job and its log and Stop without a claim menu', as
   expect(readJob).toHaveBeenCalledWith(job.id)
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Stop Print report"]')!.click())
   expect(stopJob).toHaveBeenCalledWith(job.id)
+})
+
+/** A writer's finished card and the review card the desk opened for its commit, on a Team without a Flow. */
+const reviewedPair = (outcome: 'approve' | 'request-changes' | null) => {
+  const writer = { runtime: 'codex', sessionId: 'w1' }
+  const reader = { runtime: 'codex', sessionId: 'r1' }
+  return [
+    intent({ id: 1, title: 'Add a limit', state: 'done', committed: { commit: 'aaa111', base: 'root', branch: 'topic', by: writer, at: 1 } }),
+    intent({
+      id: 2, title: 'Review the limit', state: outcome ? 'done' : 'open', ...(outcome ? { outcome } : {}),
+      ask: { kind: 'review', card: 1, commit: 'aaa111', branch: 'topic', round: 1, for: [reader], writers: [writer], ...(outcome ? { doneBy: reader } : {}) },
+    }),
+  ]
+}
+const NAMES = {
+  members: [sessionKey('codex', 'w1'), sessionKey('codex', 'r1')],
+  nicknames: { [sessionKey('codex', 'r1')]: 'Code reviewer' },
+}
+
+it('a card its Team’s review approved says by whom, and does not stand under Needs you', async () => {
+  const { store } = rig(reviewedPair('approve'), NAMES, observed([], []))
+  await render(store)
+  expect(column('Ready').textContent).toContain('Add a limit')
+  expect(card('Add a limit').textContent).toContain('Approved by Code reviewer')
+  expect(container.textContent).not.toContain('Nothing checked')
+  await chooseBoardView('List')
+  expect(container.textContent).toContain('Approved by Code reviewer')
+})
+
+it('a card still being read waits in In review, and one sent back with nobody on it asks the person', async () => {
+  const reading = rig(reviewedPair(null), NAMES, observed([], []))
+  await render(reading.store)
+  expect(column('In review').textContent).toContain('Add a limit')
+  expect(card('Add a limit').textContent).toContain('Waiting for review by Code reviewer')
+
+  const sentBack = rig(reviewedPair('request-changes'), NAMES, observed([], []))
+  await render(sentBack.store)
+  expect(column('Needs you').textContent).toContain('Code reviewer asked for changes\u00a0· nobody on it')
+})
+
+it('an approval of work that has since moved on says so under Needs you, and the list is filtered by the words as typed', async () => {
+  const moved = { card: 1, facts: [], running: [], commit: { sha: 'aaa111', freshness: { state: 'behind' as const, commits: 1 } } }
+  const { store } = rig(reviewedPair('approve'), NAMES, observed([], [moved]))
+  await render(store)
+  expect(column('Needs you').textContent).toContain('Approved by Code reviewer\u00a0· changed since')
+  await chooseBoardView('List')
+  const filter = container.querySelector<HTMLInputElement>('input[type="search"]')!
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(filter, 'Code reviewer · changed since')
+    filter.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect([...container.querySelectorAll('tbody tr')].map(one => one.getAttribute('data-job'))).toEqual(['1'])
+})
+
+it('a review whose reviewer left is not one under way', async () => {
+  const { store } = rig(reviewedPair(null), { ...NAMES, members: [sessionKey('codex', 'w1')] }, observed([], []))
+  await render(store)
+  expect(column('Needs you').textContent).toContain('Add a limit')
+  expect(column('Needs you').textContent).toContain('Nothing checked')
 })

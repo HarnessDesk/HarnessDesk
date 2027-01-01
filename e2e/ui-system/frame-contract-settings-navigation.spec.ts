@@ -1,5 +1,6 @@
-import { expectSettingsChrome } from './frame-page-contract'
+import { expectPageHead, expectSettingsChrome } from './frame-page-contract'
 import { expect, test } from '@playwright/test'
+import { ownPageName } from './bar-places'
 import { FRAME } from '../../packages/ui/src/design/frame'
 import { WALL_THEMES } from './frame-wall-destinations'
 import { openFrame } from './frame-contract-helpers'
@@ -192,8 +193,8 @@ for (const theme of WALL_THEMES) {
       const column = page.locator('[data-slot="fixed-shell"]:visible [data-left-column]:visible')
       await expect(column.getByRole('button', { name: 'Customize', exact: true })).toHaveAttribute('aria-current', 'page')
       await expect(page.locator(`[data-page-destination="${destination}"]:visible`)).toHaveCount(1)
-      await expect(page.getByRole('radiogroup', { name: 'Customize sections', exact: true })
-        .getByRole('radio', { name: destination === 'library' ? 'Skills' : 'Plugins', exact: true })).toHaveAttribute('aria-checked', 'true')
+      await expect(page.getByRole('tablist', { name: 'Customize sections', exact: true })
+        .getByRole('tab', { name: destination === 'library' ? 'Skills' : 'Plugins', exact: true })).toHaveAttribute('aria-selected', 'true')
       await expect(column.locator('[data-left-seat]').getByRole('button', { name: 'Settings', exact: true }))
         .toHaveAttribute('aria-pressed', 'false')
       await expect(column.locator('[data-left-settings]:visible')).toHaveCount(0)
@@ -244,13 +245,14 @@ test('D6 float keeps the portalled Settings action and traps its boundary', asyn
 })
 
 for (const theme of WALL_THEMES) {
-  test(`D8 Settings page title is in the content with no title in the bar in ${theme}`, async ({ page }) => {
+  test(`D8 Settings names its page on the page, over its first words, in ${theme}`, async ({ page }) => {
     await openFrame(page, 'frame-wall=settings-general', theme)
     await expect(page.locator('[data-page-destination="settings"]:visible')).toHaveCount(1)
-    const title = page.locator('[data-page-destination="settings"]:visible').getByRole('heading', { name: 'General', exact: true, level: 1 })
-    await expect(title).toBeVisible()
+    const title = ownPageName(page)
+    await expect(title).toHaveText('General')
     await expect(title).toHaveAttribute('data-role', 'page')
     await expectSettingsChrome(page, 1440)
+    await expectPageHead(page.locator('[data-page-destination="settings"]:visible [data-slot="page"]').first())
   })
 }
 
@@ -272,7 +274,7 @@ test('Escape closes an open Appearance menu before it leaves Settings', async ({
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto('/preview.html?frame-wall=settings&frame-section=appearance&theme=light')
   const settings = page.locator('[data-page-destination="settings"]:visible')
-  await expect(settings.getByRole('heading', { name: 'Appearance', exact: true, level: 1 })).toBeVisible()
+  await expect(ownPageName(page)).toHaveText('Appearance')
   await settings.locator('button[title="Text size"]').click()
   const larger = page.getByRole('menuitemradio', { name: '125%', exact: true })
   await expect(larger).toBeVisible()

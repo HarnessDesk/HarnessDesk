@@ -19,6 +19,7 @@
  * `task_started`, `task_notification`, and a `stop_task` control request):
  *
  * - `bg <command>` starts one and answers with its id;
+ * - `movebg <command>` runs one in the foreground and moves it while it runs;
  * - `endbg <id>` finishes one, as a task ending between turns does;
  * - `idlebg <id>` finishes one after the turn has already ended, which is
  *   what the bridge's continuous pump exists to catch;
@@ -163,13 +164,13 @@ const asStreamed = (usage) => ({ ...usage, output_tokens: 1 })
  * reads the words from, then the assistant message. No `result` — the turn
  * goes on, which is how the real CLI narrates between tool calls.
  */
-const narrate = (text, responseModel = 'fake') => {
+const narrate = (text, responseModel = 'fake', uuid) => {
   log('narrate begin')
   const usage = usageOf()
   // The bridge asks for partial messages and takes assistant text from the
   // stream events, not from the assistant message itself.
-  const messageId = `msg_${Date.now()}`
-  const messageUuid = `uuid-${messageId}`
+  const messageId = `msg_${Date.now()}${uuid ? `_${uuid}` : ''}`
+  const messageUuid = uuid ?? `uuid-${messageId}`
   const stream = (event) => send({ type: 'stream_event', event, session_id: sessionId, parent_tool_use_id: null, uuid: messageUuid })
   stream({ type: 'message_start', message: { id: messageId, role: 'assistant', model: responseModel, content: [], usage: asStreamed(usage) } })
   stream({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } })
@@ -198,7 +199,8 @@ const narrate = (text, responseModel = 'fake') => {
   return usage
 }
 
-const reply = (text, { responseModel = 'fake', childModelUsage = {} } = {}) => {
+/** `origin` marks the answer of a turn Claude Code started itself, which answers no message. */
+const reply = (text, { responseModel = 'fake', childModelUsage = {}, origin } = {}) => {
   const usage = narrate(text, responseModel)
   log('reply result begin')
   send({
@@ -216,7 +218,7 @@ const reply = (text, { responseModel = 'fake', childModelUsage = {} } = {}) => {
     permission_denials: [],
     stop_reason: 'end_turn',
     uuid: `result-${Date.now()}`,
-    ...(lastUserUuid ? { user_message_uuid: lastUserUuid } : {}),
+    ...(origin ? { origin } : lastUserUuid ? { user_message_uuid: lastUserUuid } : {}),
   })
   log('reply result done')
   // Claude Agent SDK 0.3.x uses the explicit idle transition to settle a
@@ -265,7 +267,8 @@ const outputFileOf = (id) => `${OUTPUT_DIR}/${id}.output`
  * and `task_started` and names the tool use on the notification; `2.1.258`,
  * traced on 2026-09-05, sends none of those — the backgrounded call's own
  * tool result is the only start message, and the notification carries no
- * `tool_use_id`. `FAKE_CLAUDE_TASK_WIRE=modern` plays the second.
+ * `tool_use_id`. `FAKE_CLAUDE_TASK_WIRE=modern` plays the second. On both, the
+ * result carries the call's structured `tool_use_result`, as the real one does.
  */
 const MODERN_WIRE = process.env.FAKE_CLAUDE_TASK_WIRE === 'modern'
 
@@ -280,7 +283,8 @@ const LATE_OUTPUT = process.env.FAKE_CLAUDE_LATE_OUTPUT ?? ''
 const NEVER_WRITE_OUTPUT = LATE_OUTPUT === 'never'
 const LATE_OUTPUT_MS = NEVER_WRITE_OUTPUT ? 0 : Number(LATE_OUTPUT) || 0
 
-const startTask = (command, description = `Run ${command}`, output = '') => {
+// `moved`: the call ran in the foreground and was sent to the background while it ran.
+const startTask = (command, description = `Run ${command}`, output = '', { moved = false } = {}) => {
   taskCounter += 1
   const id = `bg${taskCounter}`
   const toolUseId = `toolu_${id}`
@@ -294,7 +298,7 @@ const startTask = (command, description = `Run ${command}`, output = '') => {
       role: 'assistant',
       model: 'fake',
       content: [
-        { type: 'tool_use', id: toolUseId, name: 'Bash', input: { command, description, run_in_background: true } },
+        { type: 'tool_use', id: toolUseId, name: 'Bash', input: { command, description, ...(moved ? {} : { run_in_background: true }) } },
       ],
       stop_reason: 'tool_use',
       stop_sequence: null,
@@ -305,18 +309,22 @@ const startTask = (command, description = `Run ${command}`, output = '') => {
   })
   tasks.set(id, { task_id: id, description, tool_use_id: toolUseId, command, output })
   if (!MODERN_WIRE) {
-    announce()
+    if (!moved) announce()
     send({
       type: 'system',
       subtype: 'task_started',
       task_id: id,
       tool_use_id: toolUseId,
       description,
-      is_backgrounded: true,
+      is_backgrounded: !moved,
       task_type: 'local_bash',
       uuid: `uuid-start-${id}`,
       session_id: sessionId,
     })
+    if (moved) {
+      send({ type: 'system', subtype: 'task_updated', task_id: id, patch: { is_backgrounded: true }, uuid: `uuid-moved-${id}`, session_id: sessionId })
+      announce()
+    }
   }
   // The tool's own answer, which is all the transcript row ever gets: the
   // real CLI closes the call at once and the work goes on beside the turn.
@@ -329,10 +337,13 @@ const startTask = (command, description = `Run ${command}`, output = '') => {
         {
           type: 'tool_result',
           tool_use_id: toolUseId,
-          content: `Command running in background with ID: ${id}. Output is being written to: ${outputFileOf(id)}`,
+          content: moved
+            ? `compiling…\nCommand was moved to the background (ID: ${id}) after running for 9s. Output is being written to: ${outputFileOf(id)}. You will be notified when it completes.`
+            : `Command running in background with ID: ${id}. Output is being written to: ${outputFileOf(id)}. You will be notified when it completes.`,
         },
       ],
     },
+    tool_use_result: { stdout: moved ? 'compiling…' : '', stderr: '', interrupted: false, isImage: false, backgroundTaskId: id },
     parent_tool_use_id: null,
     session_id: sessionId,
   })
@@ -384,7 +395,51 @@ let interruptWake = null
 /** What was sent to it meanwhile, taken once it is done. */
 const sentMeanwhile = []
 
-const wakeRound = async ({ reports = ['Background command "Wait" completed'], ask, hang, error, text = 'The wait is over.' }) => {
+/** One request to the model service that failed and is sent again, as the stream says it. */
+const apiRetry = ({ attempt, of = 10, status = 401, error = 'authentication_failed', slow }) =>
+  send({ type: 'system', subtype: 'api_retry', attempt, max_retries: of, retry_delay_ms: 40, error_status: status, error, ...(slow ? { no_response: { waited_ms: 30_000, retry_wait_ms: 60_000 } } : {}), session_id: sessionId, uuid: `retry-${attempt}-${Date.now()}` })
+
+/** What Claude Code writes in the agent's place when a request failed for good: its own words, marked as the error they are. */
+const apiError = (text, category, kind = 'server_error') => ({
+  type: 'assistant',
+  message: { id: `msg-api-error-${Date.now()}`, type: 'message', role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text }], stop_reason: 'stop_sequence', stop_sequence: '', usage: asStreamed(usageOf()) },
+  parent_tool_use_id: null, error: kind, is_api_error_message: true, ...(category ? { api_error: category } : {}), session_id: sessionId, uuid: `uuid-api-error-${Date.now()}`,
+})
+/** The process ends with no result, as one that crashes does. */
+const die = () => setTimeout(() => process.exit(1), 40)
+
+/** It gives up on a request: what it last said of the account's window (`limit`), then the message it writes in the agent's place, with its `kind`. */
+const giveUp = (words, { category, kind, limit }) => {
+  if (limit) send({ type: 'rate_limit_event', rate_limit_info: limit, session_id: sessionId, uuid: `limit-${Date.now()}` })
+  send(apiError(words, category, kind))
+}
+
+/** A turn whose requests fail with `refusals`, one after another. With `text` the next one is answered, with `fails` it gives up in those words (`giveUp`); without either, only Stop ends it. */
+const retryTurn = async ({ said, refusals, text, fails, category, kind, limit, dies }) => {
+  send({ type: 'system', subtype: 'session_state_changed', state: 'running', session_id: sessionId, uuid: `running-${Date.now()}` })
+  let over = false
+  const stopped = new Promise((resolve) => { interruptWake = () => { over = true; resolve() } })
+  if (said) narrate(said)
+  for (const [index, refusal] of refusals.entries()) {
+    if (over) break
+    apiRetry({ attempt: index + 1, ...refusal })
+    await Promise.race([stopped, wait(60)])
+  }
+  if (!text && !fails && !dies) await stopped
+  interruptWake = null
+  if (!over && text) { reply(text); return }
+  if (!over && fails) giveUp(fails, { category, kind, limit })
+  if (dies) { die(); return }
+  send({
+    type: 'result', is_error: true, duration_ms: 1, duration_api_ms: 1, num_turns: 1,
+    session_id: sessionId, total_cost_usd: spent, usage: usageOf(), modelUsage: {}, permission_denials: [], stop_reason: null,
+    ...(over ? { subtype: 'error_during_execution', errors: [], terminal_reason: 'aborted_streaming' } : { subtype: 'success', result: fails }),
+    uuid: `result-retry-${Date.now()}`,
+  })
+  send({ type: 'system', subtype: 'session_state_changed', state: 'idle', session_id: sessionId, uuid: `idle-retry-${Date.now()}` })
+}
+
+const wakeRound = async ({ reports = ['Background command "Wait" completed'], ask, hang, late, error, kind, limit, refused, lost, dies, text = 'The wait is over.' }) => {
   const origin = { kind: 'task-notification' }
   const result = (fields) => {
     send({
@@ -409,10 +464,22 @@ const wakeRound = async ({ reports = ['Background command "Wait" completed'], as
     await requestControl({ subtype: 'can_use_tool', tool_name: 'Bash', input: { command: ask }, tool_use_id: 'toolu_wake_ask' })
   }
   narrate(text)
+  for (let attempt = 1; attempt <= (refused ?? 0); attempt += 1) { apiRetry({ attempt }); await wait(40) }
+  if (lost) {
+    apiRetry({ attempt: 1, status: null, error: 'unknown' })
+    await wait(40)
+    send(apiError(lost))
+  }
+  if (dies) { die(); return }
   if (hang) {
     await stopped
-    result({ subtype: 'error_during_execution', is_error: true, terminal_reason: 'aborted_streaming', result: undefined, stop_reason: null })
-  } else result(error ? { is_error: true, result: error } : {})
+    // It takes the interrupt and goes on saying nothing.
+    if (late) await wait(late)
+    result({ subtype: 'error_during_execution', is_error: true, errors: [], terminal_reason: 'aborted_streaming', result: undefined, stop_reason: null })
+  } else {
+    if (error && kind) giveUp(error, { kind, limit })
+    result(error || lost ? { is_error: true, result: error ?? lost } : {})
+  }
   interruptWake = null
   send({ type: 'system', subtype: 'session_state_changed', state: 'idle', session_id: sessionId, uuid: `idle-wake-${Date.now()}` })
   for (const line of sentMeanwhile.splice(0)) onLine(line)
@@ -628,6 +695,84 @@ const skillShellTurn = async ({ skill, command, invokedBy = 'user', tool = 'Bash
   }
   reply(`skill command ran: ${command}`)
 }
+/**
+ * A turn whose model declines, the way Claude Code reports it: what the model had
+ * done and keeps (`kept`), what it wrote of the reply it then declined
+ * (`partial`, which is taken back), the word that another model is doing the
+ * turn again, and that model's reply (`text`). `scope: 'local'` is a sub-agent's
+ * own switch; `refused` is a decline with nothing to fall back to. `wait` holds
+ * the turn open first.
+ *
+ * `between` puts a result between the kept work and the decline, inside one
+ * turn: `'result'` is the one a word sent in while it works leaves behind, and
+ * `'subagent'` the one a turn gets while it is held open for a sub-agent, whose
+ * report it then goes on to answer. `quiet` is a turn before all that which says
+ * nothing; `own` puts the whole decline in a turn started after such a turn.
+ * `whole` makes the kept work a tool call that comes as one message, with no
+ * stream before it, the way a reply fetched without streaming does.
+ */
+const declinedTurn = async ({ kept, partial, scope, direction = 'retry', text = 'Reviewed.', refused, to = 'claude-haiku-4-5', wait: held = 0, between, quiet, own, whole }) => {
+  send({ type: 'system', subtype: 'session_state_changed', state: 'running', session_id: sessionId, uuid: `running-${Date.now()}` })
+  const declined = 'claude-sonnet-5-5'
+  if (quiet) { reply('', { responseModel: declined }); return }
+  const origin = { kind: 'task-notification' }
+  const report = () => send({
+    type: 'user', origin, parent_tool_use_id: null, session_id: sessionId, uuid: `report-${Date.now()}`,
+    message: { role: 'user', content: '<task-notification>\n<task-id>held-agent</task-id>\n<status>completed</status>\n<summary>Agent "Look" completed</summary>\n</task-notification>' },
+  })
+  if (own) {
+    reply('', { responseModel: declined })
+    await wait(200)
+    send({ type: 'system', subtype: 'session_state_changed', state: 'running', session_id: sessionId, uuid: `running-own-${Date.now()}` })
+    report()
+  }
+  if (kept && whole) {
+    send({
+      type: 'assistant', parent_tool_use_id: null, session_id: sessionId, uuid: `uuid-kept-${Date.now()}`,
+      message: { id: `msg_kept_${Date.now()}`, type: 'message', role: 'assistant', model: declined, content: [{ type: 'tool_use', id: 'toolu_kept', name: 'Read', input: { file_path: kept } }], stop_reason: 'tool_use', stop_sequence: null, usage: asStreamed(usageOf()) },
+    })
+    send({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_kept', content: 'read' }] }, parent_tool_use_id: null, session_id: sessionId })
+  } else if (kept) narrate(kept, declined, `uuid-kept-${Date.now()}`)
+  if (between) {
+    if (between === 'subagent') {
+      send({ type: 'system', subtype: 'task_started', task_id: 'held-agent', tool_use_id: 'toolu_held', subagent_type: 'Explore', description: 'Look', prompt: 'Look', uuid: `started-${Date.now()}`, session_id: sessionId })
+    }
+    send({
+      type: 'result', subtype: 'success', is_error: false, duration_ms: 1, duration_api_ms: 1, num_turns: 1, result: kept ?? '', session_id: sessionId,
+      total_cost_usd: spent, usage: usageOf(), modelUsage: {}, permission_denials: [], stop_reason: 'end_turn', uuid: `result-between-${Date.now()}`,
+      // The answer a word sent in cut short leaves a result that names no message.
+      ...(between === 'subagent' && lastUserUuid ? { user_message_uuid: lastUserUuid } : {}),
+    })
+    if (between === 'subagent') {
+      await wait(100)
+      send({ type: 'system', subtype: 'task_notification', task_id: 'held-agent', tool_use_id: 'toolu_held', status: 'completed', output_file: '', summary: 'Agent "Look" completed', uuid: `ended-${Date.now()}`, session_id: sessionId })
+      report()
+    }
+  }
+  const partialUuid = `uuid-partial-${Date.now()}`
+  if (partial) narrate(partial, declined, partialUuid)
+  if (held) await wait(held)
+  if (refused) {
+    send({ type: 'system', subtype: 'model_refusal_no_fallback', original_model: declined, request_id: null, api_refusal_explanation: refused, content: refused, session_id: sessionId, uuid: `no-fallback-${Date.now()}` })
+    send({
+      type: 'result', subtype: 'success', is_error: false, duration_ms: 1, duration_api_ms: 1, num_turns: 1, result: '', session_id: sessionId,
+      total_cost_usd: spent, usage: usageOf(), modelUsage: {}, permission_denials: [], stop_reason: 'refusal', uuid: `result-refused-${Date.now()}`,
+      ...(lastUserUuid ? { user_message_uuid: lastUserUuid } : {}),
+    })
+    send({ type: 'system', subtype: 'session_state_changed', state: 'idle', session_id: sessionId, uuid: `idle-refused-${Date.now()}` })
+    return
+  }
+  if (scope !== undefined || direction !== 'none') {
+    send({
+      type: 'system', subtype: 'model_refusal_fallback', trigger: 'refusal', direction, ...(scope ? { scope } : {}),
+      original_model: declined, fallback_model: to, request_id: null, api_refusal_category: 'cyber',
+      retracted_message_uuids: partial ? [partialUuid] : [], content: 'The request was declined and retried.',
+      session_id: sessionId, uuid: `fallback-${Date.now()}`,
+    })
+  }
+  reply(text, { responseModel: scope === 'local' || direction === 'none' ? declined : to, ...(own || between === 'subagent' ? { origin } : {}) })
+}
+
 const rl = readline.createInterface({ input: process.stdin })
 const onLine = (line) => {
   if (!line.trim()) return
@@ -784,6 +929,14 @@ const onLine = (line) => {
       void permissionTurn(JSON.parse(text.slice('permission '.length)))
       return
     }
+    if (text.startsWith('fallback ')) {
+      void declinedTurn(JSON.parse(text.slice('fallback '.length)))
+      return
+    }
+    if (text.startsWith('retry ')) {
+      void retryTurn(JSON.parse(text.slice('retry '.length)))
+      return
+    }
     if (text.startsWith('wake ')) {
       void wake(JSON.parse(text.slice('wake '.length)))
       return
@@ -796,6 +949,11 @@ const onLine = (line) => {
     const background = /^bg\s+(.+)$/.exec(text)
     if (background) {
       reply(`started ${startTask(background[1])}`)
+      return
+    }
+    const slow = /^movebg\s+(.+)$/.exec(text)
+    if (slow) {
+      reply(`moved ${startTask(slow[1], `Run ${slow[1]}`, '', { moved: true })}`)
       return
     }
     const ending = /^endbg\s+(\S+)/.exec(text)

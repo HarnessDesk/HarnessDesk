@@ -322,14 +322,12 @@ test('a capability request the host cannot read is refused, and one past the gra
   ]) {
     assert.match(JSON.stringify(await invoke('raw', { params })), /not a capability request a plugin can make/, JSON.stringify(params))
   }
-  // A lease the host never handed out runs as background work, held to the
-  // same grants: it opens nothing the plugin could not reach anyway.
-  assert.match(JSON.stringify(await invoke('raw', { params: { lease: 'forged', call: { kind: 'fs', method: 'read', path: paths.outside } } })), /Permission denied/)
-  assert.match(JSON.stringify(await invoke('raw', { params: { lease: 'forged', call: { kind: 'fs', method: 'write', path: 'inside.txt', content: 'x' } } })), /Permission denied/)
+  // A lease the host never handed out names no call, and is not taken for work the plugin began by itself.
+  assert.match(JSON.stringify(await invoke('raw', { params: { lease: 'forged', call: { kind: 'fs', method: 'read', path: 'inside.txt' } } })), /names no call of this plugin/)
+  assert.match(JSON.stringify(await invoke('raw', { params: { call: { kind: 'fs', method: 'read', path: paths.outside } } })), /Permission denied/)
+  assert.match(JSON.stringify(await invoke('raw', { params: { call: { kind: 'fs', method: 'write', path: 'inside.txt', content: 'x' } } })), /Permission denied/)
   // A device acts for a conversation: no live lease, no device, whatever the grant.
-  for (const params of [{ call: { kind: 'android', method: 'devices', args: [] } }, { lease: 'forged', call: { kind: 'android', method: 'devices', args: [] } }]) {
-    assert.match(JSON.stringify(await invoke('raw', { params })), /only while one of its calls runs/, JSON.stringify(params))
-  }
+  assert.match(JSON.stringify(await invoke('raw', { params: { call: { kind: 'android', method: 'devices', args: [] } } })), /only while one of its calls runs/)
 })
 
 test('the call deadline waits while the host serves a slow call, so the plugin is not restarted for waiting', async (t) => {

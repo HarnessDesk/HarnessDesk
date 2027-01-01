@@ -1,6 +1,6 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 
-import { sameWorkspaceFolderIdentity, browserProfileStorageName, hasEveryWord, meaningfulWords, sessionIndexCompare, labelLines, sessionBrowserProfile, sessionIndexCursorOf, sessionLabel, type HistoryImportState, type HistorySummary, type HostParams, type HostResult, type Page, type RepoInfo, type RuntimeId, type SessionId, type SessionSummary, type WorkspaceFolderBinding, type WorktreeChat } from '@harnessdesk/protocol'
+import { sameWorkspaceFolderIdentity, browserProfileStorageName, hasEveryWord, meaningfulWords, sessionIndexCompare, labelLines, sessionBrowserProfile, sessionIndexCursorOf, sessionLabel, type Titled, type HistoryImportState, type HistorySummary, type HostParams, type HostResult, type Page, type RepoInfo, type RuntimeId, type SessionId, type SessionSummary, type WorkspaceFolderBinding, type WorktreeChat } from '@harnessdesk/protocol'
 import { otherFolderIdentity, unpackedInto } from './folder-identity.js'
 import { arrayOf, isBoolean, isNumber, isString, literalUnion, optional, optionalNullable, shape, revisedQueued, tryParse, userContentValidator, type SessionQueue, type UserContent } from '@harnessdesk/protocol'
 
@@ -9,6 +9,7 @@ import { answersKey, dropSessionBody, openSessionDatabase } from './session-data
 
 import { ConversationSegments, type CarriedGrant } from './conversation-segments.js'
 import type { AnsweredQuestion } from './phone-thread.js'
+import type { TaskStart } from './task-start.js'
 import { seedSummaries } from './session-index-seed.js'
 import { worktreePathKey, worktreePathWithin } from './path-identity.js'
 
@@ -89,7 +90,9 @@ export interface SessionWorktreeRecord {
 }
 
 interface StorageWorktreeOwner { runtime: RuntimeId; id: SessionId; updatedAt: number | null; pinned: number }
-const nameOf = ({ title, preview }: { readonly title: string | null; readonly preview: string | null }): string | null => sessionLabel(title, preview, '') || null
+/** Whether somebody gave a chat the title it has (`SessionSummary.named`): the index keeps titles, not whose they are. */
+export type NamedBy = (runtime: RuntimeId, id: SessionId, title: string | null, preview: string | null) => boolean
+type NameRow = Pick<Row, 'runtime' | 'id' | 'title' | 'preview'>
 export type IndexedWorktree = SessionWorktreeRecord & StorageWorktreeOwner & { title: string | null; hidden: boolean }
 const windowsPaths = process.platform === 'win32'
 
@@ -98,6 +101,8 @@ export type CachedSessionRepo = { folder?: WorkspaceFolderBinding; repo: RepoInf
 interface PendingFacts { title?: string | null; archived?: boolean | null; teamId?: string | null }
 const pendingKey = (runtime: RuntimeId, id: SessionId): string => `pending:${JSON.stringify([runtime, id])}`
 const startCommitKey = (runtime: RuntimeId, id: SessionId): string => `start-commit:${JSON.stringify([runtime, id])}`
+const unusedKey = (runtime: RuntimeId, id: SessionId): string => `start-unused:${JSON.stringify([runtime, id])}`
+const taskStartKey = (runtime: RuntimeId, id: SessionId): string => `task-start:${JSON.stringify([runtime, id])}`
 const placeKey = (runtime: RuntimeId, id: SessionId): string => `worktree-place:${JSON.stringify([runtime, id])}`
 /** How many answered questions are kept with a conversation, the newest. */
 const ANSWERS_KEPT = 100
@@ -122,10 +127,11 @@ const LAST_OUTCOME = `CASE WHEN json_valid(t.payload) THEN CASE
   ELSE json_extract(t.payload,'$.turn.status') END END`
 
 /**
- * A conversation's last activity as the phone lists it: the runtime's own time, or the end of the last turn this desk
- * saw finish, whichever is later. A runtime can keep the time a conversation was opened, or a stored time older than
- * its latest turns (#2747); the turn's end is the desk's own record, kept with the row, so it outlasts a restart.
- * `updated_at` itself stays the runtime's: a kept transcript's base is checked against it.
+ * A conversation's last activity, which every list of them and the clean-up of unused worktrees go by: the runtime's own
+ * time, or the end of the last turn this desk saw finish, whichever is later. A runtime can keep the time a conversation
+ * was opened, or a stored time older than its latest turns (#2747); the turn's end is the desk's own record, kept with
+ * the row, so it outlasts a restart.
+ * `updated_at` itself stays the runtime's, and `get` answers with that: a kept transcript's base is checked against it.
  */
 const ACTIVITY = 'MAX(s.updated_at, COALESCE(s.last_completed_at, 0))'
 const TOUCHED_SINCE = `s.origin='desk' AND s.removed_at IS NULL AND s.team_id IS NULL AND s.archived=0 AND ${ACTIVITY} >= ?`
@@ -225,7 +231,6 @@ const summaryOf = (row: Row): SessionSummary => ({
   ...(row.available_project_folder ? { availableProjectFolder: row.available_project_folder } : {}),
 })
 
-const summaryWithCost = (row: Row): { summary: SessionSummary; cost: number | null } => ({ summary: summaryOf(row), cost: storedDollars(row.usage) })
 /** Where the phone's next page starts: after this row, by last activity. */
 export const phoneCursorOf = (summary: Pick<SessionSummary, 'runtime' | 'id' | 'updatedAt' | 'lastCompletedAt'>, archived: boolean): string =>
   sessionIndexCursorOf({ updatedAt: lastActivity(summary), runtime: summary.runtime, id: summary.id }, archived ? 'only' : 'exclude')
@@ -254,6 +259,32 @@ const PICTURE_KEY = 'kept:'
 /** A reply a paired device sent, and which one: it alone may answer for it after a restart. */
 export interface HeldReply { readonly id: string; readonly sender?: string }
 
+/** Where a turn's work was in commits when it was last looked at; `sha` is null where none of it was. */
+export interface KeptTurnCommits {
+  readonly sha: string | null
+  readonly commits?: readonly string[]
+  readonly uncommitted?: readonly string[]
+  readonly before?: readonly string[]
+  /** The HEAD it was read at: it is read again only once HEAD has moved. */
+  readonly head: string | null
+  /** What the turn's own end said of its commit, for when that commit is back after a switch of branch. */
+  readonly said?: { readonly sha: string; readonly uncommitted?: readonly string[]; readonly before?: readonly string[] }
+}
+
+/** One turn of a conversation: when it ran by this computer's clock, what was changed before it, and what its commits came to. */
+export interface TurnWork {
+  readonly turn: string
+  readonly began: number
+  /** When it and its background work were done; null while they go on. */
+  readonly ended: number | null
+  /** Files that held changes when it began and were not this conversation's own, from the repository's top. */
+  readonly before: readonly string[]
+  /** The commit HEAD was on as it began. */
+  readonly base: string | null
+  /** Null while it has never been looked at. */
+  readonly answer: KeptTurnCommits | null
+}
+
 /** The local conversation index. Queries never read a transcript or ask an agent or Git. */
 export class SessionIndex {
   readonly conversations: ConversationSegments
@@ -264,13 +295,15 @@ export class SessionIndex {
   readonly #own: StatementSync
   readonly #write: StatementSync
   readonly #onChange: ((change: SessionIndexChange) => void) | undefined
+  readonly #namedBy: NamedBy
   readonly #pending = new Map<string, { runtime: RuntimeId; id: SessionId; summary: SessionSummary | null; archived: boolean | null; resolveRepos: boolean }>()
   #scheduled = false
   #closed = false
   #seeding: Promise<void> | null = null
 
-  constructor(file: string, onChange?: (change: SessionIndexChange) => void) {
+  constructor(file: string, onChange?: (change: SessionIndexChange) => void, namedBy: NamedBy = () => false) {
     this.#onChange = onChange
+    this.#namedBy = namedBy
     this.#db = openSessionDatabase(file)
     this.#db.exec(`CREATE TABLE IF NOT EXISTS paused_replies (
       runtime TEXT NOT NULL, id TEXT NOT NULL, queue TEXT NOT NULL, PRIMARY KEY(runtime,id),
@@ -281,8 +314,14 @@ export class SessionIndex {
     this.#db.exec(`CREATE TABLE IF NOT EXISTS reverted_turns (
       runtime TEXT NOT NULL, id TEXT NOT NULL, turn TEXT NOT NULL, PRIMARY KEY(runtime,id,turn),
       FOREIGN KEY(runtime,id) REFERENCES sessions(runtime,id) ON DELETE CASCADE)`)
+    this.#db.exec(`CREATE TABLE IF NOT EXISTS turn_work (
+      runtime TEXT NOT NULL, id TEXT NOT NULL, turn TEXT NOT NULL, began INTEGER NOT NULL, ended INTEGER, before TEXT, answer TEXT,
+      PRIMARY KEY(runtime,id,turn), FOREIGN KEY(runtime,id) REFERENCES sessions(runtime,id) ON DELETE CASCADE)`)
     this.#db.exec(`CREATE TABLE IF NOT EXISTS phone_sessions (
       runtime TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(runtime,id),
+      FOREIGN KEY(runtime,id) REFERENCES sessions(runtime,id) ON DELETE CASCADE)`)
+    this.#db.exec(`CREATE TABLE IF NOT EXISTS chat_senders (
+      runtime TEXT NOT NULL, id TEXT NOT NULL, surface TEXT NOT NULL, PRIMARY KEY(runtime,id),
       FOREIGN KEY(runtime,id) REFERENCES sessions(runtime,id) ON DELETE CASCADE)`)
     this.#db.exec(`CREATE TABLE IF NOT EXISTS server_permissions (
       runtime TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(runtime,id),
@@ -306,12 +345,14 @@ export class SessionIndex {
       // The rule the check before a reply uses, so the list never calls replaced what a reply is taken by.
       Number(typeof saved === 'string' && typeof read === 'string' && !otherFolderIdentity(saved, read)))
     this.#get = this.#db.prepare(`${SELECT} WHERE s.runtime = ? AND s.id = ?`)
-    this.#own = this.#db.prepare('SELECT title,archived,removed_at FROM sessions WHERE runtime = ? AND id = ?')
+    this.#own = this.#db.prepare('SELECT title,preview,archived,removed_at FROM sessions WHERE runtime = ? AND id = ?')
     this.#write = this.#db.prepare(`INSERT INTO sessions
       (runtime,id,origin,title,preview,cwd,repo_root,created_at,updated_at,archived,team_id,status,git)
       VALUES (?,?,?,?,?,?,(SELECT repo_root FROM repos WHERE cwd = ?),?,?,?,?,?,?)
       ON CONFLICT(runtime,id) DO UPDATE SET title=COALESCE(sessions.title,excluded.title),preview=excluded.preview,
-        cwd=excluded.cwd,repo_root=excluded.repo_root,created_at=excluded.created_at,updated_at=MAX(sessions.updated_at,excluded.updated_at),
+        cwd=excluded.cwd,repo_root=excluded.repo_root,
+        created_at=CASE WHEN sessions.created_at>0 AND excluded.created_at>0 THEN MIN(sessions.created_at,excluded.created_at) ELSE MAX(sessions.created_at,excluded.created_at) END,
+        updated_at=MAX(sessions.updated_at,excluded.updated_at),
         archived=COALESCE(?,sessions.archived),team_id=CASE WHEN ? THEN excluded.team_id ELSE sessions.team_id END,
         status=excluded.status,git=excluded.git`)
   }
@@ -328,6 +369,16 @@ export class SessionIndex {
   }
 
   #row(runtime: RuntimeId, id: SessionId): Row | undefined { return this.#get.get(runtime, id) as Row | undefined }
+
+  /** What a chat is called by, as every row of it says. */
+  #titled({ runtime, id, title, preview }: NameRow): Titled {
+    return { title, preview, ...(this.#namedBy(runtime, id, title, preview) ? { named: true as const } : {}) }
+  }
+  #nameOf(row: NameRow): string | null { return sessionLabel(this.#titled(row), '') || null }
+  /** A row as a list has it: dated by the activity it is ordered by. */
+  #listedOf(row: Row): SessionSummary { const summary = this.#summaryOf(row); return { ...summary, updatedAt: lastActivity(summary) } }
+  #summaryOf(row: Row): SessionSummary { return this.#namedBy(row.runtime, row.id, row.title, row.preview) ? { ...summaryOf(row), named: true } : summaryOf(row) }
+  #withCost(row: Row): { summary: SessionSummary; cost: number | null } { return { summary: this.#summaryOf(row), cost: storedDollars(row.usage) } }
 
   #facts(runtime: RuntimeId, id: SessionId): PendingFacts {
     const row = this.#db.prepare('SELECT value FROM meta WHERE key=?').get(pendingKey(runtime, id))
@@ -426,12 +477,24 @@ export class SessionIndex {
     this.#notify(runtime, id, false)
   }
 
+  /** Last admitted message from the person. Older chats have no known sender. */
+  chatSender(runtime: RuntimeId, id: SessionId): 'phone' | 'desktop' | null {
+    const row = this.#db.prepare('SELECT surface FROM chat_senders WHERE runtime=? AND id=?').get(runtime, id)
+    return row?.surface === 'phone' || row?.surface === 'desktop' ? row.surface : null
+  }
+
+  noteChatSender(runtime: RuntimeId, id: SessionId, surface: 'phone' | 'desktop'): void {
+    this.#db.prepare(`INSERT INTO chat_senders(runtime,id,surface)
+      SELECT runtime,id,? FROM sessions WHERE runtime=? AND id=?
+      ON CONFLICT(runtime,id) DO UPDATE SET surface=excluded.surface`).run(surface, runtime, id)
+  }
+
   #notify(runtime: RuntimeId, id: SessionId, resolveRepos = true): void {
     if (this.#closed) return
     const row = this.#row(runtime, id)
     if (row) this.#browserProfiles?.set(browserProfileStorageName(sessionBrowserProfile(runtime, id)), { runtime, id })
     if (!this.#onChange) return
-    this.#pending.set(JSON.stringify([runtime, id]), { runtime, id, resolveRepos, archived: this.#archivedOf(row), summary: row && eligible(row) && row.archived !== null ? summaryOf(row) : null })
+    this.#pending.set(JSON.stringify([runtime, id]), { runtime, id, resolveRepos, archived: this.#archivedOf(row), summary: row && eligible(row) && row.archived !== null ? this.#listedOf(row) : null })
     if (this.#scheduled) return
     this.#scheduled = true
     queueMicrotask(() => {
@@ -472,6 +535,21 @@ export class SessionIndex {
 
   isImported(runtime: RuntimeId, id: SessionId): boolean {
     return this.#row(runtime, id)?.origin === 'imported'
+  }
+
+  /**
+   * Where the desk keeps a conversation of its own, also one it removed, whose row says `imported` until it is opened again.
+   * One only in the agent's list is the agent's to place.
+   */
+  deskFolder(runtime: RuntimeId, id: SessionId): string | undefined {
+    const row = this.#row(runtime, id)
+    const origin = row?.removed_at == null ? row?.origin : this.#removedFrom(runtime, id)
+    return origin === 'imported' ? undefined : row?.cwd || undefined
+  }
+
+  /** What a removed row was before it was removed. */
+  #removedFrom(runtime: RuntimeId, id: SessionId): string {
+    return String(this.#db.prepare('SELECT value FROM meta WHERE key=?').get(removalOriginKey(runtime, id))?.value ?? 'desk')
   }
 
   /** One ordered pin list shared by every window and paired phone. */
@@ -582,6 +660,12 @@ export class SessionIndex {
     if (result.changes) this.#notify(runtime, id, false)
   }
 
+  /** Something else of a conversation is new since it was opened: what was asked for ahead of its turn's end is done. */
+  news(runtime: RuntimeId, id: SessionId, at: number): void {
+    const result = this.#db.prepare('UPDATE sessions SET last_completed_at=MAX(?,COALESCE(last_opened_at,0)+1) WHERE runtime=? AND id=?').run(at, runtime, id)
+    if (result.changes) this.#notify(runtime, id, false)
+  }
+
   /**
    * Whether any of the person's own conversations has finished a turn: the rows `list` would show, unarchived and
    * archived, but with no runtime filter, so a runtime since unregistered still counts (#2553).
@@ -602,7 +686,7 @@ export class SessionIndex {
       catch { throw new Error('Invalid session index cursor') }
       if (!Array.isArray(cursor) || cursor.length !== 4 || !Number.isFinite(cursor[0]) || typeof cursor[1] !== 'string' ||
         typeof cursor[2] !== 'string' || cursor[3] !== archived) throw new Error('Invalid session index cursor')
-      after = ' AND (s.updated_at < ? OR (s.updated_at = ? AND (s.runtime > ? OR (s.runtime = ? AND s.id > ?))))'
+      after = ` AND (${ACTIVITY} < ? OR (${ACTIVITY} = ? AND (s.runtime > ? OR (s.runtime = ? AND s.id > ?))))`
       params.push(cursor[0] as number, cursor[0] as number, cursor[1], cursor[1], cursor[2])
     }
     if (options.runtimes !== undefined) {
@@ -611,17 +695,17 @@ export class SessionIndex {
       params.push(...options.runtimes)
     }
     const rows = this.#db.prepare(`${SELECT} WHERE s.origin='desk' AND s.removed_at IS NULL AND (? = 1 OR s.team_id IS NULL)
-      AND s.archived = ?${after} ORDER BY s.updated_at DESC,s.runtime,s.id LIMIT ?`).all(...params, pageSize + 1) as unknown as Row[]
+      AND s.archived = ?${after} ORDER BY ${ACTIVITY} DESC,s.runtime,s.id LIMIT ?`).all(...params, pageSize + 1) as unknown as Row[]
     const data = rows.slice(0, pageSize)
     const last = data.at(-1)
     return {
       data: data.map(row => ({
-        ...summaryOf(row),
+        ...this.#listedOf(row),
         ...(options.includeTeamSeats && row.team_id ? { teamId: row.team_id } : {}),
         ...(options.includeTeamSeats && (row.folder_path || row.cwd) && row.folder_pending ? { folderPending: true } : {}),
       })),
       nextCursor: rows.length > pageSize && last
-        ? sessionIndexCursorOf({ updatedAt: last.updated_at, runtime: last.runtime, id: last.id }, options.archived) : null,
+        ? sessionIndexCursorOf(this.#listedOf(last), options.archived) : null,
     }
   }
 
@@ -635,7 +719,8 @@ export class SessionIndex {
     const needle = query.trim().toLocaleLowerCase()
     if (!needle || !runtimes.length) return { data: [], complete: true }
     const words = meaningfulWords(needle)
-    const rows = this.#db.prepare(`SELECT s.runtime, s.id, s.updated_at, s.team_id,
+    const rows = this.#db.prepare(`SELECT s.runtime, s.id, ${ACTIVITY} AS activity, s.team_id,
+        COALESCE(r.runtime,s.runtime) AS named_runtime, COALESCE(r.id,s.id) AS named_id,
         CASE WHEN r.id IS NULL THEN s.title ELSE r.title END AS title,
         CASE WHEN r.id IS NULL THEN s.preview ELSE r.preview END AS preview
       FROM sessions s
@@ -643,13 +728,13 @@ export class SessionIndex {
       LEFT JOIN conversation_segments o ON o.conversation_id=m.conversation_id AND o.position=0
       LEFT JOIN sessions r ON r.runtime=o.runtime AND r.id=o.id
       WHERE s.origin='desk' AND s.removed_at IS NULL AND (? = 1 OR s.team_id IS NULL) AND s.archived=0
-        AND s.runtime IN (${runtimes.map(() => '?').join(',')})`).iterate(Number(includeTeamSeats), ...runtimes) as Iterable<Pick<Row, 'runtime' | 'id' | 'updated_at' | 'team_id' | 'title' | 'preview'>>
+        AND s.runtime IN (${runtimes.map(() => '?').join(',')})`).iterate(Number(includeTeamSeats), ...runtimes) as Iterable<NameRow & Pick<Row, 'team_id'> & { activity: number } & { named_runtime: RuntimeId; named_id: SessionId }>
     const found: { rank: number; runtime: RuntimeId; id: SessionId; updatedAt: number; seat: boolean }[] = []
     for (const row of rows) {
       // A short name leaves words of the first message out, so the whole line is searched beside it.
-      const rank = Math.min(Infinity, ...labelLines(row.title, row.preview).map(line => line.toLocaleLowerCase()).map(text =>
+      const rank = Math.min(Infinity, ...labelLines(this.#titled({ ...row, runtime: row.named_runtime, id: row.named_id })).map(line => line.toLocaleLowerCase()).map(text =>
         text === needle ? 0 : text.startsWith(needle) ? 1 : text.includes(needle) ? 2 : words.length > 1 && hasEveryWord(text, words) ? 3 : Infinity))
-      if (rank !== Infinity) found.push({ rank, runtime: row.runtime, id: row.id, updatedAt: row.updated_at, seat: row.team_id !== null })
+      if (rank !== Infinity) found.push({ rank, runtime: row.runtime, id: row.id, updatedAt: row.activity, seat: row.team_id !== null })
     }
     found.sort((a, b) => a.rank - b.rank || sessionIndexCompare(a, b))
     // One query for the rows that go back, then in the order found above: a query each costs twenty times that.
@@ -658,7 +743,7 @@ export class SessionIndex {
     const read = new Map((this.#db.prepare(`${SELECT} WHERE (s.runtime,s.id) IN
         (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?))`)
       .all(JSON.stringify(first.map(one => [one.runtime, one.id]))) as unknown as Row[]).map(row => [JSON.stringify([row.runtime, row.id]), row]))
-    return { data: first.flatMap(one => { const row = read.get(JSON.stringify([one.runtime, one.id])); return row ? [{ ...summaryOf(row), ...(row.team_id ? { teamId: row.team_id } : {}) }] : [] }),
+    return { data: first.flatMap(one => { const row = read.get(JSON.stringify([one.runtime, one.id])); return row ? [{ ...this.#listedOf(row), ...(row.team_id ? { teamId: row.team_id } : {}) }] : [] }),
       complete: first.length === found.length }
   }
 
@@ -694,7 +779,7 @@ export class SessionIndex {
       WHERE s.origin='desk' AND s.removed_at IS NULL AND s.team_id IS NULL AND s.archived = ?${after}
       ORDER BY activity DESC, s.runtime, s.id LIMIT ?)
       ${SELECT} JOIN page ON page.runtime=s.runtime AND page.id=s.id ORDER BY page.activity DESC, s.runtime, s.id`).all(...params, pageSize + 1) as unknown as Row[]
-    const data = rows.slice(0, pageSize).map(summaryWithCost)
+    const data = rows.slice(0, pageSize).map(row => this.#withCost(row))
     const last = data.at(-1)?.summary
     return {
       rows: data,
@@ -786,7 +871,7 @@ export class SessionIndex {
     const rows = this.#db.prepare(`${SELECT} WHERE s.origin='desk' AND s.removed_at IS NULL AND s.team_id IS NULL AND ${ACTIVITY} >= ?
       AND json_extract(s.usage,'$.cost.currency') = 'USD' AND json_extract(s.usage,'$.cost.amount') > 0
       ORDER BY json_extract(s.usage,'$.cost.amount') DESC LIMIT ?`).all(since, Math.max(1, Math.floor(limit))) as unknown as Row[]
-    return rows.flatMap(row => { const cost = storedDollars(row.usage); return cost === null ? [] : [{ summary: summaryOf(row), cost }] })
+    return rows.flatMap(row => { const cost = storedDollars(row.usage); return cost === null ? [] : [{ summary: this.#summaryOf(row), cost }] })
   }
 
   /** One page, one transaction. Desk metadata/body and removal tombstones win. */
@@ -890,7 +975,7 @@ export class SessionIndex {
     const size = Math.min(500, Math.max(1, Math.floor(options.pageSize ?? 50)))
     const rows = this.#db.prepare(`${SELECT} WHERE ${where} ORDER BY s.updated_at DESC,s.runtime,s.id LIMIT ?`).all(...params, size + 1) as unknown as Row[]
     const data = rows.slice(0, size), last = data.at(-1)
-    return { data: data.map(row => ({ ...summaryOf(row), hidden: row.removed_at !== null })), nextCursor: rows.length > size && last
+    return { data: data.map(row => ({ ...this.#summaryOf(row), hidden: row.removed_at !== null })), nextCursor: rows.length > size && last
       ? Buffer.from(JSON.stringify([last.updated_at, last.runtime, last.id, Boolean(options.includeHidden)])).toString('base64url') : null }
   }
 
@@ -934,14 +1019,23 @@ export class SessionIndex {
     return at + SESSION_REMOVE_UNDO_MS
   }
 
+  /** A stopped start took this chat back before anything was said in it: no removal counts it as having been anywhere. */
+  takeBackUnused(runtime: RuntimeId, id: SessionId): void {
+    this.#db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES (?,'')").run(unusedKey(runtime, id))
+  }
+
+  private takenBackUnused(runtime: RuntimeId, id: SessionId): boolean {
+    return this.#db.prepare('SELECT 1 FROM meta WHERE key=?').get(unusedKey(runtime, id)) !== undefined
+  }
+
   undoRemove(runtime: RuntimeId, id: SessionId): void {
     const row = this.#row(runtime, id)
     if (!row || row.removed_at === null) return
     if (Date.now() >= row.removed_at + SESSION_REMOVE_UNDO_MS) throw new Error('The Undo window has ended.')
     this.#transaction(() => {
-      const origin = this.#db.prepare('SELECT value FROM meta WHERE key=?').get(removalOriginKey(runtime, id))?.value ?? 'desk'
-      this.#db.prepare('UPDATE sessions SET origin=?,removed_at=NULL WHERE runtime=? AND id=?').run(String(origin), runtime, id)
+      this.#db.prepare('UPDATE sessions SET origin=?,removed_at=NULL WHERE runtime=? AND id=?').run(this.#removedFrom(runtime, id), runtime, id)
       this.#db.prepare('DELETE FROM meta WHERE key=?').run(removalOriginKey(runtime, id))
+      this.#db.prepare('DELETE FROM meta WHERE key=?').run(unusedKey(runtime, id))
     })
     this.#notify(runtime, id)
   }
@@ -954,6 +1048,7 @@ export class SessionIndex {
     this.#db.prepare('DELETE FROM simulator_claims WHERE runtime=? AND id=?').run(runtime, id)
     this.setPinned(runtime, id, false)
     this.forgetStartCommit(runtime, id)
+    this.#db.prepare('DELETE FROM meta WHERE key=?').run(unusedKey(runtime, id))
     this.setWorktreePlace(runtime, id, null)
     this.#forgetAnswers(runtime, id)
     this.#db.prepare('DELETE FROM brief_runs WHERE runtime=? AND id=?').run(runtime, id)
@@ -1044,7 +1139,7 @@ export class SessionIndex {
 
   get(runtime: RuntimeId, id: SessionId): SessionSummary | null {
     const row = this.#row(runtime, id)
-    return row ? summaryOf(row) : null
+    return row ? this.#summaryOf(row) : null
   }
 
   /** The name saved with a conversation, or null where it has none or is not kept here. */
@@ -1052,10 +1147,62 @@ export class SessionIndex {
     return (this.#own.get(runtime, id) as Pick<Row, 'title'> | undefined)?.title ?? null
   }
 
+  /** That name with whether somebody gave it, or null where the conversation has none or is not kept here. */
+  titled(runtime: RuntimeId, id: SessionId): Titled | null {
+    const row = this.#own.get(runtime, id) as Pick<Row, 'title' | 'preview'> | undefined
+    return row?.title == null ? null : this.#titled({ runtime, id, title: row.title, preview: row.preview })
+  }
+
   /** What the list calls a conversation: its title, or its first message. Null when it has neither. */
   called(runtime: RuntimeId, id: SessionId): string | null {
     const row = this.#row(runtime, id)
-    return row ? nameOf(row) : null
+    return row ? this.#nameOf(row) : null
+  }
+
+  /** A turn has begun. False when it was known already: the first word of its start is the one kept. */
+  turnBegan(runtime: RuntimeId, id: SessionId, turn: string, began: number): boolean {
+    return this.#db.prepare('INSERT INTO turn_work(runtime,id,turn,began) VALUES(?,?,?,?) ON CONFLICT DO NOTHING')
+      .run(runtime, id, turn, began).changes > 0
+  }
+
+  setTurnBefore(runtime: RuntimeId, id: SessionId, turn: string, files: readonly string[], base: string | null): void {
+    this.#db.prepare('UPDATE turn_work SET before=? WHERE runtime=? AND id=? AND turn=?').run(JSON.stringify({ base, files }), runtime, id, turn)
+  }
+
+  turnEnded(runtime: RuntimeId, id: SessionId, turn: string, ended: number): void {
+    this.#db.prepare('UPDATE turn_work SET ended=? WHERE runtime=? AND id=? AND turn=?').run(ended, runtime, id, turn)
+  }
+
+  /** A turn from before the desk kept any has no row yet: it gets one, with the times the chat itself has for it. */
+  keepTurnCommits(runtime: RuntimeId, id: SessionId, turn: string, answer: KeptTurnCommits,
+    times: { readonly startedAt?: number | null; readonly completedAt?: number | null } = {}): void {
+    const { startedAt = null, completedAt = null } = times
+    this.#db.prepare(`INSERT INTO turn_work(runtime,id,turn,began,ended,answer) VALUES(?,?,?,?,?,?)
+      ON CONFLICT(runtime,id,turn) DO UPDATE SET answer=excluded.answer`)
+      .run(runtime, id, turn, startedAt ?? 0, startedAt === null ? null : completedAt, JSON.stringify(answer))
+  }
+
+  /** What each turn that was looked at came to, and nothing else of it. */
+  turnAnswers(runtime: RuntimeId, id: SessionId): ReadonlyMap<string, KeptTurnCommits> {
+    const rows = this.#db.prepare('SELECT turn,answer FROM turn_work WHERE runtime=? AND id=? AND answer IS NOT NULL').all(runtime, id)
+    return new Map(rows.map((row) => [String(row.turn), JSON.parse(String(row.answer)) as KeptTurnCommits]))
+  }
+
+  /** What is kept of a conversation's turns, or of one of them. */
+  turnWork(runtime: RuntimeId, id: SessionId, turn?: string): readonly TurnWork[] {
+    const rows = this.#db.prepare(`SELECT turn,began,ended,before,answer FROM turn_work WHERE runtime=? AND id=?${turn === undefined ? '' : ' AND turn=?'}`)
+      .all(runtime, id, ...turn === undefined ? [] : [turn])
+    return rows.map((row) => {
+      const read = row.before === null ? {} : JSON.parse(String(row.before)) as { base?: string | null; files?: string[] }
+      return {
+        turn: String(row.turn),
+        began: Number(row.began),
+        ended: row.ended === null ? null : Number(row.ended),
+        before: read.files ?? [],
+        base: read.base ?? null,
+        answer: row.answer === null ? null : JSON.parse(String(row.answer)) as KeptTurnCommits,
+      }
+    })
   }
 
   turnReverted(runtime: RuntimeId, id: SessionId, turn: string): boolean {
@@ -1210,7 +1357,7 @@ export class SessionIndex {
         this.#db.prepare('UPDATE session_folders SET identity=? WHERE runtime=? AND id=?').run(identity, runtime, id)
         this.#db.prepare('DELETE FROM server_permissions WHERE runtime=? AND id=?').run(runtime, id)
         this.#db.prepare('UPDATE sessions SET git=NULL WHERE runtime=? AND id=?').run(runtime, id)
-        this.#db.prepare('DELETE FROM meta WHERE key=?').run(startCommitKey(runtime, id))
+        this.forgetStartCommit(runtime, id)
         this.#saveFolderSince(runtime, id, since)
       }
     })
@@ -1239,11 +1386,11 @@ export class SessionIndex {
   storageWorktrees(path?: string): readonly IndexedWorktree[] {
     const indexedPath = windowsPaths ? 'worktree_path_key(w.path)' : 'w.path'
     const rows = this.#db.prepare(`SELECT w.runtime,w.id,w.path,w.branch,w.root,w.state,COALESCE(s.title,w.title) AS title,s.preview,
-      COALESCE(s.updated_at,w.updated_at) AS updatedAt,(s.id IS NULL OR s.removed_at IS NOT NULL) AS hidden,(p.id IS NOT NULL) AS pinned
+      MAX(COALESCE(s.updated_at,w.updated_at),COALESCE(s.last_completed_at,0)) AS updatedAt,(s.id IS NULL OR s.removed_at IS NOT NULL) AS hidden,(p.id IS NOT NULL) AS pinned
       FROM session_worktrees w LEFT JOIN sessions s USING(runtime,id) LEFT JOIN session_pins p ON p.runtime=w.runtime AND p.id=w.id
       ${path === undefined ? '' : `WHERE ${indexedPath}=?`}`)
       .all(...(path === undefined ? [] : [worktreePathKey(path)])) as unknown as (IndexedWorktree & { preview: string | null })[]
-    return rows.map(({ preview, ...row }) => ({ ...row, title: nameOf({ title: row.title, preview }) }))
+    return rows.map(({ preview, ...row }) => ({ ...row, title: this.#nameOf({ ...row, preview }) }))
   }
 
   storageCache(): { count: number; bytes: number } {
@@ -1256,20 +1403,24 @@ export class SessionIndex {
     const key = worktreePathKey(path)
     // In SQLite's binary ordering, '0' immediately follows '/'. The range
     // selects only this path's children and uses the cwd index on POSIX.
-    return this.#db.prepare(`SELECT s.runtime,s.id,s.updated_at AS updatedAt,(p.id IS NOT NULL) AS pinned
+    return this.#db.prepare(`SELECT s.runtime,s.id,${ACTIVITY} AS updatedAt,(p.id IS NOT NULL) AS pinned
       FROM sessions s LEFT JOIN session_pins p USING(runtime,id)
       WHERE ${cwd}=? OR (${cwd}>=? AND ${cwd}<?)`)
       .all(key, key + '/', key + '0') as unknown as StorageWorktreeOwner[]
   }
 
-  /** Every conversation ever recorded in a folder, also a removed one. `listed`: it is on the lists now. */
+  /**
+   * Every conversation ever recorded in a folder, also a removed one. `listed`: it is on the lists now. One a stopped
+   * start took back before anything was said in it was never there.
+   */
   everIn(path: string): readonly { readonly runtime: RuntimeId; readonly id: SessionId; readonly listed: 0 | 1 }[] {
     const cwd = windowsPaths ? 'worktree_path_key(cwd)' : 'cwd'
     const key = worktreePathKey(path)
-    return this.#db.prepare(`SELECT runtime,id,(removed_at IS NULL AND (archived IS NULL OR archived=0)) AS listed FROM sessions
+    return (this.#db.prepare(`SELECT runtime,id,(removed_at IS NULL AND (archived IS NULL OR archived=0)) AS listed FROM sessions
         WHERE ${cwd}=? OR (${cwd}>=? AND ${cwd}<?)
       UNION SELECT runtime,id,0 FROM session_worktrees WHERE path=?`)
-      .all(key, key + '/', key + '0', path) as unknown as { runtime: RuntimeId; id: SessionId; listed: 0 | 1 }[]
+      .all(key, key + '/', key + '0', path) as unknown as { runtime: RuntimeId; id: SessionId; listed: 0 | 1 }[])
+      .filter(row => row.listed === 1 || !this.takenBackUnused(row.runtime, row.id))
   }
 
   /** The commit HEAD pointed at when the conversation's first message went out; kept once, never moved. */
@@ -1282,9 +1433,19 @@ export class SessionIndex {
     this.#db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING').run(startCommitKey(runtime, id), sha)
   }
 
-  /** The conversation is gone for good (or its Undo window ended): so is the commit kept for it. */
+  /** The conversation is gone for good (or its Undo window ended): so is what is kept of where it began. */
   forgetStartCommit(runtime: RuntimeId, id: SessionId): void {
-    this.#db.prepare('DELETE FROM meta WHERE key=?').run(startCommitKey(runtime, id))
+    this.#db.prepare('DELETE FROM meta WHERE key IN (?,?)').run(startCommitKey(runtime, id), taskStartKey(runtime, id))
+  }
+
+  /** What already lay changed in a task's folder as it began (`task-start.ts`). The first one stands: a message that goes on with the task begins no other. */
+  rememberTaskStart(runtime: RuntimeId, id: SessionId, start: TaskStart): void {
+    this.#db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING').run(taskStartKey(runtime, id), JSON.stringify(start))
+  }
+
+  taskStart(runtime: RuntimeId, id: SessionId): TaskStart | null {
+    const row = this.#db.prepare('SELECT value FROM meta WHERE key=?').get(taskStartKey(runtime, id))
+    return row ? JSON.parse(String(row.value)) as TaskStart : null
   }
 
   worktreePlace(runtime: RuntimeId, id: SessionId): WorktreePlace | null {

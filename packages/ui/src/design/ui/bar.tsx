@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils'
  *           `rail` is `box` on the left column's tighter gutter
  *           (`--hd-rail-inset`) on both sides: the column's own top row and
  *           seat, whose controls and names stand over its rows.
+ *           `page` starts where the words under the bar do (`--hd-page-gutter`).
  *   corner  The bar owns the window's top-left corner, so its leading padding
  *           is at least the room the native window buttons take. See
  *           `--titlebar-inset` in `app.css`.
@@ -52,8 +53,9 @@ const Bar = ({
   ...props
 }: React.ComponentProps<'div'> & {
   as?: 'div' | 'header' | 'footer'
-  inset?: 'box' | 'ink' | 'rail'
-  size?: 'default' | 'lg'
+  inset?: 'box' | 'ink' | 'rail' | 'page'
+  /** `sm` heads one of several panes shown at once, under the bar that heads them all. */
+  size?: 'default' | 'sm' | 'lg'
   corner?: boolean
   rule?: 'top' | 'bottom'
   /** Paint a seam without consuming a pixel of the controls' region. */
@@ -74,11 +76,12 @@ const Bar = ({
       surface === 'page' && 'bg-(--hd-background)',
       surface === 'sidebar' && 'bg-(--hd-sidebar-plate)',
       inset === 'rail' ? 'pr-(--hd-rail-inset)' : 'pr-(--hd-bar-pad)',
-      size === 'lg' ? 'h-(--hd-bar-h-lg)' : 'h-(--hd-bar-h)',
+      size === 'lg' ? 'h-(--hd-bar-h-lg)' : size === 'sm' ? 'h-(--hd-bar-h-sm)' : 'h-(--hd-bar-h)',
       grow && ['h-auto py-(--hd-space-1)', 'min-h-(--hd-bar-h)'],
       inset === 'box' && (corner ? 'pl-[max(var(--hd-bar-pad),var(--titlebar-inset,0px))]' : 'pl-(--hd-bar-pad)'),
       inset === 'ink' && (corner ? 'pl-[max(var(--hd-bar-ink),var(--titlebar-inset,0px))]' : 'pl-(--hd-bar-ink)'),
       inset === 'rail' && (corner ? 'pl-[max(var(--hd-rail-inset),var(--titlebar-inset,0px))]' : 'pl-(--hd-rail-inset)'),
+      inset === 'page' && 'pl-(--hd-page-gutter)',
       rule === 'bottom' && !paintedRule && 'border-b border-(--hd-border)',
       rule === 'top' && !paintedRule && 'border-t border-(--hd-border)',
       paintedRule && rule && ['relative after:absolute after:pointer-events-none after:inset-x-0 after:h-(--hd-border-width) after:bg-(--hd-border)', rule === 'top' ? 'after:top-0' : 'after:bottom-0'],

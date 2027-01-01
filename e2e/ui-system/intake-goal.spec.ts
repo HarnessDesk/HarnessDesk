@@ -142,7 +142,7 @@ test('an agent approval shares its session request, keeps the Chat draft, and an
   await page.goto('/preview.html')
   const frame = triggerFrame(page)
   await scene(page, 'approval')
-  const chat = frame.locator('[data-team-page="room"]')
+  const chat = frame.locator('[data-bar-tab="room"]')
   await expect(chat).toHaveAttribute('title', '1 pending reply')
   await expect(chat.locator('[data-slot="dot"][data-pulse]')).toHaveCount(1)
   await showChat(frame)
@@ -168,7 +168,7 @@ test('an agent approval shares its session request, keeps the Chat draft, and an
   expect(await answers()).toEqual([])
 
   await card.getByRole('button', { name: 'Open conversation', exact: true }).click()
-  const sessionRequest = frame.locator('[data-slot="approval-dialog-scope"] [role="dialog"]')
+  const sessionRequest = frame.locator('[data-slot="approval-card"][data-chat-request]')
   await expect(sessionRequest).toBeVisible()
   await expect(sessionRequest.locator('[data-slot="approval-code"]')).toHaveText('pnpm test')
   expect(await answers()).toEqual([])
@@ -200,6 +200,8 @@ test('an agent approval shares its session request, keeps the Chat draft, and an
   await expect(stateChip(frame)).toHaveAttribute('aria-label', 'Running')
   await composer.focus()
   expect(await composer.evaluate(node => ({ start: node.selectionStart, end: node.selectionEnd, direction: node.selectionDirection }))).toEqual(draftSelection)
+  // A digit within a second of an answer is treated as part of that answer.
+  await page.waitForTimeout(1_100)
   await page.keyboard.press('1')
   await expect(composer).toHaveValue('Keep this draft 11')
   expect(await answers()).toHaveLength(1)

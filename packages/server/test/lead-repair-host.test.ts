@@ -10,6 +10,7 @@ import { LeadPrFollow } from '../src/lead/pr-follow.js'
 import { IntakePlane } from '../src/intake/plane.js'
 import { createLeadRig, observedResult } from './fixtures/lead-rig.js'
 import { tempDir } from './scratch.js'
+import './fixtures/own-git.js'
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 

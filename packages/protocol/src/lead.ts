@@ -694,8 +694,8 @@ export interface LeadThreadSend {
   readonly text: string
   /** Which device wrote it, so an answer to a question can name who answered. The phone link sets it itself. */
   readonly device?: import('./lead-presence.js').LeadDeviceRef
-  /** The id of the message whose option this text answers, when it is a tapped option. */
-  readonly ask?: string
+  /** The question being answered, or null for a message the person is sending as ordinary words. */
+  readonly ask?: string | null
   /** While the Lead is at work, or others wait: keep it waiting (`LeadWaiting`) instead of refusing it with `lead-request-in-flight`. */
   readonly queue?: true
 }
@@ -1170,7 +1170,7 @@ export const nextLeadRevision = (current: LeadRevision): LeadRevision => {
   return revision(parsed + 1)
 }
 
-export const parseLeadThreadSend: Validator<LeadThreadSend> = omitUnset(object<LeadThreadSend>({ idempotencyKey: id, text: prose, device: optional(parseLeadDeviceRef), ask: optional(id), queue: optional((value, path = '') => value === true ? true as const : fail(path, 'expected true')) }), ['device', 'ask', 'queue'])
+export const parseLeadThreadSend: Validator<LeadThreadSend> = omitUnset(object<LeadThreadSend>({ idempotencyKey: id, text: prose, device: optional(parseLeadDeviceRef), ask: optional(nullable(id)), queue: optional((value, path = '') => value === true ? true as const : fail(path, 'expected true')) }), ['device', 'ask', 'queue'])
 const waitingRevision = integer(0, Number.MAX_SAFE_INTEGER)
 export const parseLeadWaiting: Validator<LeadWaiting> = omitUnset(object<LeadWaiting>({
   messages: list(object<LeadWaitingMessage>({ id, text: prose, at: integer(0, Number.MAX_SAFE_INTEGER), rev: waitingRevision }), LEAD_WAITING_LIMITS.messages, 0, message => message.id),

@@ -146,7 +146,7 @@ export const GoalFindings = ({ goal }: { readonly goal: string }) => {
   return (
     <ToolPane variant="integrated" ground="page" aria-label="Findings">
       <ToolPaneBody bleed>
-        <Page width="wide">
+        <Page width="wide" align="start">
         {!noFindings && (hasCountedFindings || !boundPr) && <Toolbar facts role="group" aria-label="Findings summary">
           {hasCountedFindings && <span><Text role="member">{openCount} open</Text><Text role="muted">{` · ${state?.totals ? `${state.totals.blocking} blocking` : 'blocking not recorded'}${allCount > openCount ? ` · ${allCount} in all` : ''}`}</Text></span>}
           {!boundPr && <Text role="meta" title={record ? undefined : 'These findings stay on this desk until the Team has a pull request.'}>{record ? 'No pull request was bound' : 'No pull request yet'}</Text>}

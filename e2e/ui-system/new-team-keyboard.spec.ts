@@ -1,24 +1,42 @@
 import { expect, test } from '@playwright/test'
 
 /*
- * A seat's settings are a panel of menus. Closing one of them with Escape
- * gives focus back to its button, and Tab from there must reach the next
- * setting: it once jumped to the dialog's close button instead, where an
- * Enter closed the whole New Team (UX round 12-15).
+ * A seat's panel is three open lists. Tab steps through them as it would
+ * through three controls, and Escape gives focus back to the seat's button.
+ * Tab from there must reach the next setting: it once jumped to the dialog's
+ * close button instead, where an Enter closed the whole New Team (UX round
+ * 12-15).
  */
-test('Tab after a seat menu closes on Escape reaches the next setting, not the dialog’s close button', async ({ page }) => {
+test('Tab after a seat panel closes on Escape reaches the next setting, not the dialog’s close button', async ({ page }) => {
   await page.goto('/preview.html?race-entry=form&theme=light')
-  await expect(page.getByRole('dialog', { name: 'New Team', exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Configure Attempt B', exact: true }).click()
-  const runtime = page.getByRole('button', { name: 'Runtime for Attempt B', exact: true })
-  await runtime.focus()
-  await page.keyboard.press('Enter')
-  await expect(page.getByRole('menu')).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(runtime).toBeFocused()
-  await page.keyboard.press('Tab')
-  await expect(page.getByRole('button', { name: 'Model for Attempt B', exact: true })).toBeFocused()
-  await expect(page.getByRole('group', { name: 'Attempt B configuration', exact: true })).toBeVisible()
+  const dialog = page.getByRole('dialog', { name: 'New Team', exact: true })
+  await expect(dialog).toBeVisible()
+  const configure = page.getByRole('button', { name: 'Configure Attempt B', exact: true })
+  const panel = page.getByRole('group', { name: 'Attempt B configuration', exact: true })
+  const picked = (field: string) => page.getByRole('group', { name: `${field} for Attempt B`, exact: true }).getByRole('menuitemradio', { checked: true })
+  const instructions = panel.getByRole('combobox')
+  const press = async (key: string, lands: typeof configure) => { await page.keyboard.press(key); await expect(lands).toBeFocused() }
+  await configure.focus()
+  await press('Enter', picked('Runtime'))
+  await press('Tab', picked('Model'))
+  await press('Tab', picked('Effort'))
+  await press('Shift+Tab', picked('Model'))
+  await press('Tab', picked('Effort'))
+  await press('Tab', instructions)
+  await press('Shift+Tab', picked('Effort'))
+  await press('Escape', configure)
+  await expect(panel).toHaveCount(0)
+  const next = dialog.getByRole('button', { name: 'Details', exact: true })
+  await press('Tab', next)
+  // Off the end of the panel is the same next setting.
+  await configure.focus()
+  await press('Enter', picked('Runtime'))
+  await press('Tab', picked('Model'))
+  await press('Tab', picked('Effort'))
+  await press('Tab', instructions)
+  await press('Tab', next)
+  await expect(panel).toHaveCount(0)
+  await expect(dialog).toBeVisible()
 })
 
 /*
@@ -53,16 +71,22 @@ test('Tab from the last seat passes over the plan drawing', async ({ page }) => 
 })
 
 /* A seat's Runtime menu opened 160px past the dialog's right edge (UX round 12-15). */
-test('a seat’s Runtime menu opens inside the dialog', async ({ page }) => {
+test('a seat’s panel opens inside the dialog, with all three lists in it', async ({ page }) => {
   await page.goto('/preview.html?race-entry=form&theme=light')
   const dialog = page.getByRole('dialog', { name: 'New Team', exact: true })
   await page.getByRole('button', { name: 'Configure Attempt B', exact: true }).click()
-  await page.getByRole('button', { name: 'Runtime for Attempt B', exact: true }).click()
-  const menu = page.getByRole('menu')
-  await expect(menu).toBeVisible()
-  const [box, frame] = [await menu.boundingBox(), await dialog.locator('[data-slot="modal-dialog-body"]').boundingBox()]
-  expect(box!.x).toBeGreaterThanOrEqual(frame!.x)
-  expect(box!.x + box!.width).toBeLessThanOrEqual(frame!.x + frame!.width)
+  const panel = page.locator('[data-slot="popover-popup"]').filter({ has: page.getByRole('group', { name: 'Attempt B configuration', exact: true }) })
+  await expect(panel).toBeVisible()
+  const frame = (await dialog.locator('[data-slot="modal-dialog-body"]').boundingBox())!
+  const box = (await panel.boundingBox())!
+  expect(box.x).toBeGreaterThanOrEqual(frame.x)
+  expect(box.x + box.width).toBeLessThanOrEqual(frame.x + frame.width)
+  for (const field of ['Runtime', 'Model', 'Effort']) {
+    const list = (await panel.getByRole('group', { name: `${field} for Attempt B`, exact: true }).boundingBox())!
+    expect(list.x, field).toBeGreaterThanOrEqual(box.x)
+    expect(list.x + list.width, field).toBeLessThanOrEqual(box.x + box.width)
+    expect(list.y + list.height, field).toBeLessThanOrEqual(box.y + box.height)
+  }
 })
 
 /* The task's label stayed under the dialog's head when Tab reached its box (UX round 12-15). */

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { WorktreeMergeState } from '@harnessdesk/protocol'
 
-import { commitSubject, mergeBackMark, mergeBackShown, mergeBackView, someFiles } from './merge-back'
+import { commitSubject, mergeBackMark, mergeBackShown, mergeBackView, someFiles, type MergeBackSight } from './merge-back'
 
 const STATE: WorktreeMergeState = { base: 'main', branch: 'harnessdesk/parser', tip: 'b1b1b1b', baseTip: 'a0a0a0a', ahead: 2, behind: 0, uncommitted: [], merging: false, mergeHead: null, conflicts: [] }
 
@@ -14,10 +14,23 @@ describe('mergeBackView', () => {
   })
 
   it('offers to bring the base in first only when it has moved', () => {
-    expect(mergeBackView(STATE)?.choices.map((choice) => choice.id)).toEqual(['merge', 'later'])
+    expect(mergeBackView(STATE)?.choices.map((choice) => choice.id)).toEqual(['merge', 'see', 'later'])
     const behind = mergeBackView({ ...STATE, behind: 3 })
     expect(behind?.detail).toContain('main has 3 new commits since this branch started.')
-    expect(behind?.choices.map((choice) => choice.id)).toEqual(['merge', 'bring', 'later'])
+    expect(behind?.choices.map((choice) => choice.id)).toEqual(['merge', 'see', 'bring', 'later'])
+  })
+
+  it('has a merge to press only for commits that can be opened first', () => {
+    const none = { own: null, read: null }
+    const pressable = (state: WorktreeMergeState, sight: MergeBackSight) => mergeBackView(state, null, '', '/w', none, sight)?.choices
+      .filter((choice) => !choice.disabled && (choice.id === 'merge' || choice.id === 'commit' || choice.id === 'bring')).map((choice) => choice.id)
+    const mixed = { ...STATE, uncommitted: ['a.ts'] }
+    expect(pressable(STATE, 'shown')).toEqual(['merge'])
+    expect(pressable(mixed, 'shown')).toEqual(['commit'])
+    for (const sight of ['reading', 'commits', 'folder'] as const) for (const state of [STATE, mixed]) expect(pressable(state, sight), sight).toEqual([])
+    // Files that are only in the working tree are named on the card and listed in Changes: there is no commit to read.
+    expect(pressable({ ...mixed, ahead: 0 }, 'commits')).toEqual(['commit'])
+    expect(mergeBackView({ ...STATE, ahead: 1 }, null, '', '/w', none, 'commits')?.detail).toBe('What it changes could not be read, so no merge is offered here. History lists the commits one by one.')
   })
 
   it('asks for a commit before a merge, and for an abort while one is underway', () => {

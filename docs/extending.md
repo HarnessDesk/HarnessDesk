@@ -387,23 +387,31 @@ arguments cannot replace it. `ctx.shell.run` runs there by default, and an
 explicit `cwd` is resolved against that root and must remain inside it, with
 the same manifest grants and symlink checks.
 
-When that checkout is the open folder's — as it is for a conversation with no
-checkout of its own, and for one started in the folder the person opened,
-whether that is a repository, a subfolder of one, a linked worktree or a folder
-reached through a link — `ctx.fs`, `ctx.editor`, `ctx.workspace` and
-`ctx.harness.workspaceRoot` work in the open workspace as it was opened, with
-its branch. Context providers and chips follow the same rule: a subfolder, a
-linked worktree, a folder reached through a link, and a subfolder of a linked
-worktree keep their opened root, branch and files, including for a Seat started
-in that checkout. When it is another checkout, including a Seat's own main
-checkout while a linked worktree is open, an isolated lane or another clone,
-they follow the call there: `ctx.fs` resolves relative paths against it and
-refuses a path outside it, `ctx.editor` shows and marks files there,
-`ctx.workspace.root` and `ctx.harness.workspaceRoot` name it, and
-`ctx.workspace.branch` is `null`, because the branch is a fact the host knows
-only about the folder it opened. Without a checkout in the invocation scope,
-and in hooks and slash commands (which do not enter the caller's checkout yet),
-the open workspace remains the default and boundary.
+That checkout is the conversation's own, whatever the window shows: the project
+its folder is in, as the person opened it, or its worktree. A conversation whose
+folder is in no opened project has none. Its calls run all the same, so a tool
+that needs no folder works there. Whatever asks for the folder throws an error
+whose message says why there is none and what to do about it: `ctx.workspace.root`
+and `ctx.harness.workspaceRoot`, a read or write through `ctx.fs` or `ctx.editor`,
+`ctx.shell.run`, `ctx.forge`, `ctx.servers`, `ctx.store`, `ctx.runRecord` and an
+artifact put from a path. Let it through, and the agent and the person read that
+sentence. A hook that throws it stops the call it is about, as any failed
+`preToolUse` hook does. When the checkout is the folder that is open in the window —
+a repository, a subfolder of one, a linked worktree or a folder reached through
+a link — `ctx.fs`, `ctx.editor`, `ctx.workspace` and `ctx.harness.workspaceRoot`
+work in the open workspace as it was opened, with its branch. Context providers
+and chips follow the same rule, and so does a Seat started in that checkout.
+When it is another checkout, including a main checkout while a linked worktree
+is open, an isolated lane or another clone, they follow the call there: `ctx.fs`
+resolves relative paths against it and refuses a path outside it, `ctx.editor`
+shows and marks files there, `ctx.workspace.root` and
+`ctx.harness.workspaceRoot` name it, and `ctx.workspace.branch` is `null`,
+because the branch is a fact the host knows only about the folder it opened. A
+hook works where the call it is about does, and a slash command given in a
+conversation works in that conversation's checkout. What any of them leaves
+running after its answer, in a timer for instance, stays there. Without a checkout in the
+invocation scope, as for a call or a command that belongs to no conversation, the
+open workspace remains the default and boundary.
 
 The host admits managed lanes and the particular linked checkout the person
 opened, using the project identity captured at open. A new Seat whose requested
@@ -1463,7 +1471,7 @@ up to 64 KB) and its Stop. `run` gets the job's `input`, and `job` gives:
 | `job.log(line)` | A line in the job's log |
 | `job.signal` | Aborts when someone presses Stop or the desk shuts down; your own waits should listen for it. A program the job runs through `ctx.shell` or `ctx.programs`, with everything it started, and a request still under way end then, and also when `run` returns, so wait for what you still need. After either, a program you ask for is not started: it answers `exitCode: -1` |
 | `job.workDir` | A folder the desk made for this job alone, removed when it ends. Your own code writes there with [`ctx.fs`](#data-and-files) |
-| `job.project` | The project the job was started in (for one your page or your own background work started, the one open then), or `null` |
+| `job.project` | The project the job was started in (for one a hook started, or what a call left running, the project of that call; for one your page or your own background work started, the one open then), or `null` |
 | `job.artifacts.put(spec)` | Keeps a file this job made (below). In an installed plugin, a job with a file still being put when `run` ends reads as running until it is kept |
 
 A job runs where your tool calls run — in its own process for an installed
@@ -2555,8 +2563,9 @@ with the same words.
 A plugin that names `config` in its manifest's `proposedApi` reads its settings
 for the folder a call runs in, the same folder `ctx.fs` reads: the project as
 it was opened (a subfolder or a linked worktree, for a call admitted to its
-checkout), another checkout as it is, and the open project for a command, a
-hook or a call outside one. Its tool calls are held to that folder's file
+checkout), another checkout as it is, and the open project for a command or a
+call that belongs to no conversation. In a conversation that has no folder here
+it gets the schema's defaults, as with no project open. Its tool calls are held to that folder's file
 too:
 
 ```js

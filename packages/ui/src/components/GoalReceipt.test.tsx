@@ -120,7 +120,7 @@ it('labels a Seat answer and its evidence by name, from the receipt’s own memb
     version: 1, id: 'r1', goal: 'g1', sentence: 'Ship', wrappedAt: 4, summary: 'Done.',
     cards: [], seats: ['seat-1', 'seat-2'],
     members: [
-      { seat: 'seat-1', agent: 'Code reviewer', seatLabel: 'Claude · Opus' },
+      { seat: 'seat-1', agent: 'Code reviewer', seatLabel: 'Claude · Sonnet', model: 'Sonnet', ran: { on: [{ model: 'Sonnet', effort: null }, { model: 'Opus', effort: 'High' }], workedMs: 252_000 } },
       { seat: 'seat-2', agent: null, seatLabel: 'Codex · gpt-5.6' },
     ],
     evidence: ['fact-1', 'fact-2'],
@@ -136,8 +136,10 @@ it('labels a Seat answer and its evidence by name, from the receipt’s own memb
   } as unknown as Receipt
   act(() => root.render(<GoalReceipt receipt={receipt} root="/repo" />))
   const text = container.textContent ?? ''
-  expect(text).toContain('Code reviewer · Claude · Opus')
-  expect(text).toContain('Codex · gpt-5.6')
+  // The model it last ran on, the other said too, and the time; what it was seated on only where no turn was kept.
+  expect(text).toContain('Code reviewer · Claude · Opus · High, earlier Sonnet')
+  expect(text).toContain('· 4m')
+  expect(text).toContain('Codex · seated on gpt-5.6')
   expect(text).not.toContain('seat-1')
   expect(text).not.toContain('seat-2')
   // Evidence: named by the Seat that produced it when one did, and said to be

@@ -23,11 +23,11 @@ for (const theme of ['light', 'dark'] as const) {
     await capture(page, 'library-plan', theme)
     await expect(page.getByRole('dialog')).toContainText('Install checkout-review for 4 runtimes')
   })
-  test(`file approval in an ordinary conversation names the runtime in ${theme}`, async ({ page }) => {
+  test(`a file approval says when no changes were supplied in ${theme}`, async ({ page }) => {
     await open(page, 'approval', theme)
-    await expect(page.getByRole('dialog', { name: 'Apply these changes?' })).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Apply these changes?' })).toBeVisible()
     await capture(page, 'approval', theme)
-    await expect(page.getByRole('dialog')).toContainText('The runtime wants to write changes to disk.')
+    await expect(page.locator('[data-slot="conversation-dock"] [data-slot="approval-card"]')).toContainText('The agent did not say which files would change.')
   })
   test(`ordinary transcript actions and silent turns name the runtime in ${theme}`, async ({ page }) => {
     await open(page, 'transcript', theme)
@@ -38,11 +38,11 @@ for (const theme of ['light', 'dark'] as const) {
   })
   test(`system notification descriptions name runtimes in ${theme}`, async ({ page }) => {
     await open(page, 'notifications', theme)
-    await page.getByText(/finished while you were elsewhere/).scrollIntoViewIfNeeded()
+    await page.getByText(/^A runtime finished, .* while you were elsewhere\.$/).scrollIntoViewIfNeeded()
     await capture(page, 'notifications', theme)
-    await expect(page.getByText('A runtime finished while you were elsewhere.')).toBeVisible()
+    await expect(page.getByText('A runtime finished, or a merge you asked for was made, while you were elsewhere.')).toBeVisible()
     await expect(page.getByText('A runtime wants to run a command, edit files, or widen its sandbox.')).toBeAttached()
-    await expect(page.getByText('A runtime asked you a question.')).toBeAttached()
+    await expect(page.getByText('A runtime asked you a question, or a merge you asked for stopped.')).toBeAttached()
   })
   test(`usage coverage counts runtimes in ${theme}`, async ({ page }) => {
     await open(page, 'usage-overview', theme)

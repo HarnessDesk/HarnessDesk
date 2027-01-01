@@ -277,7 +277,10 @@ export class DelegationRegistry {
   /** The task id of a child this result launched into the background, if it did. */
   #launchedTask(record: Record<string, unknown>, block: Record<string, unknown>): string | undefined {
     const result = asRecord(record['tool_use_result']) ?? asRecord(record['toolUseResult'])
-    if (result && (result['status'] === 'async_launched' || result['isAsync'] === true)) {
+    if (result) {
+      // Claude Code's own word, where it gives one: a child's report is only
+      // words, and may open with the launch sentence.
+      if (result['status'] !== 'async_launched' && result['isAsync'] !== true) return undefined
       const agent = asString(result['agentId'])
       if (agent) return agent
     }

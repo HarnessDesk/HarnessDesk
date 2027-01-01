@@ -13,6 +13,17 @@ import { noteKey, splitContextContent, wrapContext, type ContextBlock } from './
  * they typed, and what rode along with them.
  */
 
+/** A waiting message being changed in its row, not saved yet. */
+export interface QueueEdit {
+  readonly id: string
+  readonly text: string
+  /** What it carried when the edit began: another now means another window changed it. */
+  readonly input: readonly UserContent[]
+  /** Which edit of this window it is. */
+  readonly attempt: number
+  readonly saving?: boolean
+}
+
 export interface QueuedAttachment {
   readonly kind: 'image' | 'mention' | 'skill'
   readonly name: string

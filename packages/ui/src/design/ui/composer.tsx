@@ -1,4 +1,4 @@
-import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, type ComponentProps } from 'react'
+import { Children, forwardRef, useImperativeHandle, useLayoutEffect, useRef, type ComponentProps } from 'react'
 
 import { registerComposerDock } from './composer-toast-offset'
 
@@ -18,6 +18,9 @@ import { cn } from '@/lib/utils'
  * registry, including room and side-by-side composers. The app-level toaster
  * can then clear docks outside its own subtree; hidden panes reserve nothing.
  *
+ * `edge="page"` is for a box that runs along the page's own edges, not a
+ * scrolling column's: several chats' shared one.
+ *
  * The two are mutually exclusive rather than additive: `floating` wraps the
  * outer dock (`Conversation.tsx`, around its bars strip and its composer
  * together), the default wraps the composer shell alone one level inside it
@@ -25,8 +28,8 @@ import { cn } from '@/lib/utils'
  * wrapper the inner's own `px`/`pb` too, or the inner wrapper a second fade,
  * would double an inset the other side already pays.
  */
-const ComposerDock = forwardRef<HTMLDivElement, ComponentProps<'div'> & { floating?: boolean | 'bare' }>(
-  ({ className, floating = false, ...props }, ref) => {
+const ComposerDock = forwardRef<HTMLDivElement, ComponentProps<'div'> & { floating?: boolean | 'bare'; edge?: 'column' | 'page' }>(
+  ({ className, floating = false, edge = 'column', ...props }, ref) => {
     const dock = useRef<HTMLDivElement>(null)
     useImperativeHandle(ref, () => dock.current!, [])
     useLayoutEffect(() => registerComposerDock(dock.current!), [])
@@ -37,7 +40,8 @@ const ComposerDock = forwardRef<HTMLDivElement, ComponentProps<'div'> & { floati
         'shrink-0',
         floating
           ? 'pt-(--hd-space-4)'
-          : 'px-[calc(var(--hd-space-6)+var(--hd-scrollbar-width,8px))] pb-(--hd-space-5)',
+          : `${edge === 'page' ? 'relative px-(--hd-page-gutter)' : 'px-[calc(var(--hd-space-6)+var(--hd-scrollbar-width,8px))]'} pb-(--hd-space-5)`,
+        floating === 'bare' && styles.shared,
         /* The fade spends only the dock's own top inset: everything the dock
            holds (the jobs strip, the queue, the composer) stands on solid
            ground. Fading over a quarter of the dock let a transcript row
@@ -85,10 +89,50 @@ ComposerDock.displayName = 'ComposerDock'
  * asking for attention.
  *
  * `reading` shares the positioned, centered session composer width with non-session threads.
+ *
+ * `resting` keeps everything it holds mounted: the field is the same one, and
+ * the toolbar keeps its width and its place, out of sight but for its coin.
  */
-const ComposerShell = ({ className, reading = false, inline = false, ...props }: React.ComponentProps<'div'> & { reading?: boolean; inline?: boolean }) => (
-  <div
+const ComposerShell = ({ className, reading = false, inline = false, resting = false, facts, carries, children, ref, ...props }: React.ComponentProps<'div'> & {
+  reading?: boolean; inline?: boolean
+  /** Nobody writes in it: one line, its words, its facts and one coin (`useComposerRest`). */
+  resting?: boolean
+  /** What a message from here will do, said on the resting line. */
+  facts?: React.ReactNode
+  /** What it carries besides words, such as a name it goes to: it is taller for it once it is open. */
+  carries?: string | undefined
+}) => {
+  const shell = useRef<HTMLDivElement>(null)
+  useImperativeHandle(ref, () => shell.current!, [])
+  // The chat over it reaches down to the resting line, and keeps the air it opens into: as much as it is taller then.
+  useLayoutEffect(() => {
+    const box = resting ? shell.current : null
+    const frame = box?.closest<HTMLElement>('[data-shared-composer], [data-slot="conversation-shell"]') ?? box?.closest('[data-slot="composer-dock"]')?.parentElement
+    if (!box || !frame) return
+    let width = -1
+    // What was just sent may still give the field its height; the stylesheet has one for an empty one.
+    box.querySelector<HTMLElement>('[data-slot="composer-text"]')?.style.removeProperty('height')
+    const measure = (): void => {
+      if (box.offsetWidth === width) return
+      width = box.offsetWidth
+      const rest = box.offsetHeight
+      box.removeAttribute('data-resting')
+      const open = box.offsetHeight
+      box.setAttribute('data-resting', '')
+      if (open > 0) frame.style.setProperty('--box-air', `${Math.max(0, open - rest)}px`)
+    }
+    frame.setAttribute('data-box-rests', '')
+    measure()
+    const size = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    size?.observe(box)
+    return () => { size?.disconnect(); frame.removeAttribute('data-box-rests'); frame.style.removeProperty('--box-air') }
+  }, [resting, carries])
+  // The facts stand between the words and the coin, for the Tab key as for the eye: the toolbar is the last part.
+  const parts = Children.toArray(children)
+  return <div
+    ref={shell}
     data-slot="composer"
+    {...(resting ? { 'data-resting': '' } : {})}
     className={cn(
       'flex flex-col rounded-(--hd-composer-radius) bg-(--hd-card)',
       'shadow-(--hd-composer-shell-shadow) ring-1 ring-(--hd-border-emphasis) ring-inset',
@@ -102,11 +146,24 @@ const ComposerShell = ({ className, reading = false, inline = false, ...props }:
       'focus-within:ring-(--hd-border-heavy)',
       reading && styles.reading,
       inline && 'flex-row items-end [&>[data-slot=composer-text]]:min-h-0 [&>[data-slot=composer-text]]:min-w-0 [&>[data-slot=composer-text]]:flex-1 [&>[data-slot=composer-text]]:border-y-(length:--hd-space-3) [&>[data-slot=composer-tools]]:items-center [&>[data-slot=composer-tools]]:py-2',
+      styles.shell,
       className,
     )}
     {...props}
-  />
-)
+  >
+    {parts.slice(0, -1)}
+    {resting && facts}
+    {parts.at(-1)}
+  </div>
+}
+
+/**
+ * The facts on a resting line: what a message from here will do, quietly, each
+ * whole or not at all. It is the way to change them by key too: a press opens
+ * the box.
+ */
+const ComposerFacts = (props: Omit<React.ComponentProps<'button'>, 'type' | 'className'>) =>
+  <button type="button" data-slot="composer-facts" className={styles.facts} {...props} />
 
 /**
  * The text.
@@ -139,6 +196,7 @@ const restOnALine = (box: HTMLTextAreaElement) => {
 const ComposerText = ({ className, rows = 1, onScrollEnd, ...props }: React.ComponentProps<'textarea'>) => (
   <textarea
     data-slot="composer-text"
+    data-composer-text=""
     rows={rows}
     onScrollEnd={(event) => {
       restOnALine(event.currentTarget)
@@ -339,6 +397,7 @@ const ComposerChips = ({ className, flush, ...props }: React.ComponentProps<'div
 
 export {
   ComposerDock,
+  ComposerFacts,
   ComposerShell,
   ComposerText,
   ComposerTools,

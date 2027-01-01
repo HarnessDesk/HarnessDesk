@@ -136,6 +136,8 @@ const railButton = (label: string): HTMLButtonElement => {
   return button!
 }
 
+const readNote = (): string | undefined => [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Refresh')?.title
+
 describe('the Dashboard first body row lists views', () => {
   it('keeps Overview accounts in roster order when refreshed readings and response order change', async () => {
     const store = makeStore()
@@ -309,14 +311,14 @@ describe('the Dashboard first body row lists views', () => {
     Object.assign(store.getSnapshot(), { usage: [reportFor(low, 90)], usageAsked: [good.id] })
     store.hostTime = () => null
     await render('overview', store)
-    expect(document.body.textContent).toContain('Read time unverified')
+    expect(readNote()).toBe('Read time unverified')
     expect(document.body.textContent).toContain('Not current')
     // Each word explains itself on hover, and the page says once whose history it counts.
     const notCurrent = [...host.querySelectorAll('[title]')].find(node => node.textContent === 'Not current')
     expect(notCurrent?.getAttribute('title')).toContain('last figures the agent reported')
     expect([...host.querySelectorAll('[title]')].some(node => node.textContent === 'Last known figures — it may have used more since'
       && node.getAttribute('title')?.includes('Refresh asks again'))).toBe(true)
-    expect(host.textContent?.split('whole history on this Mac, not only work done in HarnessDesk').length).toBe(2)
+    expect(document.querySelector('h1')?.title).toContain('whole history on this Mac, not only work done in HarnessDesk')
     expect(host.textContent).not.toContain('Low Agent is running low.')
     expect(host.querySelector('output[aria-label="Plans with little or no room"]')?.textContent ?? '').not.toContain('1 low')
   })
@@ -349,7 +351,8 @@ describe('the Dashboard first body row lists views', () => {
 
   it('keeps the shared tabs in view order with one keyboard tab stop', async () => {
     await render('overview')
-    const rows = ['Overview', 'Plans', 'Spend', 'Activity', 'Projects'].map(railButton)
+    const rows = ['Overview', 'Plans', 'Spend', 'Activity', 'Projects'].map(label =>
+      [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(tab => tab.textContent === label)!)
     await act(async () => rows[0]!.focus())
     expect(document.activeElement).toBe(rows[0])
     expect(rows.map(row => row.tabIndex)).toEqual([0, -1, -1, -1, -1])
@@ -383,11 +386,11 @@ describe('the header’s account scope', () => {
       fetchedAt: report.runtime === low.id ? startedAt - 3_600_000 : startedAt + 60_000,
     })) })
     await render('overview', store)
-    // All runtimes: the newest reading, and the older one named with its own age, as its card has it.
-    expect(document.body.textContent).toContain('Read 2m ago · Low Agent 1h ago')
+    // All runtimes: the newest reading, and the older one named with its own age, as its card has it. It is said on
+    // the button that reads them again.
+    expect(readNote()).toBe('Read 2m ago · Low Agent 1h ago')
     await chooseAccount('Good Agent')
-    expect(document.body.textContent).toContain('Read 2m ago')
-    expect(document.body.textContent).not.toContain('Read 1h ago')
+    expect(readNote()).toBe('Read 2m ago')
   })
 
   it('scopes whichever view is open, not only the one it was chosen from', async () => {

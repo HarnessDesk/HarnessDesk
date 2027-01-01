@@ -49,13 +49,19 @@ const firstLineOf = (turn: Turn): string => {
   return ''
 }
 
-export const promptOutline = (turns: readonly Turn[]): readonly OutlineEntry[] =>
-  turns.flatMap(turn => {
-    const firstLine = firstLineOf(turn)
-    if (!firstLine) return []
-    const user = splitTurn(turn).prompt.find(item => item.type === 'userMessage')
-    return [{ turnId: turn.id, firstLine, at: turn.startedAt ?? user?.startedAt ?? undefined }]
-  })
+/** A turn is never changed in place, so a streamed word reads one turn again and not the whole chat. */
+const read = new WeakMap<Turn, readonly OutlineEntry[]>()
+const entryOf = (turn: Turn): readonly OutlineEntry[] => {
+  const known = read.get(turn)
+  if (known) return known
+  const firstLine = firstLineOf(turn)
+  const user = firstLine ? splitTurn(turn).prompt.find(item => item.type === 'userMessage') : undefined
+  const entry = firstLine ? [{ turnId: turn.id, firstLine, at: turn.startedAt ?? user?.startedAt ?? undefined }] : []
+  read.set(turn, entry)
+  return entry
+}
+
+export const promptOutline = (turns: readonly Turn[]): readonly OutlineEntry[] => turns.flatMap(entryOf)
 
 export const showsOutline = (entries: readonly OutlineEntry[]): boolean => entries.length >= OUTLINE_MIN
 

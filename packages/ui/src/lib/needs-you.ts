@@ -140,7 +140,7 @@ export interface NeedsYouAnswers {
 export interface ApprovalChoice {
   readonly id: string
   readonly label: string
-  /** The plain yes is the one filled answer; every other is quiet. */
+  /** The plain yes is the one filled answer; every other is quiet, and so is a yes that lasts. */
   readonly primary: boolean
   readonly decision: ApprovalDecision
   /** What the agent said this choice does, on hover. */
@@ -196,8 +196,8 @@ const detailOf = (approval: Exclude<Approval, { type: 'userInput' | 'elicitation
   ]
   return {
     // What a running command is asked to take is the input, and what is approved is that.
-    ...(approval.type === 'command' ? { code: approval.kind === 'stdin' ? terminalInputShown(approval.input ?? '') : approval.command } : {}),
-    ...(approval.type === 'permission' && approval.asks === 'tool' ? { code: approval.facts?.map(fact => `${fact.label}: ${fact.value}`).join('\n') } : {}),
+    ...(approval.type === 'command' ? { code: approval.kind === 'stdin' ? terminalInputShown(approval.input ?? '') : escapeControls(approval.command, { keepLayout: true, spaces: true }) } : {}),
+    ...(approval.type === 'permission' && approval.asks === 'tool' ? { code: approval.facts?.map(fact => `${fact.label}: ${escapeControls(fact.value, { keepLayout: true, spaces: true })}`).join('\n') } : {}),
     ...(approval.type === 'command' ? { folder: approval.cwd } : {}),
     // A permission request for a command says where it runs when that is outside, as its card does.
     ...(approval.type === 'permission' && approval.cwd && reach?.runsOutside ? { folder: approval.cwd } : {}),
@@ -240,7 +240,8 @@ export const approvalDoor = (approval: Approval, boardTool?: BoardToolWords | nu
   const placement = (option: (typeof options)[number]): 'safe' | 'proceed' =>
     explain ? boardToolPlacement(option) : option.intent === 'deny' || option.intent === 'cancel' ? 'safe' : 'proceed'
   const ordered = approvalChoiceOrder(options)
-  const primary = ordered.filter((option) => placement(option) === 'proceed').at(-1)?.id
+  const last = ordered.filter((option) => placement(option) === 'proceed').at(-1)
+  const primary = last?.lasts ? undefined : last?.id
   return {
     detail: detailOf(approval, reach),
     // An approval that offers no choice here still has one in its conversation.
@@ -254,5 +255,5 @@ export const approvalDoor = (approval: Approval, boardTool?: BoardToolWords | nu
     })),
   }
 }
-import { terminalInputShown } from './escape-controls'
+import { escapeControls, terminalInputShown } from './escape-controls'
 import { ALSO_WRITES, changedFileSaid, OUTSIDE, type RequestReach } from './request-reach'

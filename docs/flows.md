@@ -1095,21 +1095,41 @@ the wording changes.
 
 **The start asks once rather than refusing.** When a person starts a run — New
 Team or Run again — and a reviewer's provider, or the provider of the work it
-must be independent of, cannot be read, the dry run says so and asks once per
-role, and names the other ways out (sign the agent in, or choose a different
-agent for the role). Nothing starts until that is
-answered (the question is an error on the dry run, with **Treat as
-independent** beside it). Answering it re-runs the dry run with the role
-confirmed, and the token carries the answer to the run, which records it
-(`FlowExecution.independent`) so a restart seats the reviewer without asking
-again. The rule itself does not change: an unknown provider is never taken as
+must be independent of, cannot be read, the dry run asks whether the one agent
+uses a different company's model from the other. Nothing starts until that is
+answered (the question is an error on the dry run, carrying `confirm`). The
+answer is kept on this desk for the two agents (`confirm.pair`, the
+`independentAgents` preference) and read by every later dry run a person is at:
+a yes confirms the seat, and a no passes the candidate over as `sameProvider`.
+It is kept with a digest of how both agents are set up (`confirm.setup`, from
+`AgentRuntime.setupAt`): the command, the provider and service address the
+agent's own configuration names, and when the agent was added here. No key and
+no model is among them. Once either agent is set up differently, the kept answer
+no longer counts and the question is asked again.
+
+Each seat of a step has a question of its own, and a yes to one says nothing of
+another. `confirm.id` names the question: the seat, how each agent is set up,
+and the two models where one agent sits on both sides. A yes for this start
+alone is sent back as that id, in `independent`. One agent on both sides has no
+pair to keep an answer for, since it can run another model on each, so its yes
+always goes that way. The token carries the ids to the run, which records them
+(`FlowExecution.independent`), so a restart seats the reviewer without asking
+again. Run again keeps a yes while its question is the same one, and asks where
+the seat, a set-up or one of those models changed since. The rule itself does not change: an unknown provider is never taken as
 independent on its own, only on the person's word, and a provider the writer
 is *known* to share is refused whatever was answered. Only a client with a
 person there to answer asks: it sends `independent` (empty until answered) on
-`flow/preview` or `authoring/start/preview`. A dry run nobody is there to
+`flow/preview` or `authoring/start/preview`. A paired phone or browser has no
+place for the answer, so there the question ends the look: the Flow has to be
+started at the computer, and the device is told so and shown the question. Once
+the answer is kept on the desk for those two agents, it starts from the device
+as well. A dry run nobody is there to
 answer — a Lead's plan, a trigger's arm, a call that leaves the field out —
-still only warns, and the step decides when it is reached, as above. Choosing
-another shape, or another earlier Run to run again, asks again.
+still only warns, and the step decides when it is reached, as above. The warning
+says that an answer given in the app doesn't count there, which `harnessdesk flow
+preview` and `flow start` print. An
+answer that is not kept is asked for again with another shape or another earlier
+Run.
 
 **A Seat's card** is claimed for it as the Seat opens, and the Seat reads its
 Agent's brief in a turn of its own. A Seat that asks for work inside that turn

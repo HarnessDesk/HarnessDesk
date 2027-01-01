@@ -1,6 +1,7 @@
 import { expect, type Page } from '@playwright/test'
 import { applyFrameActions, type FrameActions } from './frame-actions'
 import type { WallActions } from './frame-wall-actions'
+import { PAGE_CONTROLS } from './bar-places'
 export interface PageFrameActions extends FrameActions, WallActions {
   readonly more?: 'present' | 'absent'
   readonly bodyChoice?: { readonly label: string; readonly value: string; readonly item?: string }
@@ -16,7 +17,7 @@ export const applyPageFrameActions = async (page: Page, actions: PageFrameAction
   await applyFrameActions(page, actions)
   if (actions.bodyChoice) {
     const choice = actions.bodyChoice
-    const options = page.locator('[data-slot="page-options"]:visible, [data-slot="library-skills-controls"]:visible, [data-slot="library-changes-controls"]:visible')
+    const options = page.locator(`${PAGE_CONTROLS}, [data-slot="library-skills-controls"]:visible, [data-slot="library-changes-controls"]:visible`)
     const select = options.getByRole('combobox', { name: choice.label, exact: true })
     const radio = options.getByRole('radio', { name: choice.item ?? choice.value, exact: true })
       .or(page.getByRole('radiogroup', { name: choice.label, exact: true })

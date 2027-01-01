@@ -119,3 +119,22 @@ it('does not revive a card when expiry crosses an in-flight refusal', async () =
   expect(store.getSnapshot().approvals).toHaveLength(0)
   expect(store.getSnapshot().notices.some(notice => notice.level === 'error')).toBe(false)
 })
+
+it.each([false, true])('keeps a still-pending question after an expired receipt (settled during send: %s)', async settled => {
+  const store = new AppStore('ws://localhost:0/')
+  const key = sessionKey('fixture', 'session')
+  const approval = { id: approvalId('ask'), sessionId: sessionId('session'), requestedAt: 1,
+    type: 'userInput' as const, tool: 'question', questions: [] }
+  const runtime = runtimeId('fixture')
+  const handlers = (store.transport as unknown as { handlers: TransportEvents }).handlers
+  handlers.onEvent(runtime, { type: 'approval/requested', approval })
+  const decision = { type: 'answers' as const, answers: { q: ['one'] } }
+  let finish!: (receipt: never) => void
+  vi.spyOn(store.transport, 'request').mockReturnValue(new Promise(resolve => { finish = resolve }))
+  const result = store.respondToApproval(key, approval.id, decision)
+  if (settled) handlers.onEvent(runtime, { type: 'approval/resolved', sessionId: approval.sessionId, approvalId: approval.id,
+    resolution: { outcome: 'decided', decision } })
+  finish({ outcome: 'expired', pending: true } as never)
+  expect(await result).toMatchObject({ ok: false })
+  expect(store.getSnapshot().approvals).toEqual(settled ? [] : [{ key, approval }])
+})

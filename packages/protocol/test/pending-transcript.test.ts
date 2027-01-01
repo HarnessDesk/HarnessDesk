@@ -461,7 +461,7 @@ test('ordered local errors retain the non-retrying status effect for the same me
   const reduced=reduceSession(reduceSession(base,retry),final);assert.equal(reduced.status.type,'error')
   assert.equal(pending.observeLocal(retry,owner),'accepted');assert.equal(pending.observeLocal(final,owner),'accepted')
   const errors=pending.inspect().local.errors
-  assert.ok(errors.some((e: any)=>e.retrying===true));assert.ok(errors.some((e: any)=>e.retrying===false))
+  assert.deepEqual(errors.map((e: any)=>e.retrying),[false])
 })
 
 test('a local session replay resets turn-start assumptions without losing earlier material',()=>{

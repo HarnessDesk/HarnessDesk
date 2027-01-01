@@ -407,7 +407,8 @@ test('a side thread keeps the model route its conversation was opened on', async
   const route = {
     id: 'route-1',
     name: 'Gateway',
-    endpoint: 'http://127.0.0.1:9/t/token',
+    // Read back from a warning, where the address of the desk's own gateway would be taken out.
+    endpoint: 'http://127.0.0.1:9/route',
     wireProtocol: 'responses',
     token: 'token',
     model: 'gpt-6.2-sol',

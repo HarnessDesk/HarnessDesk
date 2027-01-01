@@ -36,7 +36,7 @@ export const teamBoardItem = (input: TeamListInput, prefs?: TeamsPrefs) => {
  const status=request?.kind==='approval'?'Approval requested':request?.kind==='question'?'Answer requested':request?.kind==='card'?'Task needs your decision'
   : row.seats.some(seat=>seat.state==='needs-you')?'Seat needs attention'
    // The Run's own ending, in the words its Work view and Run card use.
-   : fromRun && story?story.title
+   : fromRun && story?story.unrouted?.status ?? story.title
     : run?.needsYou && run.findingRun?.reason?'Review needs attention'
      : stranded.length?(stranded.length===1?`Nobody is working on #${stranded[0]!.card}`:`Nobody is working on ${stranded.length} tasks`)
       : needsSeat?'Needs a seat':'Needs your attention'
@@ -49,7 +49,7 @@ export const teamBoardItem = (input: TeamListInput, prefs?: TeamsPrefs) => {
    return `Open the Team to run it again, or wrap it when you are done.${left?` ${left} unfinished ${left===1?'task is':'tasks are'} kept.`:''}${note}`
   }
   if(fromRun && execution?.state==='stopped') return row.state!=='needs-you' ? ownStopReason(execution.reason) ?? 'Open the Team to run it again, or wrap it when you are done.' : row.detail ?? 'Run stopped'
-  if(fromRun && end?.kind==='unrouted' && story?.state==='needs-you') return `Card #${end.card} answered ${end.outcome.replace(/[-_]+/g,' ')} and no step follows that answer, so open the Team to run it again or change the card.`
+  if(fromRun && story?.unrouted) return `${story.title}\nOpen the Team to run it again or decide the task on the Board.`
   if(fromRun && execution?.state==='stalled' && !execution.reason) return 'The Run stopped without recording why, so open the Team to see where it stopped.'
   if(status.startsWith('Nobody is working')){
    const first=stranded[0]!
@@ -76,5 +76,8 @@ export const teamBoardItem = (input: TeamListInput, prefs?: TeamsPrefs) => {
    return {id:step.id,label:step.name,state:state==='working'?'current':state ?? 'future'}
   })
  }
- return {row,column,title,summary,status,path,createdAt:input.goal?.goal.createdAt ?? input.execution?.startedAt ?? null}
+ // A stop no step follows says what happened in one headline, which the card shows whole. It can quote a line a
+ // command printed: text, which read as markup would lose words.
+ const headline=column==='needs-you' && fromRun && story?.unrouted ? story.title : null
+ return {row,column,title,summary,headline,status,path,createdAt:input.goal?.goal.createdAt ?? input.execution?.startedAt ?? null}
 }

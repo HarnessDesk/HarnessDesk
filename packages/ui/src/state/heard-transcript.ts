@@ -1,4 +1,4 @@
-import { applyDelta, preserveDeskContext, type AgentEvent, type AgentItem, type ItemDelta, type Turn } from '@harnessdesk/protocol'
+import { applyDelta, fullerGaps, preserveDeskContext, type AgentEvent, type AgentItem, type ItemDelta, type Turn } from '@harnessdesk/protocol'
 import { transcriptSessionFingerprint } from './transcript-fingerprint'
 
 /** What a person would miss of an item: its words, output, attachments and results. Not its times, status or counts. */
@@ -69,7 +69,7 @@ const addedBy = (id: AgentItem['id'], delta: ItemDelta): AgentItem | null => {
 
 /** `item`: as told last. `also`: more of it, told before the whole chat was told again with less. `partial`: only what was added to it was heard. */
 interface HeardItem { item: AgentItem; also: AgentItem[]; partial: boolean }
-interface HeardTurn { diff?: string | null; plan?: Turn['plan']; items: Map<string, HeardItem> }
+interface HeardTurn { diff?: string | null; plan?: Turn['plan']; connectionGaps?: Turn['connectionGaps']; items: Map<string, HeardItem> }
 
 const whole = (item: AgentItem): HeardItem => ({ item, also: [], partial: false })
 /** One id is one item, of the kind told last: a loaded window shows nothing of the kinds before it either. */
@@ -126,6 +126,7 @@ export class HeardTranscript {
         const turn = this.#turn(event.turn.id)
         if (event.turn.diff != null) turn.diff = event.turn.diff
         if (event.turn.plan) turn.plan = event.turn.plan
+        if (event.turn.connectionGaps) turn.connectionGaps = fullerGaps(turn.connectionGaps, event.turn.connectionGaps)
         const heard = turn.items, more = event.turn.items.length > heard.size
         // Its end tells a turn's items again, often with less than was streamed: that telling counts only for an item
         // not heard before. The host takes its order when it lists more (`reduceSession`).
@@ -140,6 +141,7 @@ export class HeardTranscript {
       }
       case 'turn/diff': this.#turn(event.turnId).diff = event.diff; return
       case 'turn/plan': this.#turn(event.turnId).plan = event.steps; return
+      case 'turn/connection': this.#turn(event.turnId).connectionGaps = event.gaps; return
       case 'item/started': case 'item/completed': {
         const items = this.#turn(event.turnId).items, known = items.get(event.item.id)
         items.set(event.item.id, whole(preserveDeskContext([event.item], known ? [known.item] : [])[0] ?? event.item))
@@ -181,7 +183,7 @@ export class HeardTranscript {
     this.#kept = null
     this.#turns.clear()
     this.#unsure.clear()
-    for (const { id, diff, plan, items } of turns) this.#turns.set(id, { diff, plan, items: new Map(items.map(item => [item.id, whole(item)])) })
+    for (const { id, diff, plan, connectionGaps, items } of turns) this.#turns.set(id, { diff, plan, connectionGaps, items: new Map(items.map(item => [item.id, whole(item)])) })
     for (const { turn, heard } of missing) {
       if (!stays.has(turn)) continue
       const items = this.#turn(turn).items, now = items.get(heard.item.id)
@@ -263,11 +265,12 @@ export class HeardTranscript {
     return gone.length ? new Map(gone.map(({ place, words }) => [place, words])) : null
   }
 
-  /** The copy, with the changes and steps heard of a turn where it has none. */
+  /** The copy, with the changes, steps and waits heard of a turn where it has none. */
   fill(turns: readonly Turn[]): readonly Turn[] {
     return turns.map(turn => {
-      const { diff, plan } = this.#turns.get(turn.id) ?? {}
-      return (diff == null || turn.diff != null) && (!plan || turn.plan) ? turn : { ...turn, ...(turn.diff == null && diff != null ? { diff } : {}), ...(!turn.plan && plan ? { plan } : {}) }
+      const { diff, plan, connectionGaps } = this.#turns.get(turn.id) ?? {}
+      const gaps = fullerGaps(turn.connectionGaps, connectionGaps)
+      return (diff == null || turn.diff != null) && (!plan || turn.plan) && gaps === turn.connectionGaps ? turn : { ...turn, ...(turn.diff == null && diff != null ? { diff } : {}), ...(!turn.plan && plan ? { plan } : {}), ...(gaps ? { connectionGaps: gaps } : {}) }
     })
   }
 }

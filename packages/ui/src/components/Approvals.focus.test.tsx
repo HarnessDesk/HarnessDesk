@@ -1,6 +1,6 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { sessionKey, type Approval, type RuntimeId, type RuntimeInfo } from '@harnessdesk/protocol'
 
@@ -74,7 +74,7 @@ const approval = {
 const PANE = 'pane-1' as never
 
 /** Render the card in `pane-1`, with the layout focused wherever the test says. */
-const mount = (focusedPane: string, asking: Approval | null = approval, requester?: { name: string; mark?: React.ReactNode; open: () => void }, gatewayOnly = false) => {
+const mount = (focusedPane: string, asking: Approval | null = approval, requester?: { name: string; mark?: React.ReactNode; open: () => void }) => {
   const snapshot: AppSnapshot = {
     ...emptySnapshot(),
     status: 'open',
@@ -99,7 +99,7 @@ const mount = (focusedPane: string, asking: Approval | null = approval, requeste
         <PaneProvider
           scope={{ paneId: PANE, view: { kind: 'conversation', session: KEY }, sessionKey: KEY }}
         >
-          <Approvals requester={requester} {...(gatewayOnly ? { placement: 'docked', gatewayOnly: true } : {})} />
+          <Approvals requester={requester} />
         </PaneProvider>
       </StoreProvider>,
     )
@@ -108,7 +108,7 @@ const mount = (focusedPane: string, asking: Approval | null = approval, requeste
 }
 
 const card = (): HTMLElement | null =>
-  container.querySelector<HTMLElement>('[role="dialog"][tabindex="-1"]')
+  container.querySelector<HTMLElement>('[data-slot="approval-card"]')
 
 it('names the requester relationship even when its visible label is a decorative agent mark', () => {
   const open = vi.fn()
@@ -325,23 +325,21 @@ it('gives the caret back when the approval goes away', () => {
 })
 
 
-it('names the runtime when an ordinary conversation asks to write files', () => {
+it('says the agent named no files for a file change', () => {
   mount('pane-1', { ...approval, type: 'fileChange', changes: [] } as unknown as Approval)
-  expect(card()?.textContent).toContain('The runtime wants to write changes to disk.')
+  expect(card()?.textContent).toContain('The agent did not say which files would change.')
 })
 
-it('gateway approvals belong only to the docked conversation card', () => {
+it('shows Git gateway approvals in the conversation request card', () => {
   const gateway = { ...approval, type: 'permission', gateway: true, summary: 'Push feature/widgets?', facts: [{ label: 'Repository', value: 'acme/widgets' }, { label: 'Branch', value: 'feature/widgets' }] } as unknown as Approval
   mount('pane-1', gateway)
-  expect(container.querySelector('[role="dialog"]')).toBeNull()
-  mount('pane-1', gateway, undefined, true)
-  expect(container.querySelector('[data-slot="approval-card"]')?.textContent).toContain('acme/widgets')
-  expect(container.querySelector('[role="dialog"]')).toBeNull()
+  expect(card()?.textContent).toContain('acme/widgets')
+  expect(card()?.hasAttribute('data-chat-request')).toBe(true)
 })
 
-it('fact labels alone never move a permission question into the gateway dock', () => {
+it('shows permission facts even when the request came from the agent', () => {
   mount('pane-1', { ...approval, type: 'permission', summary: 'Inspect repository', facts: [{ label: 'Repository', value: 'acme/widgets' }] } as unknown as Approval)
-  expect(container.querySelector('[role="dialog"]')).not.toBeNull()
+  expect(card()?.textContent).toContain('acme/widgets')
 })
 
 it('shows extra grant facts on the person approval card', () => {
@@ -358,14 +356,14 @@ it('shows a command permission\'s line as code, line breaks kept, with the folde
   // A summary that says something the line does not stays above it.
   expect(card()?.textContent).toContain('Commit the change')
   expect(card()?.textContent).toContain('sibling')
-  expect(card()?.textContent).not.toContain('shown as escapes')
+  expect(card()?.textContent).not.toContain('by their number')
 })
 
 it('makes control and invisible characters in a command permission\'s line visible rather than dropping them', () => {
   mount('pane-1', { ...approval, type: 'permission', summary: 'Run it', asks: 'command', command: 'echo ok\u001b]0;hidden\u0007 && rm -rf ~\u202e', cwd: '/tmp' } as unknown as Approval)
   const code = card()?.querySelector('[data-slot="approval-code"]')
-  expect(code?.textContent).toBe('echo ok\\u001b]0;hidden\\u0007 && rm -rf ~\\u202e')
-  expect(card()?.textContent).toContain('Control and invisible characters are shown as escapes.')
+  expect(code?.textContent).toBe('echo ok‹U+001B›]0;hidden‹U+0007› && rm -rf ~‹U+202E›')
+  expect(card()?.textContent).toContain('Characters that can’t be seen are shown by their number.')
 })
 
 it('does not repeat a command permission\'s line when its summary is only the line in backticks', () => {
@@ -376,7 +374,49 @@ it('does not repeat a command permission\'s line when its summary is only the li
 
 it('makes control characters in a command\'s folder visible', () => {
   mount('pane-1', { ...approval, cwd: '/tmp/a\u202eb' } as unknown as Approval)
-  expect(card()?.textContent).toContain('a\\u202eb')
+  expect(card()?.textContent).toContain('a‹U+202E›b')
+})
+
+/* Two names can look alike and be two files. What runs is what the agent sent: only the showing is changed. */
+describe('writes a character nobody sees by its number', () => {
+  const seen = (approval: object) => { mount('pane-1', approval as unknown as Approval); return card()!.textContent! }
+  const permission = { ...approval, type: 'permission', summary: 'Use a tool' }
+  it.each([
+    ['a command', { ...approval, command: 'cat notes\u200b.md' }, 'cat notes‹U+200B›.md'],
+    ['a no-break space in a command', { ...approval, command: 'rm /tmp/a\u00a0b' }, 'rm /tmp/a‹U+00A0›b'],
+    ['a letter that is drawn blank', { ...approval, command: 'cat \u3164' }, 'cat ‹U+3164›'],
+    ['the command input goes to', { ...approval, kind: 'stdin', input: 'y\n', command: 'npm\u200b login' }, 'npm‹U+200B› login'],
+    ['the path of a file', { ...approval, type: 'fileChange', changes: [{ path: 'src/a\u200bb.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-a\n+b' }] }, 'src/a‹U+200B›b.ts'],
+    ['a line of a change', { ...approval, type: 'fileChange', changes: [{ path: 'src/a.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-key\n+k\u200bey' }] }, 'k‹U+200B›ey'],
+    ['an address', { ...permission, facts: [{ label: 'Address', value: 'https://exa\u200bmple.com' }] }, 'https://exa‹U+200B›mple.com'],
+    ['an address shown in full', { ...permission, browser: { kind: 'browser' }, facts: [{ label: 'Page', value: 'https://exa\u200bmple.com', full: 'https://exa\u200bmple.com/?a' }] }, 'https://exa‹U+200B›mple.com'],
+    ['a site', { ...permission, networkAccess: { host: 'exa\u200bmple.com' } }, 'Allow access to exa‹U+200B›mple.com?'],
+    ['what a tool is given', { ...permission, asks: 'tool', facts: [{ label: 'Arguments', value: 'name: a\u202eb\nsize: 2' }] }, 'name: a‹U+202E›b\nsize: 2'],
+    ['a value of a step', { ...permission, asks: 'action', step: { plugin: 'Shop', undoable: true, parts: [{ text: 'Publish ' }, { name: 'item', value: 'mug\u200b' }] } }, 'mug‹U+200B›'],
+    ['extra permissions', { ...approval, extraGrants: [{ label: 'Additional permissions', value: '/work/a\u200bb' }] }, '/work/a‹U+200B›b'],
+    ['the address of a form', { ...approval, type: 'elicitation', message: 'Open', schema: { url: 'https://exa\u200bmple.com' } }, 'https://exa‹U+200B›mple.com'],
+    ['the request’s own sentence', { ...permission, summary: 'Read /work/keys\u202Etxt.env' }, 'Read /work/keys‹U+202E›txt.env'],
+    ['the sentence of a step', { ...permission, asks: 'action', summary: 'Publish keys\u202Etxt.env' }, 'Publish keys‹U+202E›txt.env'],
+    ['the sentence under a command too long to show', { ...permission, asks: 'command', commandTooLong: true, summary: 'Read /work/keys\u202Etxt.env' }, 'Read /work/keys‹U+202E›txt.env'],
+    ['a variation selector after a letter', { ...approval, command: 'cat notes\uFE00.md' }, 'cat notes‹U+FE00›.md'],
+    ['a variation selector after a digit', { ...approval, command: 'cat 1\uFE0F.md' }, 'cat 1‹U+FE0F›.md'],
+    ['one of the later ones after a letter', { ...approval, command: 'cat a\u{E0100}.md' }, 'cat a‹U+E0100›.md'],
+    ['a second one after a picture', { ...approval, command: 'cat \u2764\uFE0F\uFE0F.md' }, 'cat \u2764\uFE0F‹U+FE0F›.md'],
+    ['a variation selector in a line of a change', { ...approval, type: 'fileChange', changes: [{ path: 'src/a.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-key\n+k\uFE00ey' }] }, 'k‹U+FE00›ey'],
+    ['a title', { ...permission, summary: 'Edit src/a\u200bb.ts', facts: [{ label: 'File', value: 'src/a.ts' }] }, 'Edit src/a‹U+200B›b.ts'],
+  ])('in %s', (_where, asked, shown) => {
+    expect(seen(asked)).toContain(shown)
+  })
+
+  it.each([
+    ['a picture', '\u2764\uFE0F'], ['a symbol', '\u2229\uFE00'], ['a keycap', '1\uFE0F\u20E3 #\uFE0F\u20E3'], ['a Han character', '\u845B\u{E0100} \u4E0D\uFE00'],
+  ])('leaves the variation selector that belongs to %s', (_what, text) => {
+    expect(seen({ ...approval, command: `echo ${text}` })).toContain(`echo ${text}`)
+  })
+
+  it('leaves layout and joined pictures as they are', () => {
+    expect(seen({ ...approval, command: 'echo "\u{1F468}\u200D\u{1F469}"\n\techo done' })).toContain('echo "\u{1F468}\u200D\u{1F469}"\n\techo done')
+  })
 })
 
 it('titles a permission to run a shell line as a command, and keeps the grant title for a wider sandbox', () => {
@@ -398,5 +438,5 @@ it.each([undefined, 80, 443, 8443])('names the sandbox destination with port %s 
   expect(card()?.textContent).toContain('The agent’s command wants to reach this site, but the sandbox blocked it.')
   expect(card()?.textContent).not.toContain('SandboxNetworkAccess')
   expect(card()?.textContent).toContain('Allow once')
-  expect(card()?.textContent).toContain('Reject')
+  expect(card()?.textContent).toContain('Decline')
 })

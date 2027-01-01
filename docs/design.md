@@ -64,14 +64,18 @@ place's name changes one line rather than three patterns.
 
 ### The title block
 
-A page names itself in the page role, on its content edge, one bar tall so the
-title centres on the wordmark's line: `PageOptions`' `title`
-(`design/patterns/PageOptions.tsx`), which sets it as `Text role="page"` with
-the page's primary choice and then its act at the right. The act is always last,
-flush with the content's right edge, and filled: New Team, New Agent…, Add skill,
-Add plugin, Add a runtime. An act that is not what the page is for — Refresh, a
-way back, Stop run… — says `quiet` and is drawn as an outline in the same place.
-A band of the page's body is
+A page names itself in the window's bar, in the section role, over its own
+first words: `PageOptions`' `title` (`design/patterns/PageOptions.tsx`) puts
+the name there, then search and the page's choices, then its act, and
+`BarViews` puts its views after the name. A page whose column is centred
+(`Page width` settings or reading) has that row in the page instead, one bar
+tall, so its name stands on the sidebar wordmark's line in the wordmark's
+size; in a window under 700px it is in the bar like every other. The act is always last, at the content's right edge, and filled: New Team, New
+Agent…, Add skill, Add plugin, Add a runtime. An act that is not what the page
+is for — Refresh, Stop run… — says `quiet` and is drawn as an outline in the
+same place. What the page is for goes in `about`, the name's hover; the page
+starts with what it holds, 16px under the bar. A way back is the page's first
+row. A band of the page's body is
 named by `SectionHead` (`design/patterns/Settings.tsx`) in the section role,
 and a subject drilled into by `SectionHead level="label"`. The design
 explorer's **Page and subject type** board (`head` in
@@ -219,9 +223,9 @@ limit, a command shows its requester, command and folder, and a result shows
 the checks that ran. Explain a disabled choice beside the action. Optional
 publication actions can expand after the main choices.
 
-`DecisionCardContent` also supplies the reading order inside a pane-local approval
-dialog. Its outer edge uses the dialog inset in an overlay and the card inset
-when docked. A leading mark occupies its own gutter. Title, evidence and
+`DecisionCardContent` also supplies the reading order inside a conversation request
+card. The outer edge uses the card inset. A leading mark occupies its own
+gutter. Title, evidence and
 actions share a text edge, and long action labels wrap within the card.
 
 A prose inspector chooses `PanelFrame inset="reading"`: its tool bar and body
@@ -271,8 +275,8 @@ are doing; screens do not invent a new spelling for the same job:
 | role | spelling | what wears it |
 | --- | --- | --- |
 | wordmark | 20 / semibold | the product name beside its mark |
-| page | 20 / semibold | the name of a place — a settings page, a review, and a page drilled into alike; by owner decision on 2026-09-19 it matches the wordmark rather than outsizing it, and #832 put the detail page's head on it too: a detail page adds its mark and its owner chip, never a size of its own |
-| section | 16 / semibold | a page band's heading (Teams, Agents, Customize, Dashboard and detail-page bands) — below the page title, above a subject (#1122) |
+| page | 20 / semibold | the name of a sheet that has no bar over it, such as a review in its own window |
+| section | 16 / semibold | the name of a page, in the bar over it (14 in a bar under 700px), and a page band's heading (Teams, Agents, Customize, Dashboard and detail-page bands) — above a subject (#1122) |
 | group label | 13 / medium, secondary ink | the word over a group — a card of rows, a rail's list or a Settings form (`GroupLabel`). Sentence case, always: no label outside a `Keycap` is set in capitals |
 | subject | 14 / medium | the name of the thing a pane, a dialog or a card is about |
 | member | 14 / medium | the name of someone — an agent at work or a person — beside its face: a chat's sender, a member named inside a sentence (`MemberName`); `--hd-member-weight` owns the weight |
@@ -314,7 +318,8 @@ Rows:
 | `--hd-nav-h` | `calc(--hd-line-sm + --hd-space-1 * 2 + 2px)` | a navigation row — solved, not written (30px) |
 | `--hd-control-h` | 26px | the composer's row, and a value that opens a menu |
 | `--hd-field-h` | 30px | inputs and selects: matches `--hd-btn-h` |
-| `--hd-bar-h` | 46px | the window's own bar, and a pane's |
+| `--hd-bar-h` | 44px | the window's own bar, which is the page's head, and a pane's: 8 over and under a 28px button |
+| `--hd-bar-h-sm` | 36px | the head of one chat among several shown at once |
 
 A navigation row's height is solved from **the row's real box**, not written:
 its small line (`--hd-line-sm`), one step of padding above and below, and the
@@ -338,29 +343,24 @@ from. The word over a group was 13px secondary in the sidebar, 13px in the
 faint ink over a settings card, and 12px tracked capitals in the room's rail,
 the trajectory's roles and the agent card.
 
-Now every page head is the page role, page-body bands use the section role,
-and field groups and rail labels use `GroupLabel`. The interfaces share its medium weight and vary the air above a
+Now a page's name in the bar and its body's bands use the section role, a
+centred page's own name the page role, and field groups and rail labels use `GroupLabel`. The interfaces share its medium weight and vary the air above a
 group, never its size, its ink or its case. Capitals are counted: the design
 audit's `uppercaseLabel` finds every `text-transform: uppercase`, `uppercase`
 utility and inline `textTransform` outside a `Keycap`, and its ceiling may only
 fall. The screens still spelling them — the Team's members list, the trajectory, the
 agent card and the transcript's small tags — are the burn-down.
 
-Settings names each page with a visible h1 in the page role, above its
-description. Its bar carries no title, so the name is shown once.
+A page's name is said once: by its h1 in the bar, or in the page where its
+column is centred (`PageName`), and a Team, a chat and Dex by the menu in the
+bar that holds their verbs. A Team's views follow its name; what the bar has
+no place for (Findings, Review stopped Run, View) stands over the view in one
+28px row (`ViewRow`).
 
-A Team page heads its body the same way: `PaneTabsRow title` puts the Team's
-name as the h1 with the page's actions — Findings, Review stopped Run, the
-view's verb such as Stop run… — at its end on one bar-tall line, and the
-Team's tabs on their own line below it. A page says what it is and what it can
-do before the views it has. The bar keeps its subject menu, so the Team is
-named twice: by the bar that owns its menu, and by the page that owns its head.
-
-A page title is the wordmark's type, and it stands on the wordmark's line.
-`PageOptions` makes the titled head one bar tall (`--hd-bar-h`), the sidebar
-brand row's counterpart, and `Page` drops its top gutter above a first block
-that leads with that head. The title, the wordmark and the head's verb then
-centre on one line, with the sidebar shown or hidden.
+The bar measures itself and gives things up in one order when it is too
+narrow: search and choices to the page's first row, the window's tools to More,
+a Team's act to the place it is about, and last the views, which become the one
+that is on with its arrow (`BAR_GIVES` in `design/patterns/BarPlaces.tsx`).
 
 ### Where a label lands
 
@@ -1280,7 +1280,7 @@ difference is a deliberate interface choice; the sections below say which.
 ### Names
 
 Every element wearing a name role — `Text role=…` (`design/patterns/
-Settings.tsx`), which a page title (`PageOptions`) and `SectionHead` both
+Settings.tsx`), which a page's name (`PageName`) and `SectionHead` both
 draw through — computes one of the pairs the
 "Named text roles" table above states: wordmark and page at 20/600, section at
 16/600, subject and member at 14/500, row at 13/500, navigation and
@@ -1677,7 +1677,8 @@ changes.
 | Every Settings row/group/page contract | `packages/ui/src/design/patterns/Settings.tsx` and its CSS module |
 | All density, spacing, typography, radius, focus, and semantic colours | `packages/ui/src/design/foundation/tokens.css` |
 | Generic dialog mechanics and focus/portal behaviour | `packages/ui/src/design/ui/dialog.tsx` |
-| Modal, confirmation, approval and lightbox policy | `packages/ui/src/design/patterns/ModalDialog.tsx`, `ConfirmDialog.tsx`, `ApprovalDialog.tsx` and `Lightbox.tsx` |
+| Modal, confirmation and lightbox policy | `packages/ui/src/design/patterns/ModalDialog.tsx`, `ConfirmDialog.tsx` and `Lightbox.tsx` |
+| Request cards | `packages/ui/src/design/patterns/ApprovalDialog.tsx` |
 | A dialog's form rhythm, legend and choice list | `packages/ui/src/design/patterns/DialogForm.tsx` and its CSS module |
 | Disabled or refused actions and their focusable explanation | `packages/ui/src/design/patterns/RefusedAction.tsx` |
 | Menus and popovers | `packages/ui/src/design/patterns/Menu.tsx` and `Popover.tsx`, over `design/ui` |
@@ -2553,12 +2554,13 @@ the sidebar explains other clients' history.
 
 Until the desk has finished a turn, a new draft's empty pane is the
 **welcome** instead (`FirstRunWelcome`): a page-role title, one prose line
-of pitch, then `ConversationEmptySection` blocks — a `Rows` list at the copy
-measure with one `Row` per runtime (face, readiness `Chip` beside the name,
-one small secondary control: Sign in, Use or Add), the folder as a meta line
-with a **Change** link or one outline **Choose folder…** button, three
-small secondary example buttons under a meta label, and last, while the draft
-defaults to a new worktree, one meta line saying where the changes go. The draft's runtime is
+of pitch, then `ConversationEmptySection` blocks. The folder is a meta line
+with a **Change** link or a **Choose folder…** button. Three small secondary
+example buttons under a meta label sit above the runtime list, where they
+stay while the list loads. The `Rows` list at the copy measure has one `Row`
+per runtime with a face, readiness `Chip` beside the name, and a small control
+(Sign in, Use or Add). Last, while the draft defaults to a new worktree, one
+meta line says where the changes go. The draft's runtime is
 marked by an emphatic **Selected** chip beside its readiness chip, not by a
 second line (its hover names any runtime out of quota); only what a runtime
 that cannot start needs earns one. One that is not installed carries a neutral

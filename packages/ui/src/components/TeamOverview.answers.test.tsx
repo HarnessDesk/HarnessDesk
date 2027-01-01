@@ -190,10 +190,10 @@ it('draws the same rows with no controls when nothing can answer them, or the do
   expect(without[0]).toContain('Approve a command')
 })
 
-it('draws an agent\'s words as text, with terminal escapes dropped', () => {
+it('draws an agent\'s words as text, and what cannot be seen in a command by its number', () => {
   draw([item({ summary: 'Approve a command' })], fake([command('a1', '<img src=x onerror="alert(1)">\u001b[31m echo hi\u001b[0m', { reason: '<b>why</b>' })]))
   expect(box.querySelector('[aria-label="Needs you"] img, [aria-label="Needs you"] b')).toBeNull()
-  expect(box.querySelector('[data-slot="approval-code"]')?.textContent).toBe('<img src=x onerror="alert(1)"> echo hi')
+  expect(box.querySelector('[data-slot="approval-code"]')?.textContent).toBe('<img src=x onerror="alert(1)">‹U+001B›[31m echo hi‹U+001B›[0m')
 })
 
 it('keeps the attention sentence whole in its own slot beside the controls', () => {

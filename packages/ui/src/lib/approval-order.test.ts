@@ -24,6 +24,9 @@ it('has the plain no on 1 and yes, this once, on 2, whatever order the agent gav
 
 it('knows an answer that lasts by what the agent says of it, not only by its intent', () => {
   const lasting = [
+    { id: 'turn', label: 'Grant for this turn', intent: 'approve' as const, lasts: 'turn' as const },
+    { id: 'app', label: 'Allow for this conversation', intent: 'approve' as const, lasts: 'conversation' as const },
+    { id: 'pin', label: 'Push', intent: 'approve' as const, lasts: 'project' as const },
     { id: 'tool', label: 'Allow this tool', intent: 'approve' as const, grant: 'session-tool' as const },
     { id: 'ever', label: 'Allow', intent: 'approve' as const, once: false },
     { id: 'never', label: 'No, never', intent: 'deny' as const, once: false },

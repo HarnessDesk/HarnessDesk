@@ -10,6 +10,7 @@ import {
 } from '@harnessdesk/protocol'
 
 import type { TransportEvents } from '../lib/transport'
+import { onOwnMessage } from '../lib/own-message'
 import { AppStore } from './store'
 
 /**
@@ -207,5 +208,42 @@ describe('the queue in the store', () => {
     expect(store.getSnapshot().inbox[0]).toMatchObject({ kind: 'app:drafts', title: expect.stringContaining('stays only while this window is open') })
     expect(store.getSnapshot().notices).toEqual([])
     vi.useRealTimers()
+  })
+})
+
+describe('what the person sent', () => {
+  const heard: string[][] = []
+  let stop = () => {}
+  beforeEach(() => { heard.length = 0; stop(); stop = onOwnMessage(keys => { heard.push([...keys]) }) })
+  const text: UserContent[] = [{ type: 'text', text: 'go on' }]
+
+  it('is said for a message that starts a turn, and not for one that waits its turn, is for later or was refused', async () => {
+    const request = vi.spyOn(store.transport, 'request')
+    request.mockResolvedValueOnce({ queuedId: null, sent: true } as never)
+    await store.queue(text, KEY)
+    expect(heard).toEqual([[KEY]])
+    request.mockResolvedValueOnce({ queuedId: 'q1', sent: false } as never)
+    await store.queue(text, KEY)
+    request.mockResolvedValueOnce({ queuedId: 'q2', sent: false } as never)
+    await store.queue(text, KEY, Date.now() + 60_000)
+    request.mockRejectedValueOnce(new Error('no'))
+    await store.queue(text, KEY, undefined, () => {})
+    expect(heard).toEqual([[KEY]])
+  })
+
+  it('is said when a message that waited is sent on by hand', async () => {
+    vi.spyOn(store.transport, 'request').mockResolvedValue(undefined as never)
+    await store.sendQueuedNow('q1', KEY)
+    await store.flushQueue(KEY)
+    expect(heard).toEqual([[KEY], [KEY]])
+  })
+
+  it('is said for the members of a grid that take it now, and not for one at work', async () => {
+    vi.spyOn(store.transport, 'request').mockResolvedValue({ batch: 'b', delivered: 1, queued: 1, refused: 0 } as never)
+    const session = (id: string, status: string) => ({ id, runtime: RUNTIME, cwd: '/w', turns: [], status: { type: status }, createdAt: 1, updatedAt: 1, itemsLoaded: true })
+    const idle = sessionKey(RUNTIME, 'idle'), working = sessionKey(RUNTIME, 'working')
+    Object.assign(store.getSnapshot(), { sessions: new Map([[idle, session('idle', 'idle')], [working, session('working', 'active')]]) })
+    await store.teamHandout('room', 'go on', [{ runtime: RUNTIME, sessionId: 'idle' as never }, { runtime: RUNTIME, sessionId: 'working' as never }])
+    expect(heard).toEqual([[idle]])
   })
 })

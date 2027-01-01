@@ -5,6 +5,76 @@ update. If a change does not alter what the app does, shows, or refuses, it
 does not earn a line here: a refactor, a build-config tidy or a documentation
 move is real work and is not news to a person weighing an upgrade.
 
+## 0.8.0-beta.9 — 2027-01-01
+
+This beta gives your work more room on the screen, keeps long and old chats whole, and tells you on your phone when an answer is there. If you are on an earlier beta with Updates to get set to Beta, it arrives by itself.
+
+**More room**
+
+- **Every page starts higher.** Its name, its views, search and what you can do there now share one row at the top, so a chat, a board or two agents side by side get the room that two or three rows took. In a narrow window search moves into the page and the tools into More.
+- **The message box is one line until you use it.** It says what a message from it will do and keeps Stop in reach. Press it or just type, and it opens upwards; nothing you are reading moves.
+- **What stands over the message box is one line each:** the goal, waiting messages, running commands, a server. Press a line to see all of them. A receipt leaves by itself once everybody has your message.
+- **Several agents side by side** each have one low head, and what they say starts under their own name.
+- **An agent's request stands above the message box,** so the box, Stop and your waiting messages stay in reach. It shows what is asked before the answers. In a window too short for that it is one line with **Review**, and you answer once it is open.
+
+**On your phone**
+
+- **Your phone tells you when an answer is there.** Write to Dex or to a chat from the phone and put it away: the alert has the name and the first line of the answer. None comes while the app is in front or while somebody is reading that chat, and writing on from the computer ends them. The line leaves your computer sealed and only your phone can open it; it does show on the lock screen. **Settings › Notifications › Finished chats** turns off the ones from chats.
+- **A question an agent lets you skip can be left blank,** and a form can be declined.
+- **Stop also closes the question or form the agent had open.** Before, what you filled in afterwards was said to be sent and reached nobody.
+
+**Chats**
+
+- **Opening an old chat never changes what HarnessDesk has of it.** When its agent's own record is shorter or different, your copy stays and only what came later is added. A chat that beta.8 left without its last turns shows them again.
+- **What is said in a chat is saved again after a failed save,** and after the chat was opened on a phone or in a browser while it rested here. Before, such a chat could stop being saved until a restart.
+- **A long chat opens on its latest turns and stays quick,** also while a long answer is written. Find, copy and print reach all of it, and what you are reading stays where it is while older turns load.
+- **The name you give a chat is the one you see,** also when it is long and begins with the chat's first message. Such a name was kept and never shown.
+- **A chat you go on with comes up the list,** with the time of its last answer. After a restart some kept their old place and an old time. Cleaning up worktrees that were not used for a month counts from there too.
+- **An old chat stays in its project when you open it,** also when its agent's own history names another folder. It keeps its date too.
+- **When an agent runs out, going on with another one takes you there.** Your last message goes along, and what can't is named. Claude asks the same question as Codex, and the app says which limit ran out and when it is back.
+- **No connection, and a sign-in that was refused, are said in plain words** instead of an error code, and a refused sign-in no longer keeps you waiting.
+- **A waiting message you were changing is still being changed when you come back to the chat.** **Send now** is off, and says why, while there is no turn to act on.
+
+**Git and changes**
+
+- **A merge you asked for ahead happens when the work is done,** whether or not you are looking. Anything you do in that chat calls it off; it says so at once and can be asked for again. It is never made by itself after a restart.
+- **After you send work back, Review opens on what is new since your last message.**
+- **A race of three or four can keep any attempt.** The result card compared only two and offered only one other to keep, and said that a commit was missing when none was.
+- **A draft starts in the worktree that was made for it,** also when you read another chat in between.
+- **A worktree with nothing left in it but a Playwright report goes with its chat or Team,** and the report goes to the Trash. A report with pictures or other files of its own keeps the worktree, and so does any report when you archive or wrap from the phone or a browser.
+- **Changes are right as soon as a merge is made.** For up to ten seconds they still showed what was there before.
+- **A merge preview that Git could not work out says so.** With Git before 2.45 it could be told as a conflict.
+- **A push or a read of a credential is known in more of its spellings.**
+
+**Teams**
+
+- **Wrap asks one question instead of a form.** It shows what goes, what stays and why, and what is recorded.
+- **A Team without a Flow reviews its own work** when it has a member who reviews: a finished card is read, and what the review found goes back to the writer, at most three times.
+- **A finished card says what is known of its review:** approved and by whom, waiting, changes asked for, or changed since. Whoever may have made part of the work does not count as its reviewer.
+- **A member's changes open from its page and from the Board,** and no merge is offered of a change that can't be opened.
+- **A Team's page names the model that did the work,** also when it is over.
+- **A Team that stops says why in one plain sentence,** with what a failed check printed behind **Show output**.
+- **Choosing who sits is one list.** Automatic says which agent and model it takes. Whether two agents use different companies' models is asked once, and only when HarnessDesk can't tell.
+
+**Projects and tools**
+
+- **An agent's tools work in the chat's own project, whatever the window shows.** That holds for reading files, search, Git, pull requests, tests, servers and checkpoints, and for chats started by an assistant, on a phone or by Dex. If the chat's folder is not open in HarnessDesk, the tool says so and what to do, while the browser, the task list and everything else that needs no folder go on working.
+- **An open folder is that folder.** With one folder of a repository open, a chat's tools work there and not in the rest of the repository, and a project you closed stays closed while a worktree of it is still around. Worktrees of a bare repository work, and a project that gets Git after you opened it goes on without being opened again.
+- **A plugin's checks and commands follow the chat too.** The checkpoint taken before a change is one of the chat's own project, and a command you give in a chat works there, on the desk and on the phone. **@** in the message box finds files of that chat's folder.
+- **What a task changed no longer includes what already lay there.** Files you had changed, or had not added to Git, before you or an assistant started the task are left out of its changes. One that is different since then is named as such, without its text.
+- **A chat's worktree is no longer listed as a project.** The worktrees HarnessDesk makes for your chats are gone from Settings › Workspaces › Folders and from the composer's project list, including those already there and those left as *Folder not found*. No file is touched. A worktree you made with git and opened stays a project.
+- **Every folder in Settings › Workspaces has Forget on its row,** except the project you are in. It asks first only when the folder is set to *Allow without asking*, since that choice goes with it.
+- **An assistant is told why HarnessDesk did not go to a project** that an older version added: you open it once, and from then on it goes there.
+- **An assistant waits longer for your first Allow and goes on by itself.** Claude Code waits up to five minutes; one that may cut a call off sooner waits 40 seconds, as before. It is told at once that a page waits for you, and **Don't allow** ends the call right away.
+
+**Also**
+
+- **⌘Z (Ctrl+Z on Windows and Linux) takes back the last archive or removal,** as the notice's **Undo** does. An archive can be taken back after the notice has left; a removal for the same few seconds as before. Pressed while an archive or removal is still under way, it takes back that one once it is done, never an older one. Text you can still undo keeps the key, and so does the terminal.
+- **Delete on several chats moves the ones that can go to the Trash.** One question says how many go and which stay, and why each stays: its agent can't move it to the Trash, or the chat changed agents. What stays is still selected. When none can go, **Delete** says why and what works instead.
+- **A greyed Delete everywhere says why.** For an agent that erases a chat for good, it now says so and that you delete it there.
+- **Remove and Archive say what becomes of the chat's worktree.**
+- **Where macOS lists Accessibility under a newer name, the app says that name,** and what to press when HarnessDesk isn't in the list.
+
 ## 0.8.0-beta.8 — 2026-12-30
 
 This beta keeps more of your work and says more plainly what is going on, on the Mac, in the browser and on the phone. If you are on an earlier beta with Updates to get set to Beta, it arrives by itself.

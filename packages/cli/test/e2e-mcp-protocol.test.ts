@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url'
 import type { FlowExecution, GoalView, McpStartsView } from '@harnessdesk/protocol'
 import { allow, askedPage, cleanEnv, initialize, LOADED_MACHINE_MS, mcpServer } from './mcp-server.js'
 import { MCP_EXCLUDED, toolsOf } from '../src/mcp-tools.js'
-import { MCP_INSTRUCTIONS, MCP_VERSIONS } from '../src/mcp.js'
+import { MCP_INSTRUCTIONS, MCP_PERSON_WAIT_MS, MCP_VERSIONS, personWaitMs } from '../src/mcp.js'
 import { COMMANDS } from '../src/cli.js'
 const { openClientDoor } = await import(new URL('../../../server/dist/src/client-door.js', import.meta.url).href) as typeof import('../../server/src/client-door.js')
 const { silent, start, stop } = await import(new URL('../../../server/dist/test/fixtures/harness.js', import.meta.url).href) as typeof import('../../server/test/fixtures/harness.js')
@@ -330,6 +330,45 @@ test('a call given up on while the person is being asked starts nothing once the
   await server.close()
   assert.deepEqual(started.map(one => one.mock.callCount()), [0, 0])
   assert.ok(!server.messages.some(message => message.id === id))
+})
+
+test('a client is told at once that the person is asked, and its call goes on by itself when they answer, or ends at once on a no', { timeout: 2 * REAL_HOST_TEST_MS }, async t => {
+  for (const allowed of [true, false]) {
+    const r = await personDesk(t)
+    const { h } = await r.up()
+    const server = mcpServer(t, { HARNESSDESK_CLIENT_DIR: r.directory, HARNESSDESK_HOME: r.home, HARNESSDESK_MCP_WAIT_SECONDS: '300' })
+    await initialize(server)
+    const connecting = server.tool('connect', {}, { progressToken: 'connect-1' })
+    const said = await server.waitFor(message => message.method === 'notifications/progress' && message.params?.progressToken === 'connect-1', 'word that the person is asked')
+    assert.match(said.params.message, /asking the person whether to allow this assistant.*answer in HarnessDesk.*by itself/)
+    assert.equal(said.params.total, undefined, 'nobody knows how long a person takes')
+    // The call has greeted the desk again by now or is about to: it is still one page, and the answer reaches it either way.
+    const asking = (await h.host.call('assistants/state', {})).asking
+    assert.equal(asking.length, 1)
+    await h.host.call('assistants/answer', { id: asking[0]!.id, allow: allowed, start: false, settings: false })
+    const answered = Date.now(), result = await connecting
+    if (allowed) assert.equal(result.structuredContent?.may?.look, true, text(result))
+    else assert.match(text(result), /^exit 4: assistantNotAllowed: /)
+    assert.ok(Date.now() - answered < 20_000, 'neither waits for the rest of its time')
+    const told = server.messages.filter(message => message.method === 'notifications/progress').length
+    assert.equal((await server.tool('status')).isError, allowed ? undefined : true)
+    assert.equal(server.messages.filter(message => message.method === 'notifications/progress').length, told, 'and nothing more is said once it is answered')
+  }
+})
+
+test('a call waits for the person as long as its client lets a call run, and then says that they are still asked', { timeout: REAL_HOST_TEST_MS }, async t => {
+  assert.equal(MCP_PERSON_WAIT_MS, 300_000)
+  assert.deepEqual([personWaitMs('claude-code', undefined), personWaitMs('example-client', undefined)], [300_000, 40_000])
+  assert.deepEqual(['3600', '90', '0', '', 'soon', '-5', '1e9'].map(said => personWaitMs('example-client', said)), [300_000, 90_000, 40_000, 40_000, 40_000, 40_000, 40_000])
+  assert.equal(personWaitMs('claude-code', '30'), 30_000, 'what is said of a client counts before what is known of it')
+  const r = await personDesk(t)
+  const { h } = await r.up()
+  const server = mcpServer(t, { HARNESSDESK_CLIENT_DIR: r.directory, HARNESSDESK_HOME: r.home, HARNESSDESK_MCP_WAIT_SECONDS: '3' })
+  await initialize(server)
+  const begun = Date.now(), result = await server.tool('connect', {}, { progressToken: 7 })
+  assert.match(text(result), /^exit 4: assistantWaiting: .*Ask them to answer in HarnessDesk, then call again/)
+  assert.ok(Date.now() - begun >= 2_900, 'it waited past the first greeting')
+  assert.equal((await h.host.call('assistants/state', {})).asking.length, 1, 'and the page is still there')
 })
 
 test('run_wait reports progress, can be cancelled, and ends on its timeout as an answer', { timeout: REAL_HOST_TEST_MS }, async t => {

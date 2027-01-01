@@ -90,7 +90,7 @@ const button = (label: string) => container.querySelector<HTMLButtonElement>(`bu
 /** Destination navigation uses the current shell transport at either fold. */
 const chooseTeamPage = async (page: string, within: ParentNode = container): Promise<void> => {
   if (page === 'run') page = 'overview'
-  const tab = within.querySelector<HTMLButtonElement>(`[role="tab"][data-team-page="${page}"]`)
+  const tab = within.querySelector<HTMLButtonElement>(`[role="tab"][data-bar-tab="${page}"]`)
   if (tab) {
     await act(async () => tab.click())
     return
@@ -98,7 +98,7 @@ const chooseTeamPage = async (page: string, within: ParentNode = container): Pro
   const trigger = within.querySelector<HTMLButtonElement>('button[title="Destination views"]')
   expect(trigger, 'folded Team destinations remain reachable').not.toBeNull()
   if (trigger!.getAttribute('aria-expanded') !== 'true') await act(async () => trigger!.click())
-  const choice = document.body.querySelector<HTMLButtonElement>(`[role="menuitemradio"][data-team-page="${page}"]`)
+  const choice = document.body.querySelector<HTMLButtonElement>(`[role="menuitemradio"][data-bar-tab="${page}"]`)
   expect(choice, `the folded menu keeps ${page}`).not.toBeNull()
   await act(async () => choice!.click())
 }
@@ -959,6 +959,8 @@ it('default Changes and Activity provide actual subject bodies through canonical
   await act(async () => button('Changes')!.click())
   expect(container.querySelector('[data-slot="work-tools"][data-tool="changes"] [data-slot="tool-body"]')).not.toBeNull()
   await act(async () => store.chooseWorkTool('activity'))
+  // The Trajectory card starts folded, and draws its steps when it opens.
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-slot="work-tools"] [aria-label="Trajectory"][data-slot="tool-section-fold"]')!.click())
   expect(container.querySelector('[data-slot="work-tools"]')?.textContent).toContain('Events')
 })
 
@@ -1122,8 +1124,8 @@ it('Editor has one scoped right Conversation composer and retains main chrome wi
     options: [{ id: 'yes', label: 'Run it', intent: 'approve' }, { id: 'no', label: 'Cancel', intent: 'deny' }],
   } as unknown as Approval }] })
   await act(async () => store.setWindowMode('editor'))
-  expect(document.querySelectorAll('[data-slot="approval-dialog-scope"]')).toHaveLength(1)
-  expect(right.querySelector('[data-slot="approval-dialog-scope"]')).toBeNull()
+  expect(document.querySelectorAll('[data-slot="approval-card"]')).toHaveLength(1)
+  expect(right.querySelector('[data-slot="approval-card"]')).toBeNull()
 })
 
 it('Editor routes session notices to the visible right composer and removes them while its tool is hidden', async () => {

@@ -263,6 +263,21 @@ describe('the LAN link', () => {
     phone.close()
   })
 
+  test('a phone gets well-formed JSON even when text has a lone surrogate', async () => {
+    await start({ call: async () => ({
+      nested: { ['key\ud83d']: 'before\ud83dafter' },
+      list: ['\udc00', '😺', String.raw`\ud83d`, '\\\ud83d'],
+    }) })
+    const phone = await pair()
+    try {
+      await allowNext()
+      assert.deepEqual((await phone.request('lead/thread/read')).result, {
+        nested: { 'key�': 'before�after' },
+        list: ['�', '😺', String.raw`\ud83d`, '\\�'],
+      })
+    } finally { phone.close() }
+  })
+
   test('a phone that leaves is last seen when it left, not when it signed in', async () => {
     let t = 1_000_000
     await start({ now: () => t })

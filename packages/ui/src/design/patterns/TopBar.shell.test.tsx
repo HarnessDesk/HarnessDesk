@@ -12,7 +12,7 @@ test('one bar keeps work state before its title and moves legacy controls into M
   const root = createRoot(host)
   try {
     act(() => root.render(<TopBar place="Checkout retry" state={<Dot title="Working" pulse />} placeMenu={() => <MenuItem icon={<span />} label="Rename" onSelect={() => {}} />}
-      parent={{ label: 'Teams', run: () => {} }} tabs={[{ value: 'board', label: 'Board', run: () => {} }]} tab="board"
+      parent={{ label: 'Teams', run: () => {} }}
       verb={{ label: 'Start a Team', run: () => {} }} view={{ content: () => <MenuItem icon={<span />} label="Thread" onSelect={() => {}} /> }} more={() => null} />))
     const bar = host.querySelector('[data-slot="top-bar"]')!
     expect(bar.querySelector('[role="tablist"]')).toBeNull()

@@ -2,7 +2,7 @@ import { act, useRef } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import { PaneColumn, PaneTabsRow, ReadingMeasure, useComposerHeightVar } from './PaneColumn'
+import { PaneColumn, ReadingMeasure, useComposerHeightVar } from './PaneColumn'
 
 /**
  * The column inset four screens shared with no owner: the reading column the
@@ -54,7 +54,7 @@ it('adds the scrollbar gutter back for the bars strip, which is not itself a scr
 it('takes the reading column flat, without the scrollbar compensation, and its own static vertical air', () => {
   act(() => root.render(<PaneColumn inset="reading">stream</PaneColumn>))
   const column = container.firstElementChild as HTMLElement
-  expect(column.style.padding).toBe('var(--hd-space-2) var(--hd-space-6)')
+  expect(column.style.padding).toBe('var(--hd-space-2) var(--hd-space-6) calc(var(--hd-space-2) + var(--box-air, 0px))')
 })
 
 it('gives the scrollbar strip back at the end where its scroll box keeps one', () => {
@@ -74,7 +74,7 @@ it('clears the floating composer only when asked, on top of a notice inset', () 
   act(() => root.render(<PaneColumn inset="reading" clearComposer>turns</PaneColumn>))
   const column = container.firstElementChild as HTMLElement
   expect(column.style.padding).toBe(
-    'calc(8px + var(--hd-notice-inset, 0px)) var(--hd-space-6) calc(var(--composer-h, 150px) + var(--shared-composer-h, 0px) + 16px)',
+    'calc(var(--thread-top, 8px) + var(--hd-notice-inset, 0px)) var(--thread-end, var(--hd-space-6)) calc(var(--composer-h, 150px) + var(--shared-composer-h, 0px) + 16px) var(--hd-space-6)',
   )
   // A turn scrolled into view (a plan waiting for approval) must land above the composer, not behind it.
   expect(column.style.getPropertyValue('scroll-padding-bottom')).toBe('calc(var(--composer-h, 150px) + var(--shared-composer-h, 0px) + 16px)')
@@ -82,9 +82,9 @@ it('clears the floating composer only when asked, on top of a notice inset', () 
 
 it('keeps a caller’s own className and forwards its ref to the real element', () => {
   const ref = { current: null as HTMLDivElement | null }
-  act(() => root.render(<PaneColumn inset="jobs" ref={ref} className="jobs-strip" />))
+  act(() => root.render(<PaneColumn inset="rail" ref={ref} className="a-strip" />))
   const column = container.firstElementChild as HTMLElement
-  expect(column.className).toBe('jobs-strip')
+  expect(column.className).toBe('a-strip')
   expect(ref.current).toBe(column)
 })
 
@@ -159,30 +159,4 @@ it('releases the old dock and observes a remounted dock through unmount', () => 
   act(() => root.unmount())
   expect(newObserver.disconnect).toHaveBeenCalledOnce()
   root = createRoot(container)
-})
-
-it('keeps several contextual controls in the same aligned row beside the pane tabs', () => {
-  act(() => root.render(<PaneTabsRow controls={<><button>Findings</button><button>New task</button></>}>Tasks</PaneTabsRow>))
-  const controls = container.querySelector('[data-pane-tabs-row]')?.lastElementChild as HTMLElement
-  expect(controls.classList.contains('flex')).toBe(true)
-  expect(controls.classList.contains('items-center')).toBe(true)
-  // The group owns the pane's end gutter while tabs yield on the other edge.
-  // Its buttons remain adjacent rather than sharing the free row space.
-  expect(controls.classList.contains('ms-auto')).toBe(true)
-  expect(controls.classList.contains('shrink-0')).toBe(true)
-  expect([...controls.querySelectorAll('button')].map(one => one.textContent)).toEqual(['Findings', 'New task'])
-})
-
-it('gives a titled pane a full heading above its tabs and controls', () => {
-  act(() => root.render(<PaneTabsRow title="Login flow" controls={<button>Stop run…</button>}>Tabs</PaneTabsRow>))
-  const row = container.querySelector('[data-pane-tabs-row]') as HTMLElement
-  expect(row.hasAttribute('data-pane-head')).toBe(true)
-  // The h1 stands on the pane's gutter, not on its cards' inner text column.
-  expect(row.getAttribute('data-content-inset')).toBe('page')
-  const [head, tools] = [...row.children] as HTMLElement[]
-  expect(head!.querySelector('h1')?.textContent).toBe('Login flow')
-  expect(head!.querySelector('h1')?.getAttribute('data-role')).toBe('page')
-  expect(head!.querySelector('button')).toBeNull()
-  expect(tools!.firstElementChild?.textContent).toBe('Tabs')
-  expect(tools!.querySelector('button')?.textContent).toBe('Stop run…')
 })

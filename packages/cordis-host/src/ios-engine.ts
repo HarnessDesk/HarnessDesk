@@ -78,6 +78,7 @@ export class IosEngine {
 
   async build(query: BuildQuery, udid?: string) {
     const scope = currentIosScope()
+    if (scope?.noPlace !== undefined) throw new Error(scope.noPlace)
     if (!scope?.workspaceRoot || !this.dependencies.buildRoot) throw new Error('Builds need an admitted checkout and a host build folder.')
     return buildApp(this.run, query, (await this.booted(udid)).udid, scope.workspaceRoot, this.dependencies.buildRoot)
   }

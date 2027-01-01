@@ -113,13 +113,13 @@ const width = (text: string): number =>
 for (const [message, name] of TABLE) {
   test(`names a chat: ${JSON.stringify(message.slice(0, 60))}`, () => {
     // The way every list gets it: an adapter keeps the telling line, cut at 120, and the list names the row from that.
-    assert.equal(sessionLabel(null, openingOf(message).slice(0, 120)), name)
+    assert.equal(sessionLabel({ preview: openingOf(message).slice(0, 120) }), name)
   })
 }
 
 test('a name is short, one line, and holds no word the person did not write', () => {
   for (const [message, expected] of TABLE) {
-    const name = sessionLabel(null, openingOf(message).slice(0, 120))
+    const name = sessionLabel({ preview: openingOf(message).slice(0, 120) })
     // A few more where one word more ends the thought.
     assert.ok(width(name) <= CHAT_NAME_WIDTH + 4, `${name} is ${width(name)} wide`)
     assert.doesNotMatch(name, /[\r\n\t]|^\s|\s$/)
@@ -150,13 +150,13 @@ test('the line kept for hover and search is whole, and is the one that says some
 
 test('a name somebody gave is never shortened or reworded', () => {
   const given = 'Please, can you: a name I typed myself, longer than any name the desk would make'
-  assert.equal(sessionLabel(given, 'fix the login'), given)
-  assert.equal(sessionLabel('hi', 'fix the login'), 'hi')
+  assert.equal(sessionLabel({ title: given, preview: 'fix the login' }), given)
+  assert.equal(sessionLabel({ title: 'hi', preview: 'fix the login' }), 'hi')
 })
 
 test('a hand-off keeps its own line, with the chat it came from named short', () => {
-  assert.equal(sessionLabel(null, 'Handed off from Agent A — “Migrate”'), 'Handed off from Agent A — “Migrate”')
-  assert.equal(sessionLabel(null, 'Handed off from Agent A — “can you please migrate the orders table to the new schema and backfill it”'),
+  assert.equal(sessionLabel({ preview: 'Handed off from Agent A — “Migrate”' }), 'Handed off from Agent A — “Migrate”')
+  assert.equal(sessionLabel({ preview: 'Handed off from Agent A — “can you please migrate the orders table to the new schema and backfill it”' }),
     'Handed off from Agent A — “Migrate the orders table to the new schema”')
 })
 
@@ -172,7 +172,7 @@ test('one long word, control characters and bidirectional overrides do no harm',
 test('a preview cut in the middle of a word does not end its name with the piece', () => {
   const kept = 'please, @packages/server/src/checkout/discounts/strategies/percentage/rounding/percentage-discount.ts keeps rounding totals twice'.slice(0, 120)
   assert.match(kept, / tot$/)
-  assert.equal(sessionLabel(null, kept), 'percentage-discount.ts keeps rounding')
+  assert.equal(sessionLabel({ preview: kept }), 'percentage-discount.ts keeps rounding')
 })
 
 test('a huge paste is named quickly, by the sentence at its end', () => {
@@ -206,13 +206,13 @@ const LIMITED: readonly (readonly [message: string, limit: string])[] = [
 
 test('a cut never hides a limit: the name holds it, or says with an ellipsis that there is more', () => {
   for (const [message, limit] of LIMITED) for (const line of [message, message.slice(0, 120)]) {
-    const name = sessionLabel(null, line)
+    const name = sessionLabel({ preview: line })
     assert.ok(name.includes(limit) || /…(?:[?？]|$| \()/.test(name), `${name} | ${line}`)
     assert.ok(width(name) <= CHAT_NAME_WIDTH + 4, name)
     assert.equal(chatNameOf(name), name, 'and says so again when it is named again')
   }
   // The rest of the sentence was never kept, so nobody knows whether it holds one.
-  assert.match(sessionLabel(null, `Delete all the old rows from the orders table ${'and its copies '.repeat(10)}`.slice(0, 120)), /…$/)
+  assert.match(sessionLabel({ preview: `Delete all the old rows from the orders table ${'and its copies '.repeat(10)}`.slice(0, 120) }), /…$/)
   // The next sentence, or the next line, takes something back.
   assert.equal(chatNameOf('Delete the old rows. Not the ones from this year.'), 'Delete the old rows…')
   assert.match(chatNameOf(tellingLine('Delete the old rows from the orders table\nexcept the ones from this year, which are still in use')), /…$/)
@@ -262,7 +262,7 @@ test('a short first line with an empty line under it is the name', () => {
     ['Continue\n\nMove the docs to the new site', 'Move the docs to the new site'],
     // No empty line, no heading.
     ['Code review\nRead the diff of the checkout branch', 'Read the diff of the checkout branch'],
-  ] as const) assert.equal(sessionLabel(null, tellingLine(message)), name, message)
+  ] as const) assert.equal(sessionLabel({ preview: tellingLine(message) }), name, message)
 })
 
 test('a name never ends on the first half of a comparison', () => {
@@ -278,7 +278,7 @@ test('many clauses that say nothing are given up on', () => {
 })
 
 test('a limit in the next paragraph is said to be there', () => {
-  const named = (message: string): string => sessionLabel(null, tellingLine(message).slice(0, 120))
+  const named = (message: string): string => sessionLabel({ preview: tellingLine(message).slice(0, 120) })
   for (const [message, name] of [
     ['Delete all old branches\n\nBut keep release/*', 'Delete all old branches…'],
     ['清空测试数据库\n\n用户表不要动', '清空测试数据库…'],
@@ -305,7 +305,7 @@ test('a name that speaks of all of something says so when anything was left out'
     ['把所有接口都改成复数形式，管理后台保持原样，另外把文档也一起更新到最新的版本', '把所有接口都改成复数形式…'],
     ['Rename all the routes', 'Rename all the routes'],
     ['Rename all the routes\n\nAdmin stays as it is', 'Rename all the routes…'],
-  ] as const) assert.equal(sessionLabel(null, tellingLine(message)), name, message)
+  ] as const) assert.equal(sessionLabel({ preview: tellingLine(message) }), name, message)
 })
 
 test('a message that is only a greeting or a thank-you is told from one that asks for something', () => {

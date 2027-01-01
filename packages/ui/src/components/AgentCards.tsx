@@ -22,6 +22,7 @@ import {
   type RuntimeId,
   type RuntimeInfo,
   type Session,
+  type Turn,
   type SessionKey,
   type SessionSummary,
   type TeamPeerInfo,
@@ -32,7 +33,7 @@ import { originWords, passedWords, projectOfAgent, seatCautions } from '../lib/a
 import { elapsedSince } from '../lib/clock'
 import { describeContext, formatTokens } from '../lib/context-usage'
 import { sessionLabel } from '../lib/sessions'
-import { formatElapsed } from '../lib/turn-view'
+import { formatElapsed, runningElapsed } from '../lib/turn-view'
 import { useSeatAgent, type SeatAgent } from '../state/seat-agent'
 import { useSnapshot } from '../state/context'
 import type { AppSnapshot } from '../state/store'
@@ -794,12 +795,12 @@ const versionOf = (info: RuntimeInfo | null): string | null =>
  */
 const stateOf = (
   busy: boolean,
-  startedAt: number | null,
+  turn: Turn | null,
   updatedAt: number | null,
   now: number,
 ): string | null => {
   if (busy) {
-    const span = elapsedSince(startedAt, now)
+    const span = turn ? runningElapsed(turn, now) : null
     return span === null ? 'Working' : `Working — ${formatElapsed(span)} into this turn`
   }
   const span = elapsedSince(updatedAt, now)
@@ -833,7 +834,7 @@ const groundOf = (cwd: string | null | undefined, branch: string | null | undefi
 }
 
 /**
- * When the turn now running began, or null.
+ * The turn now running, or null.
  *
  * Guarded rather than trusting `Session.turns` to be there. The type says it
  * always is, and the store's own sessions always have it — but a card can be
@@ -841,9 +842,9 @@ const groundOf = (cwd: string | null | undefined, branch: string | null | undefi
  * throws takes down the pane it opened over. A missing turn costs a duration
  * on one line; a thrown error costs the board.
  */
-const turnStartedAt = (live: Session | undefined): number | null => {
+const turnNow = (live: Session | undefined): Turn | null => {
   if (!live || !Array.isArray(live.turns)) return null
-  return currentTurn(live)?.startedAt ?? null
+  return currentTurn(live) ?? null
 }
 
 /** Mid-turn, read the same guarded way — `isBusy` reads `turns` too. */
@@ -914,6 +915,8 @@ export type MemberCardFacts = {
   readonly task: { readonly id: string | number; readonly title: string } | null
   /** What the conversation calls itself, when that is not the nickname. */
   readonly title: string | null
+  /** What its Seat's record says it ran on; absent for a member that holds no Seat. */
+  readonly ran?: string | null
 }
 
 /** The member's card, mounted only while it is open. */
@@ -985,14 +988,14 @@ const MemberCardBody = ({
       agent,
       working: member.busy,
       running: {
-        model: member.peer.model || live?.settings?.model || null,
+        model: member.ran !== undefined ? member.ran : member.peer.model || live?.settings?.model || null,
         version: versionOf(info),
         /* "Idle — last spoke twenty minutes ago" is a claim about a live
            conversation, and `live` is absent for a member that is not open —
            so the honest answer is the state itself rather than an age nothing
            measured. */
         state: member.here
-          ? stateOf(member.busy, turnStartedAt(live), live?.updatedAt ?? null, now)
+          ? stateOf(member.busy, turnNow(live), live?.updatedAt ?? null, now)
           : 'Not open',
       },
       meter: meterOf(snapshot, member.key, info?.presentation.name ?? member.peer.agent),
@@ -1080,7 +1083,7 @@ const SessionCardBody = ({
       kind: 'session',
       /* The title it gave itself, or its opening line, or nothing — never the
          id, which names the conversation to a machine and to nobody else. */
-      name: sessionLabel(session.title, session.preview),
+      name: sessionLabel(session),
       identity: identityOf(snapshot, info, agentName),
       tint: tintFor(snapshot, session.runtime),
       badge: info ? runtimeAccountBadge(info, snapshot.runtimes, snapshot.accountsByRuntime, snapshot.accountPrefs) : undefined,
@@ -1090,7 +1093,7 @@ const SessionCardBody = ({
       running: {
         model: live?.settings?.model || null,
         version: versionOf(info),
-        state: stateOf(busy, turnStartedAt(live), session.updatedAt, now),
+        state: stateOf(busy, turnNow(live), session.updatedAt, now),
       },
       meter: meterOf(snapshot, key, agentName),
       on: { where: groundOf(session.cwd, session.git?.branch) },

@@ -205,6 +205,17 @@ export class StateStore {
     return [join(this.directory, 'worktrees'), ...this.#worktreeRoots].some(root => path !== root && isWithinPath(root, path))
   }
 
+  /**
+   * What a window is told of a saved folder that is one of this desk's worktrees, by either name it was saved
+   * with: it stays in the list, for its folder's sake, and is no project. Answered, never saved. One the person
+   * added as a project is theirs wherever it lies.
+   */
+  deskWorktreeMark(entry: Pick<WorkspaceRecord, 'path' | 'realPath' | 'added'>): { readonly deskWorktree?: true } {
+    if (entry.added) return {}
+    const folder = savedWorkspaceFolder(entry as WorkspaceRecord)
+    return this.#ownWorktree(entry.path) || (folder !== undefined && this.#ownWorktree(folder)) ? { deskWorktree: true } : {}
+  }
+
   /** This installation's opaque name, minted on first load and then permanent. */
   get installId(): string {
     if (!this.#installId) throw new Error('The state store has not been loaded yet.')
@@ -255,7 +266,7 @@ export class StateStore {
       )
       // Archiving a conversation removes its worktree and Restore makes it again. Nothing of a removed one is left to
       // list, except where the window was left: it says there that the folder is gone.
-      const left = await Promise.all(workspaces.map(async (entry, index) => index === 0 || !this.#ownWorktree(entry.path) ||
+      const left = await Promise.all(workspaces.map(async (entry, index) => index === 0 || entry.added || !this.#ownWorktree(entry.path) ||
         await lstat(entry.path).then(() => true, (error: NodeJS.ErrnoException) => error.code !== 'ENOENT')))
       const listed = workspaces.filter((_, index) => left[index])
       const preferences = typeof parsed.preferences === 'object' && parsed.preferences !== null
@@ -321,6 +332,13 @@ export class StateStore {
     await this.#persist()
   }
 
+  /** A project that was opened without Git has been given its own: it is saved with that. In place, for the reason above. */
+  async keepProjectGit(entry: WorkspaceRecord, now: ShellProjectIdentity): Promise<void> {
+    if (!this.#state.workspaces.includes(entry)) return
+    Object.assign(entry, { shellIdentity: now })
+    await this.#persist()
+  }
+
   async setPreferences(patch: Record<string, unknown>): Promise<void> {
     const checked = Object.hasOwn(patch, 'lanes') ? { ...patch, lanes: lanePreferences(patch['lanes']) } : patch
     if (Object.hasOwn(checked, 'gitWrites')) {
@@ -372,7 +390,7 @@ export class StateStore {
     let keptChat = false, projects = 0, worktrees = 0
     const added = record.added ?? existing?.added
     const workspaces = [{ ...record, id, ...(added ? { added } : {}) }, ...others].filter(entry => {
-      if (this.#ownWorktree(entry.path)) return ++worktrees <= WORKSPACE_LIMIT
+      if (!entry.added && this.#ownWorktree(entry.path)) return ++worktrees <= WORKSPACE_LIMIT
       if (!isManagedChatFolder(this, entry.path)) return ++projects <= WORKSPACE_LIMIT
       if (keptChat) return false
       keptChat = true
@@ -418,7 +436,7 @@ export class StateStore {
   async restoreWorkspaces(raw: unknown): Promise<{ restored: number; skipped: number }> {
     const entries = Array.isArray(raw) ? raw : []
     let skipped = 0
-    const listed = this.#state.workspaces.filter(entry => !isManagedChatFolder(this, entry.path) && !this.#ownWorktree(entry.path)).length
+    const listed = this.#state.workspaces.filter(entry => !isManagedChatFolder(this, entry.path) && (entry.added || !this.#ownWorktree(entry.path))).length
     const added: WorkspaceRecord[] = []
     for (const entry of entries) {
       const { path, name, lastOpenedAt } = (entry ?? {}) as Partial<Record<keyof PortableWorkspace, unknown>>

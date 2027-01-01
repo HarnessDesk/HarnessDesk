@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 
 import { setNativeTheme, setWindowZoom } from '../lib/desktop'
-import { useSnapshot } from './context'
+import { useSnapshot, useSnapshotSelector } from './context'
 
 /**
  * Resolved theme.
@@ -19,23 +19,29 @@ import { useSnapshot } from './context'
 
 export type ResolvedTheme = 'light' | 'dark'
 
-const query = (): MediaQueryList => window.matchMedia('(prefers-color-scheme: dark)')
+const query = () => window.matchMedia('(prefers-color-scheme: dark)')
+const readSystemTheme = (): ResolvedTheme => query().matches ? 'dark' : 'light'
+const subscribeSystemTheme = (listener: () => void) => {
+  const media = query()
+  media.addEventListener('change', listener)
+  return () => media.removeEventListener('change', listener)
+}
+const noSubscription = () => () => {}
+
+const useResolvedPreference = (preference: ResolvedTheme | 'system'): ResolvedTheme => {
+  const system = preference === 'system'
+  const read = system ? readSystemTheme : () => preference
+  return useSyncExternalStore(system ? subscribeSystemTheme : noSubscription, read, read)
+}
+
+/** Window content can read its theme without applying the window's settings. */
+export const useResolvedTheme = (): ResolvedTheme =>
+  useResolvedPreference(useSnapshotSelector(snapshot => snapshot.theme))
 
 export const useTheme = (): ResolvedTheme => {
   const { theme: preference, palette, accent, corners, faces, look, surface, typography, textSize, preferencesLoaded, status } = useSnapshot()
   const faceStartup = useRef(document.body.hasAttribute('data-hd-faces-pending'))
-  const [system, setSystem] = useState<ResolvedTheme>(() => (query().matches ? 'dark' : 'light'))
-
-  useEffect(() => {
-    const media = query()
-    const listener = (event: MediaQueryListEvent): void => {
-      setSystem(event.matches ? 'dark' : 'light')
-    }
-    media.addEventListener('change', listener)
-    return () => media.removeEventListener('change', listener)
-  }, [])
-
-  const resolved: ResolvedTheme = preference === 'system' ? system : preference
+  const resolved = useResolvedPreference(preference)
 
   useEffect(() => {
     if (resolved === 'dark') document.body.setAttribute('data-hd-dark-theme', '')

@@ -22,5 +22,5 @@ for (const theme of ['light', 'dark']) test(`gone Teams do not render through a 
   await expect(tree.getByRole('button', { name: 'Room Check the release notes', exact: true })).toBeVisible()
   await expect(tree.getByRole('button', { name: 'Room Repair the checkout retry', exact: true })).toHaveCount(0)
   await expect(tree.getByRole('button', { name: 'Room Review the checkout retry', exact: true })).toHaveCount(0)
-  await expect(tree.locator('[data-region="gone-folders"]')).toHaveText('1 folder is gone')
+  await expect(tree.locator('[data-region="gone-folders"]')).toHaveText('1 folder is gone · completed-clone')
 })

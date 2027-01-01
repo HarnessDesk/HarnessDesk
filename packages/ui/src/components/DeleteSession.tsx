@@ -13,9 +13,9 @@ export const DeleteSession = ({ summary, onClose }: { summary: SessionSummary; o
   const [error, setError] = useState<string | null>(null)
   const runtime = snapshot.runtimes.find(entry => entry.id === summary.runtime)
   const agent = runtime?.presentation.name ?? 'The runtime'
-  const label = sessionLabel(summary.title, summary.preview)
+  const label = sessionLabel(summary)
   // Two chats that opened alike can share a short name: the whole line says which one this is.
-  const opening = sessionOpening(summary.title, summary.preview)
+  const opening = sessionOpening(summary)
   const allowed = runtime?.capabilities.deleteHistory === 'trash'
   const working = (snapshot.sessions.get(sessionKey(summary.runtime, summary.id))?.status ?? summary.status).type === 'active'
   const remove = async (): Promise<void> => {

@@ -1,5 +1,6 @@
 import { expectTitleRoom } from './title-contract'
 import { expect, type Locator, type Page } from '@playwright/test'
+import { selectBarView, VIEW_ROW } from './bar-places'
 
 /** Canonical Team slots, scoped to one synthetic fixture's shell. */
 export const teamBar = (frame: Locator): Locator => frame.locator('[data-slot="top-bar"]:visible').first()
@@ -37,11 +38,9 @@ export const selectTeamDestination = async (frame: Locator, value: string): Prom
     return
   }
   const primary = value === 'run' || value === 'work' ? 'overview' : value === 'findings' ? 'board' : value
-  const tab = frame.locator(`[data-team-page="${primary}"]:visible`)
-  await tab.click()
-  await expect(tab).toHaveAttribute('aria-selected', 'true')
+  await selectBarView(frame, primary)
   if (value === 'board' || value === 'findings') {
-    const findings = frame.locator('[data-slot="task-navigation"]').getByRole('button', { name: /^Findings(?:\s|$)/ })
+    const findings = frame.locator(VIEW_ROW).getByRole('button', { name: /^Findings(?:\s|$)/ })
     if (value === 'findings') await findings.click()
     await expect(findings).toHaveAttribute('aria-pressed', String(value === 'findings'))
   }

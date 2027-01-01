@@ -1,8 +1,9 @@
-import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, type ComponentProps, type ReactNode } from 'react'
+import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
 import { PaneColumn, ReadingMeasure } from './PaneColumn'
 import { ComposerDock, ComposerShell } from '../ui/composer'
 import { Message } from '../ui/message'
 import { Bubble } from '../ui/bubble'
+import { Separator } from '../ui/separator'
 import { Text } from './Settings'
 import styles from './ConversationShell.module.css'
 
@@ -160,6 +161,37 @@ export const ConversationThread = forwardRef<HTMLDivElement, ComponentProps<'div
 export const ConversationDock = forwardRef<HTMLDivElement, ComponentProps<'div'> & { readonly lead?: ReactNode }>(({ className, lead, children, ...props }, ref) => <ComposerDock floating ref={ref} data-slot="conversation-dock" className={`${styles.dock} ${className ?? ''}`} {...props}>
   {lead && <div className={styles.dockLead}>{lead}</div>}{children}
 </ComposerDock>)
+/** The rule between two turns, on the reading column. */
+export const TurnDivider = () => <Separator className={styles.turnDivider} />
+
+/** Turns that are one box: the first of them, how many, and the sum of their heights. The box adds the stack's gaps between them. */
+export interface TurnRun { readonly from: string; readonly count: number; readonly height: number }
+const runOf = (run: TurnRun) => ({
+  'data-turns-from': run.from,
+  'data-turns-count': run.count,
+  style: { '--turns-height': `${run.height}px`, '--turns-between': run.count - 1 } as CSSProperties,
+})
+
+/**
+ * One turn in a transcript's stack. `resting` is its height while it is far out
+ * of sight: it keeps its place and is not laid out. `spoken` is what a screen
+ * reader hears of it meanwhile. See
+ * `lib/use-conversation-history.ts` for when a turn rests.
+ */
+export const TurnFrame = ({ turn, segment, resting, spoken, children }: {
+  readonly turn: string; readonly segment: string | null; readonly resting?: number; readonly spoken?: string; readonly children: ReactNode
+}) => <div data-turn={turn} data-conversation-segment={segment}
+  {...(resting === undefined ? {} : { 'data-turn-resting': '', className: styles.turnResting, style: { '--turn-height': `${resting}px` } as CSSProperties })}
+  {...(spoken === undefined ? {} : { role: 'article', 'aria-label': spoken })}>{children}</div>
+
+/** Turns that stand together: no box of its own while one of them is in sight, and a single one once `resting`. */
+export const TurnBlock = ({ block, resting, children }: { readonly block: number; readonly resting: TurnRun | null; readonly children: ReactNode }) =>
+  <div data-turns-block={block} className={resting ? styles.turnBlockResting : styles.turnBlock} {...(resting ? runOf(resting) : {})}>{children}</div>
+
+/** The room of turns that are not drawn yet. */
+export const TurnsWaiting = ({ run }: { readonly run: TurnRun }) =>
+  <div data-turns-waiting="" aria-hidden="true" className={styles.turnsWaiting} {...runOf(run)} />
+
 /** Assistant prose has one rendering frame, shared with Items. */
 export const TranscriptAssistantMessage = ({ children, muted = false }: { readonly children: ReactNode; readonly muted?: boolean }) => <Message align="start" rhythm="transcript"><Bubble variant="ghost"><Text as="div" role="prose" {...(muted ? { ink: 'secondary' as const } : {})}>{children}</Text></Bubble></Message>
 

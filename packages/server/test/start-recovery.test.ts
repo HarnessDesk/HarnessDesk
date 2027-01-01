@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { access, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
@@ -321,4 +321,162 @@ test('one saved first message that cannot be read hides no other, and the Inbox 
     assert.ok(await exists(at(one)), 'it stays where it is')
   }
   assert.ok(!told.some(said => said.includes('mine')), 'its text is not repeated')
+})
+
+/** The same desk, opened again. */
+const reopened = async (t: TestContext, root: string, repo: string): Promise<Host> => {
+  const home = join(root, 'home')
+  const host = new Host({ state: new StateStore(join(home, 'state.json')), builtinAgents: join(home, 'agents'),
+    libraryHome: join(home, 'library'), logger: new Logger('test', { level: 'error', console: false }) })
+  host.register(new FakeRuntime())
+  t.after(async () => { await host.dispose() })
+  await host.start()
+  await host.call('workspace/open', { path: repo })
+  return host
+}
+
+/** A draft's worktree, and what the window knows of it. */
+const draftDesk = async (t: TestContext, runtime?: FakeRuntime) => {
+  const made = await desk(t, runtime)
+  await writeFile(join(made.repo, 'package.json'), '{}'); await writeFile(join(made.repo, '.gitignore'), '.env\nnode_modules\n')
+  git(made.repo, 'add', '.'); git(made.repo, 'commit', '-qm', 'Synthetic package')
+  const tree = await made.host.call('worktree/create', { root: made.repo, name: 'parser fix' })
+  const at = { path: tree.path, branch: tree.branch!, head: tree.head! }
+  const installed = async () => {
+    await mkdir(join(tree.path, 'node_modules', '.bin'), { recursive: true })
+    await writeFile(join(tree.path, 'node_modules', '.bin', 'tool'), 'x')
+  }
+  const state = (settled?: string) => made.host.call('worktree/draftState', { ...at, ...(settled ? { settled } : {}) })
+  const drop = (host: Host = made.host) => host.call('worktree/draftDrop', { ...at, root: made.repo })
+  return { ...made, tree, at, installed, state, drop }
+}
+
+test('a draft’s worktree with only its packages can be taken, and goes with its branch when the draft has no use for it', async (t) => {
+  const { tree, installed, state, drop, branches } = await draftDesk(t)
+  await installed()
+  assert.equal((await state()).takeable, true)
+  assert.deepEqual(await drop(), { kept: null })
+  assert.deepEqual([await exists(tree.path), branches()], [false, []])
+})
+
+test('what a setup wrote does not make a draft’s worktree somebody else’s, until it is changed again', async (t) => {
+  const { tree, state, drop, branches } = await draftDesk(t)
+  await writeFile(join(tree.path, '.env'), 'COPIED=1\n')
+  assert.equal((await state()).takeable, false, 'nobody said a setup wrote it')
+  const settled = (await state()).stateId!
+  assert.equal((await state(settled)).takeable, true)
+  await writeFile(join(tree.path, '.env'), 'COPIED=2 and then edited\n')
+  assert.equal((await state(settled)).takeable, false)
+  // Never removed with it, whoever wrote it.
+  assert.deepEqual(await drop(), { kept: `The worktree made for your draft was kept at ${tree.path}, because it holds .env.` })
+  assert.deepEqual([await exists(tree.path), branches()], [true, ['harnessdesk/parser-fix']])
+})
+
+test('a draft’s worktree somebody changed, committed in or started a chat in is not taken, and stays with that said', async (t) => {
+  for (const [change, reason] of [
+    [async (path: string) => writeFile(join(path, 'tracked.txt'), 'edited\n'), 'it has changes that are not committed: tracked.txt'],
+    [async (path: string) => git(path, 'commit', '-q', '--allow-empty', '-m', 'Work'), 'it has commits of its own'],
+    [null, 'another chat was started in it'],
+  ] as const) {
+    const { tree, state, drop, chatIn } = await draftDesk(t)
+    if (change) await change(tree.path)
+    else await chatIn(tree.path)
+    assert.equal((await state()).takeable, false, reason)
+    assert.deepEqual(await drop(), { kept: `The worktree made for your draft was kept at ${tree.path}, because ${reason}.` })
+    assert.equal(await exists(tree.path), true)
+  }
+})
+
+test('a draft’s worktree is judged the same after the desk was opened again, and one already gone needs no word', async (t) => {
+  const { root, repo, host, tree, installed, drop, branches } = await draftDesk(t)
+  await installed()
+  await host.dispose()
+  const again = await reopened(t, root, repo)
+  assert.deepEqual(await drop(again), { kept: null })
+  assert.deepEqual([await exists(tree.path), branches()], [false, []])
+  assert.deepEqual(await again.call('worktree/draftState', { path: tree.path, branch: tree.branch!, head: tree.head! }), { takeable: false, stateId: null })
+  assert.deepEqual(await drop(again), { kept: null })
+})
+
+/** A command at work in a terminal there, once it has said so. */
+const atWorkIn = async (host: Host, runtime: FakeRuntime, cwd: string, command: string) => {
+  await host.call('workspace/open', { path: cwd })
+  const { terminalId } = await host.call('terminal/open', { runtime: runtime.info.id, cwd, command, size: { cols: 80, rows: 24 } })
+  await until('ready', async () => Buffer.from((await host.call('terminal/attach', { terminalId })).scrollback, 'base64').toString().includes('ready'))
+  return terminalId
+}
+const SETUP = 'echo re""ady; sleep 60'
+
+test('the setup command still running leaves a draft’s worktree to be taken, and nothing removes it from under it', async (t) => {
+  const { host, runtime, installed, tree, at, drop } = await draftDesk(t, new RealTerminals())
+  await installed()
+  const terminalId = await atWorkIn(host, runtime, tree.path, SETUP)
+  await writeFile(join(tree.path, 'half-written.txt'), 'x')
+  const asked = { ...at, setup: SETUP }
+  assert.equal((await host.call('worktree/draftState', asked)).takeable, true)
+  assert.deepEqual(await drop(), { kept: `The worktree made for your draft was kept at ${tree.path}, because something is running in it.` })
+  await host.call('terminal/close', { terminalId })
+})
+
+test('anything else at work there is a doubt, whatever the worktree holds', async (t) => {
+  const { host, runtime, installed, tree, at } = await draftDesk(t, new RealTerminals())
+  await installed()
+  const terminalId = await atWorkIn(host, runtime, tree.path, 'echo re""ady; sleep 61')
+  const asked = { ...at, setup: SETUP }
+  assert.deepEqual(await host.call('worktree/draftState', asked), { takeable: false, stateId: null }, 'only packages, and something else runs')
+  await writeFile(join(tree.path, 'tracked.txt'), 'edited by hand\n')
+  assert.equal((await host.call('worktree/draftState', asked)).takeable, false)
+  await host.call('terminal/close', { terminalId })
+})
+
+test('a worktree that cannot be read is a doubt, also while its setup runs', async (t) => {
+  const { host, runtime, tree, at } = await draftDesk(t, new RealTerminals())
+  const locked = join(tree.path, 'locked')
+  await mkdir(locked); await writeFile(join(locked, 'file.txt'), 'x'); await chmod(locked, 0o000)
+  t.after(() => chmod(locked, 0o755).catch(() => {}))
+  assert.equal((await host.call('worktree/draftState', at)).takeable, false)
+  const terminalId = await atWorkIn(host, runtime, tree.path, SETUP)
+  const asked = { ...at, setup: SETUP }
+  assert.equal((await host.call('worktree/draftState', asked)).takeable, false)
+  await host.call('terminal/close', { terminalId })
+  await chmod(locked, 0o755)
+})
+
+test('a chat that a stopped start took back again does not count, also after the desk was opened again', async (t) => {
+  const { root, repo, host, tree, chatIn, installed, state, drop, branches } = await draftDesk(t)
+  await installed()
+  const chat = await chatIn(tree.path)
+  assert.deepEqual(await host.call('session/startRecovery/takeBack', { chat }), { chatGone: true, kept: null })
+  assert.equal((await state()).takeable, true)
+  // Nor for the others who ask who has worked in a folder, such as whose its commits are.
+  const index = new SessionIndex(join(root, 'home', 'sessions.sqlite'))
+  try { assert.deepEqual(index.everIn(tree.path), []) } finally { index.close() }
+  await host.dispose()
+  const again = await reopened(t, root, repo)
+  assert.equal((await again.call('worktree/draftState', { path: tree.path, branch: tree.branch!, head: tree.head! })).takeable, true)
+  assert.deepEqual(await drop(again), { kept: null })
+  assert.deepEqual([await exists(tree.path), branches()], [false, []])
+})
+
+test('a terminal at its prompt stays open when the worktree it is in stays', async (t) => {
+  const { host, runtime, tree, drop, start } = await draftDesk(t, new RealTerminals())
+  const open = async (cwd: string) => {
+    await host.call('workspace/open', { path: cwd })
+    const { terminalId } = await host.call('terminal/open', { runtime: runtime.info.id, cwd, size: { cols: 80, rows: 24 } })
+    await host.call('terminal/write', { terminalId, data: Buffer.from('echo ov""er\n').toString('base64') })
+    await until('over', async () => Buffer.from((await host.call('terminal/attach', { terminalId })).scrollback, 'base64').toString().includes('over'))
+    return terminalId
+  }
+  await writeFile(join(tree.path, '.env'), 'x')
+  const mine = await open(tree.path)
+  assert.match((await drop()).kept ?? '', /because it holds \.env\.$/)
+  assert.equal((await host.call('terminal/attach', { terminalId: mine })).exitCode, null, 'the draft’s worktree stayed')
+  // The same for a stopped start's own.
+  const other = await start('another')
+  await writeFile(join(other.tree.path, '.env'), 'x')
+  const theirs = await open(other.tree.path)
+  assert.match((await host.call('session/startRecovery/takeBack', { chat: other.chat, worktree: other.tree.path })).kept ?? '', /because it holds \.env\.$/)
+  assert.equal((await host.call('terminal/attach', { terminalId: theirs })).exitCode, null, 'the stopped start’s worktree stayed')
+  await host.call('terminal/close', { terminalId: mine })
+  await host.call('terminal/close', { terminalId: theirs })
 })

@@ -102,7 +102,10 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByRole('group', { name: 'Installed on this Mac' })).toHaveCount(0)
     await welcome(page).getByRole('button', { name: 'Add Beta', exact: true }).click()
     await expect(welcome(page).getByRole('button', { name: 'Add Beta', exact: true })).toHaveCount(0)
-    await expect(welcome(page).getByRole('button', { name: 'Use Beta', exact: true })).toBeVisible()
+    // Whoever adds a runtime wants it: it is the one selected, until the person chooses another.
+    await expect(rows.locator('[data-slot="row"]', { hasText: 'Beta' }).locator('[data-slot="chip"]', { hasText: 'Selected' })).toBeVisible()
+    await expect(welcome(page).getByRole('button', { name: 'Use Beta', exact: true })).toHaveCount(0)
+    await welcome(page).getByRole('button', { name: 'Use Alpha', exact: true }).click()
     await welcome(page).getByRole('button', { name: 'Add Gamma', exact: true }).click()
     await expect(welcome(page).getByRole('button', { name: /^Add (Beta|Gamma)$/ })).toHaveCount(0)
     // The runtime chooser carries its question in its title; folded, the title also names the runtime.
@@ -124,6 +127,8 @@ for (const theme of ['light', 'dark'] as const) {
     expect((await choose.boundingBox())!.y).toBeLessThan((await list.boundingBox())!.y)
     await expect(welcome(page).getByRole('button', { name: /^Add (Beta|Gamma|Delta|Epsilon)$/ })).toHaveCount(2)
     await expect(list).toContainText('2 more installed on this Mac')
+    // The examples stand above the list, so in a short window its last row is reached by scrolling.
+    await list.getByText('Delta, Epsilon', { exact: true }).scrollIntoViewIfNeeded()
     await expect(list.getByText('Delta, Epsilon', { exact: true })).toBeInViewport()
     await expect(list.getByText('Not added', { exact: true })).toHaveCount(2)
     const gamma = list.locator('[data-slot="row"]').filter({ has: page.getByRole('button', { name: 'Add Gamma', exact: true }) })
@@ -142,7 +147,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.screenshot({ path: testInfo.outputPath('installed-agents-menu.png') })
     await page.keyboard.press('Enter')
     await expect(list.getByText('Epsilon', { exact: true })).toBeVisible()
-    await expect(list.getByRole('button', { name: 'Use Epsilon' })).toBeVisible()
+    await expect(list.locator('[data-slot="row"]', { hasText: 'Epsilon' }).locator('[data-slot="chip"]', { hasText: 'Selected' })).toBeVisible()
   })
 
   test(`an example fills the composer without sending, and the folder is one click in ${theme}`, async ({ page }) => {

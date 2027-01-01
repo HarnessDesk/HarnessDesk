@@ -210,6 +210,7 @@ export const PREVIEW_SEAT: SeatRecord = {
   briefDigest: 'digest-1',
   seat: { runtime: 'codex', model: 'alpha-max' },
   seatLabel: 'Alpha · alpha-max',
+  ran: { on: [{ model: 'alpha-max', effort: null }], workedMs: null },
   passedOver: [
     {
       seat: { runtime: 'claude' },

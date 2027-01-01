@@ -1,5 +1,6 @@
 import { measureDestination, expectPageJourney } from './frame-page-contract'
 import { expect, test } from '@playwright/test'
+import { ownPageName } from './bar-places'
 import { openFrame, resolvedPx } from './frame-contract-helpers'
 import { revealPreviewConversation } from './sidebar-preview-actions'
 
@@ -21,12 +22,12 @@ test('E4 Agents named history', async ({ page }) => {
   const body = page.locator('[data-page-destination="agents"]:visible')
   await expect(body.getByRole('button', { name: 'Back to Agents', exact: true })).toBeVisible()
   await page.keyboard.press('Meta+[')
-  await expect(body.getByRole('button', { name: 'New Agent…', exact: true })).toBeVisible()
+  await expect(bar.getByRole('button', { name: 'New Agent…', exact: true })).toBeVisible()
   await page.keyboard.press('Meta+]')
-  await expect(body.getByRole('heading', { level: 1 })).toHaveText('Code reviewer')
+  await expect(ownPageName(page)).toHaveText('Code reviewer')
   await expect(bar.locator('[data-topbar-title]')).toHaveCount(0)
   await body.getByRole('button', { name: 'Back to Agents', exact: true }).click()
-  await expect(body.getByRole('button', { name: 'New Agent…', exact: true })).toBeVisible()
+  await expect(bar.getByRole('button', { name: 'New Agent…', exact: true })).toBeVisible()
 })
 
 test('E4 Agents sends a person adding a program to Settings › Runtimes', async ({ page }) => {
@@ -46,12 +47,16 @@ for (const theme of ['light', 'dark'] as const) for (const width of [2200, 1440,
 
     await measureDestination(page, `frame-wall=agents${detail ? '&frame-detail=agent' : ''}`, detail ? 'reading' : 'wide', theme, width)
     await expect(page.locator('[data-slot="app-window"]:visible')).toHaveCount(0)
-    const bar = page.locator('[data-slot="top-bar"]:visible')
     if (detail) {
       const body = page.locator('[data-page-destination="agents"]:visible')
       await expect(body.getByRole('button', { name: 'Back to Agents', exact: true })).toBeVisible()
-      await expect(body.getByRole('button', { name: /^Start a conversation as / })).toBeVisible()
-      await expect(bar.getByRole('button', { name: /^Start a conversation as / })).toHaveCount(0)
+      // What can be done with the Agent stands in the one row that names it, once, before the way back.
+      const start = page.getByRole('button', { name: 'Start a conversation', exact: true })
+      await expect(start).toHaveCount(1)
+      const own = body.locator('[data-slot="page"] > [data-page-head][data-own]')
+      await expect(own.locator(start)).toBeVisible()
+      const head = (await own.boundingBox())!, back = (await body.getByRole('button', { name: 'Back to Agents', exact: true }).boundingBox())!
+      expect(head.y + head.height, 'the head comes before the way back').toBeLessThanOrEqual(back.y)
     } else {
       const purposes = page.locator('[data-page-destination="agents"] [data-slot="agent-card-description"]')
       await expect(purposes).toHaveCount(5)
@@ -73,8 +78,10 @@ for (const state of ['parse', 'refused', 'missing']) test(`E4 Agents ${state} ke
   if (state === 'parse') await expect(main).toContainText('Why it will not parse')
   if (state === 'refused') await expect(main).toContainText('signed out')
   if (state === 'missing') {
-    await expect(main.getByRole('heading', { name: 'Agents', exact: true, level: 1 })).toBeVisible()
-    await expect(main).toContainText('Reusable roles for your Teams.')
+    const name = page.locator('[data-slot="top-bar"]:visible').getByRole('heading', { name: 'Agents', exact: true, level: 1 })
+    await expect(name).toBeVisible()
+    // What the page is for is on its name's hover; the page starts with what it holds.
+    await expect(name).toHaveAttribute('title', /^Agents — Reusable roles for your Teams\./)
   }
 })
 for (const width of [1440, 720]) test(`E4 Agents column opens draft session and Settings ${width}`, async ({ page }) => {
@@ -142,7 +149,7 @@ test('R10 Release checker keeps its face in the roster and one explanation on it
   await openFrame(page, 'frame-wall=agents&frame-detail=agent&frame-agent-case=release', 'light', 1440)
   const bar = page.locator('[data-slot="top-bar"]:visible')
   const agents = page.locator('[data-page-destination="agents"]:visible')
-  await expect(agents.getByRole('heading', { name: 'Release checker', exact: true })).toBeVisible()
+  await expect(ownPageName(page)).toHaveText('Release checker')
   await expect(bar.locator('[data-topbar-title]')).toHaveCount(0)
   await expect(agents.locator('[data-slot="toolbar"] [data-slot="icon-tile"]')).toHaveCount(0)
   const explanations = agents.locator('[data-slot="page"] > p[data-role="prose"]')
@@ -176,7 +183,7 @@ test('R10 Release checker automatic trigger names its action and keeps dialog rh
 test('the Agent detail scrolls without overflowing the desk', async ({ page }) => {
   await openFrame(page, 'frame-wall=agents&frame-detail=agent', 'light', 1440)
   const detail = page.locator('[data-page-destination="agents"]:visible')
-  await expect(detail.getByRole('heading', { name: 'Code reviewer', exact: true })).toBeVisible()
+  await expect(ownPageName(page)).toHaveText('Code reviewer')
   const desk = page.locator('[data-slot="fixed-shell"]')
   expect(await desk.evaluate(el => el.scrollHeight)).toBe(await desk.evaluate(el => el.clientHeight))
   await detail.evaluate(el => { el.scrollTop = el.scrollHeight })

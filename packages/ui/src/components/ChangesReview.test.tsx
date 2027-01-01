@@ -109,6 +109,53 @@ const flush = async (): Promise<void> => {
   })
 }
 
+it("shows a Team member's own commits on the review page, and sends its words to that member", async () => {
+  const key = sessionKey(runtimeId('agent'), sessionId('writer')), start = 'a'.repeat(40), head = 'b'.repeat(40)
+  const snapshot: AppSnapshot = { ...emptySnapshot(), workspace: { path: '/project', name: 'project' } as AppSnapshot['workspace'], activeSessionKey: null,
+    sessions: new Map([[key, { id: sessionId('writer'), runtime: runtimeId('agent'), cwd: '/w', turns: [], status: { type: 'idle' } } as unknown as Session]]) }
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, openFile: vi.fn(), notice: vi.fn(), focusView: vi.fn(), returnToWork: vi.fn(),
+    selectWork: vi.fn(() => true), openTeamMemberChat: vi.fn(),
+    transport: { request: vi.fn(async (method: string) => method === 'git/status' ? { ...STATUS, headSha: head, files: [] }
+      : method === 'session/reviewBase' ? { sha: start, source: 'recorded' } : method === 'git/isAncestor' ? { ancestor: true }
+        : { diff: method === 'git/diffRange' ? TREE_DIFF : '' }) } } as unknown as AppStore
+  const view = { kind: 'room' as const, room: 'team-demo', framePage: 'board' as const }
+  await act(async () => root.render(<StoreProvider store={store}><TopBarProvider>
+    <DestinationPageScope owner="destination:changes-review" active><ChangesReview root="/w" returnTo={view} member={key} /></DestinationPageScope>
+    <TopBarOutlet owner="destination:changes-review" fallback={{ place: null, more: () => null }} />
+  </TopBarProvider></StoreProvider>))
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  expect(container.textContent).toContain('Committed since this conversation started')
+  expect(container.textContent).toContain('Back to the Team')
+  const revise = [...container.querySelectorAll('button')].find(one => one.textContent === 'Revise this hunk…')!
+  const taken: unknown[] = []
+  const take = (event: Event): void => { const { sessionKey: to, onReceived } = (event as CustomEvent<{ sessionKey?: string; onReceived: () => void }>).detail; taken.push(to); onReceived() }
+  window.addEventListener('harnessdesk:compose', take)
+  try { await act(async () => revise.click()) } finally { window.removeEventListener('harnessdesk:compose', take) }
+  // Only that member's message box takes it, never the Team's while it is still on screen.
+  expect(taken).toEqual([key])
+  expect(store.selectWork).toHaveBeenCalledWith(view)
+  expect(store.openTeamMemberChat).toHaveBeenCalledWith('team-demo', key)
+})
+
+it.each([false, true])('names what is not merged yet apart from this conversation’s own, and opens on it when it was asked for (%s)', async whole => {
+  const key = sessionKey(runtimeId('agent'), sessionId('reviewer')), start = 'a'.repeat(40), met = 'c'.repeat(40), head = 'b'.repeat(40)
+  const snapshot: AppSnapshot = { ...emptySnapshot(), workspace: { path: '/w', name: 'w' } as AppSnapshot['workspace'], activeSessionKey: key,
+    sessions: new Map([[key, { id: sessionId('reviewer'), runtime: runtimeId('agent'), cwd: '/w', turns: [], status: { type: 'idle' } } as unknown as Session]]) }
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, openFile: vi.fn(), notice: vi.fn(), focusView: vi.fn(), returnToWork: vi.fn(), selectWork: vi.fn(() => true),
+    transport: { request: vi.fn(async (method: string, params: Record<string, unknown>) => method === 'git/status' ? { ...STATUS, headSha: head, files: [] }
+      : method === 'session/reviewBase' ? { sha: start, source: 'recorded', met: { sha: met, into: 'main' } } : method === 'git/isAncestor' ? { ancestor: params.descendant === head }
+        : { diff: method === 'git/diffRange' && params.from === met ? TREE_DIFF : '' }) } } as unknown as AppStore
+  await act(async () => root.render(<StoreProvider store={store}><TopBarProvider>
+    <DestinationPageScope owner="destination:changes-review" active><ChangesReview root="/w" returnTo={{ kind: 'conversation', session: key }} whole={whole} /></DestinationPageScope>
+    <TopBarOutlet owner="destination:changes-review" fallback={{ place: null, more: () => null }} />
+  </TopBarProvider></StoreProvider>))
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  expect(container.textContent).toContain('Not in main yet · 2')
+  expect(container.querySelectorAll('[data-review-file]')).toHaveLength(whole ? 2 : 0)
+  await act(async () => [...container.querySelectorAll('button')].find(one => one.textContent === (whole ? 'Hide' : 'Show'))!.click())
+  expect(container.querySelectorAll('[data-review-file]')).toHaveLength(whole ? 0 : 2)
+})
+
 describe('the review workspace', () => {
   it('offers to clear an unmatched filter and clears it when returning to Review', async () => {
     const render = (active: boolean) => mount(() => true, active)
@@ -237,7 +284,7 @@ describe('the review workspace', () => {
       expect(container.textContent).toContain('No uncommitted changes.')
       // The count is the list's: one committed file, not "0 files" beside it (kenji-47).
       expect(container.querySelector('[data-slot="summary-list"]')?.textContent).toContain('1 file · 1 committed, 0 uncommitted')
-      const back = [...container.querySelectorAll<HTMLButtonElement>('[data-slot="page-options"] button')].find(button => button.textContent === 'Back to the conversation')
+      const back = [...container.querySelectorAll<HTMLButtonElement>('[data-slot="page-options"] button, [data-bar-act] button')].find(button => button.textContent === 'Back to the conversation')
       expect(back).toBeTruthy()
       act(() => back!.click())
       expect(mountedStore!.returnToWork).toHaveBeenCalledTimes(1)
@@ -418,7 +465,7 @@ describe('the review workspace', () => {
     request.mockClear()
     mount(() => true, true, '/captured')
     await flush()
-    expect(request.mock.calls).toEqual([['git/status', { root: '/captured' }], ['git/diff', { root: '/captured' }]])
+    expect(request.mock.calls).toEqual([['git/status', { root: '/captured' }], ['git/diff', { root: '/captured', uncommitted: true }]])
   })
 
   it('an inactive review does not read its folder', async () => {
@@ -437,7 +484,7 @@ describe('the review workspace', () => {
     expect(container.querySelector('[data-slot="section-head"]')).not.toBeNull()
     expect(container.querySelectorAll('[data-review-file]')).toHaveLength(2)
     // A long review keeps the way back at its head, after the view it chooses (mara-39).
-    expect([...container.querySelectorAll('[data-slot="page-options"] button')].map(button => button.textContent).at(-1)).toBe('Back to the conversation')
+    expect([...container.querySelectorAll('[data-slot="page-options"] button, [data-bar-act] button')].map(button => button.textContent).at(-1)).toBe('Back to the conversation')
     expect(container.querySelector('[data-slot="summary-list"]')?.textContent).toContain('2 files · +3 −1 since the last commit')
     // The scope, and why a turn's card can read the same file differently, on hover (UX round 12-15).
     const scope = container.querySelector('[data-slot="summary-list"] span[title]')?.getAttribute('title')
@@ -522,7 +569,7 @@ describe('the review workspace', () => {
 })
 
 describe('which view a file is in (#180)', () => {
-  it('lists a file staged and changed again in each view, and a conflict in the working tree only', async () => {
+  it('lists every uncommitted file once, and in the staged view only what is staged', async () => {
     request.mockImplementation(async (method: string) =>
       method === 'git/status'
         ? {
@@ -531,19 +578,20 @@ describe('which view a file is in (#180)', () => {
               { path: 'both.txt', status: 'modified', staged: true },
               { path: 'both.txt', status: 'modified', staged: false },
               { path: 'conflict.txt', status: 'conflicted', staged: false },
-              // Staged and not changed since: in the staged view only.
+              // Staged and not changed since: not committed either.
               { path: 'ready.txt', status: 'added', staged: true },
+              // Staged, then taken back altogether: no change is left.
+              { path: 'undone.txt', status: 'added', staged: true },
+              { path: 'undone.txt', status: 'deleted', staged: false },
             ],
           }
-        : { diff: '' },
+        : { diff: ['both.txt', 'conflict.txt', 'ready.txt'].map(path => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-one\n+two\n`).join('') },
     )
     try {
       mount(() => true)
       await flush()
-      const working = container.textContent ?? ''
-      expect(working).toContain('both.txt')
-      expect(working).toContain('conflict.txt')
-      expect(working).not.toContain('ready.txt')
+      const listed = [...container.querySelectorAll('[data-review-file]')].map(node => node.getAttribute('data-review-file'))
+      expect(listed).toEqual(['both.txt', 'conflict.txt', 'ready.txt'])
 
       const views = container.querySelector<HTMLButtonElement>('[title="Changes views"]')
       if (views) await act(async () => views.click())
@@ -662,8 +710,7 @@ describe('which view a file is in (#180)', () => {
       mount(() => true)
       await flush()
       expect(container.textContent).not.toContain('No uncommitted changes.')
-      expect(container.textContent).toContain('Nothing unstaged.')
-      expect(container.textContent).toContain('1 file is staged.')
+      expect(container.querySelector('[data-review-file="scratch.txt"]')).not.toBeNull()
     } finally { request.mockImplementation(answer) }
   })
 

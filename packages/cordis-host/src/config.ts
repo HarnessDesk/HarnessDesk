@@ -58,7 +58,8 @@ export const setProjectConfigEngine = (engine: ProjectConfigEngine | null): void
  * built into HarnessDesk, which has no version, source or pin to hold it to.
  */
 const localEngine: ProjectConfigEngine = {
-  get: (scope) => projectConfig(scope.runtime.workspace.root ?? undefined, scope.pluginId, {
+  // A call without a folder is in no project, so the plugin gets what it gets with none open: its defaults.
+  get: (scope) => projectConfig(scope.runtime.noPlace === undefined ? scope.runtime.workspace.root ?? undefined : undefined, scope.pluginId, {
     builtin: true,
     ...(scope.configSchema ? { configSchema: scope.configSchema } : {}),
   }),

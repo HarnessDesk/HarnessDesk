@@ -322,10 +322,16 @@ export const Explorer = () => {
     window.history.replaceState(null, '', url)
   }, [boardId])
 
+  const [systemDark, setSystemDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches)
   useEffect(() => {
-    const dark =
-      theme === 'dark' ||
-      (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+    const media = window.matchMedia('(prefers-color-scheme: dark)')
+    const follow = () => setSystemDark(media.matches)
+    media.addEventListener('change', follow)
+    return () => media.removeEventListener('change', follow)
+  }, [])
+
+  useEffect(() => {
+    const dark = theme === 'dark' || (theme === 'system' && systemDark)
     // The same attribute the product writes (see state/theme.ts). It was
     // `data-ds-dark-theme` here for as long as this page has existed, which no
     // stylesheet has ever matched: every board rendered light, the toggle did
@@ -333,7 +339,7 @@ export const Explorer = () => {
     // one page that could not show half of them.
     document.body.toggleAttribute('data-hd-dark-theme', dark)
     document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
-  }, [theme])
+  }, [theme, systemDark])
 
   useEffect(() => {
     /* Written after the foundation's own overrides so a dial is the last word,

@@ -1,4 +1,6 @@
 import { expect, test } from '@playwright/test'
+import { FRAME } from '../../packages/ui/src/design/frame'
+import { settleFrameBar } from './bar-places'
 
 for (const theme of ['light', 'dark'] as const) {
   test(`Customize summarizes runtimes and keeps findings within cards in ${theme}`, async ({ page }) => {
@@ -173,8 +175,9 @@ for (const theme of ['light', 'dark'] as const) {
     await page.goto(`/preview.html?capability-lists=stress&theme=${theme}`)
     await page.getByRole('combobox', { name: 'settings page', exact: true }).selectOption('skills')
     const sheet = page.locator('[data-frame-id="settings-sheet"] [data-page-destination]:visible')
-    await expect(sheet.getByRole('heading', { name: 'Customize', exact: true })).toBeVisible()
-    await expect(sheet.getByRole('radiogroup', { name: 'Customize sections', exact: true })).toBeVisible()
+    const bar = page.locator('[data-frame-id="settings-sheet"] [data-slot="top-bar"]:visible')
+    await expect(bar.getByRole('heading', { name: 'Customize', exact: true })).toBeVisible()
+    await expect(bar.getByRole('tablist', { name: 'Customize sections', exact: true })).toBeVisible()
     await expect(sheet.locator('[data-slot="skill-card"]').first()).toBeVisible()
   })
 
@@ -208,7 +211,7 @@ for (const theme of ['light', 'dark'] as const) {
 
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`Library keeps Add skill in its page head and attention under Needs you at 720px and 560px in ${theme}`, async ({ page }) => {
+  test(`Library keeps Add skill beside its name and attention under Needs you at 720px and 560px in ${theme}`, async ({ page }) => {
     await page.goto(`/preview.html?capability-lists=stress&theme=${theme}`)
     await page.getByRole('combobox', { name: 'theme', exact: true }).selectOption(theme)
     await page.getByRole('combobox', { name: 'settings page', exact: true }).selectOption('library')
@@ -219,12 +222,16 @@ for (const theme of ['light', 'dark'] as const) {
       const pageBody = sheet.locator('[data-page-destination="library"]:visible')
       const actions = head.getByRole('button')
       const bounds = (await head.locator('..').boundingBox())!
-      const body = (await sheet.locator('[data-page-destination="library"]:visible [data-slot="page"]').boundingBox())!
+      await settleFrameBar(head)
       await expect(pageBody.locator('p[data-role="prose"]')).toHaveCount(0)
-      const add = (await pageBody.getByRole('button', { name: 'Add skill', exact: true }).boundingBox())!
-      expect(add.x).toBeGreaterThanOrEqual(body.x)
-      expect(add.x + add.width).toBeLessThanOrEqual(body.x + body.width)
-      expect(bounds.height).toBe(40)
+      const name = (await head.getByRole('heading', { name: 'Customize', exact: true }).boundingBox())!
+      const add = (await head.getByRole('button', { name: 'Add skill', exact: true }).boundingBox())!
+      expect(add.x).toBeGreaterThanOrEqual(name.x + name.width)
+      expect(add.x + add.width).toBeLessThanOrEqual(bounds.x + bounds.width)
+      expect(add.y + add.height / 2, 'the act stands on the name\'s line').toBeCloseTo(name.y + name.height / 2, 0)
+      // Search stands in the bar while it fits, then in the page's first row.
+      await expect(sheet.getByRole('searchbox', { name: 'Search skills', exact: true })).toBeVisible()
+      expect(bounds.height).toBe(FRAME.bar.height)
       expect(await actions.count()).toBeGreaterThan(0)
       for (const action of await actions.all()) {
         const box = (await action.boundingBox())!

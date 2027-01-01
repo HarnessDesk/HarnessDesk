@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { cpSync, rmSync } from 'node:fs'
+import { rmSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -13,7 +13,7 @@ import type { AgentEvent, BackgroundTask, NoticeItem, Session, SubagentItem, Tur
 import type { HostOptions } from '../src/index.js'
 import type { FakeRuntime } from './fixtures/fake-runtime.js'
 import { Client, halt, start, stop, until } from './fixtures/harness.js'
-import { tempDir } from './scratch.js'
+import { copyOfLiveHome, tempDir } from './scratch.js'
 
 /**
  * Work that outlives a turn is work.
@@ -269,7 +269,7 @@ for (const ending of ['a quit', 'a crash']) test(`work that ${ending} ended read
   let home = first.stateDir
   if (ending === 'a crash') {
     // The home as it lies on the disk then, once the last answer is saved. The lock names a desk that would be gone.
-    await until(() => { cpSync(first.stateDir, home = join(tempDir('hd-crashed-'), 'home'), { recursive: true }); return savedTurns(home) === 2 }, 10_000, 'both turns on the disk')
+    await until(() => { home = copyOfLiveHome(first.stateDir); return savedTurns(home) === 2 }, 10_000, 'both turns on the disk')
     rmSync(join(home, 'desk-writer.lock'), { recursive: true, force: true })
   }
   client.close()

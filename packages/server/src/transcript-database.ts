@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { canonicalTranscriptBody, typedUserText, type AgentItem, type RuntimeId, type SessionSource, type SessionId, type Turn, type TurnInsightContext } from '@harnessdesk/protocol'
 import { endedUnfinished } from './cut-turn.js'
-import { answersKey, dropSessionBody, openSessionDatabase, transaction } from './session-database.js'
+import { answersKey, dropSessionBody, notedSourceKey, openSessionDatabase, transaction } from './session-database.js'
 import type { Stored } from './transcripts.js'
 
 export const TOOL_INDEX_CAP = 3000
@@ -129,6 +129,25 @@ export class TranscriptDatabase {
     const row = this.db.prepare('SELECT source_path,source_mtime,source_size FROM sessions WHERE runtime=? AND id=?').get(runtime, id)
     return row && typeof row.source_path === 'string' && typeof row.source_mtime === 'number' && typeof row.source_size === 'number'
       ? { path: row.source_path, mtimeMs: row.source_mtime, size: row.source_size } : null
+  }
+
+  /** Notes beside a saved copy which state of the agent's file it has in it. The copy is not written, nor its version (`savedAt`) moved. */
+  noteSource(runtime: string, id: string, source: SessionSource): void {
+    const savedAt = this.#version(runtime, id)
+    if (savedAt !== null) this.db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(notedSourceKey(runtime, id), JSON.stringify({ savedAt, source }))
+  }
+
+  /** What was noted so, as long as the copy is still of that version. */
+  notedSource(runtime: string, id: string): SessionSource | null {
+    const row = this.db.prepare('SELECT value FROM meta WHERE key=?').get(notedSourceKey(runtime, id))
+    if (!row) return null
+    const noted = JSON.parse(String(row.value)) as { savedAt: number; source: SessionSource }
+    return noted.savedAt === this.#version(runtime, id) ? noted.source : null
+  }
+
+  #version(runtime: string, id: string): number | null {
+    const row = this.db.prepare('SELECT saved_at FROM sessions WHERE runtime=? AND id=?').get(runtime, id)
+    return typeof row?.saved_at === 'number' ? row.saved_at : null
   }
 
   stateIdentity(stored: Stored, runtime: string, id: string): string {

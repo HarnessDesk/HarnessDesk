@@ -1,28 +1,31 @@
-import { optionsIn, sessionKey, splitSessionKey, type FlowExecution, type GoalView, type SeatRecord, type Session, type SessionKey, type TeamState } from '@harnessdesk/protocol'
-import { selectedChoice } from './options'
+import { sessionKey, splitSessionKey, type FlowExecution, type GoalView, type SeatRecord, type SeatSaid, type SessionKey, type TeamState } from '@harnessdesk/protocol'
 
 /** A retained Seat and its conversation, shared by the rail, Overview, tree and Run inspector. */
 export interface LinkedTeamSeat {
   key: SessionKey
-  record: Pick<SeatRecord, 'id' | 'session' | 'role' | 'openedAt' | 'closed'>
+  record: Pick<SeatRecord, 'id' | 'session' | 'role' | 'openedAt' | 'closed' | 'ran'>
   role: string | null
   name: string
 }
 
 export type TeamSeat = LinkedTeamSeat | {
   key: null
-  record: Pick<SeatRecord, 'id' | 'role' | 'openedAt' | 'closed'> & { session: null }
+  record: Pick<SeatRecord, 'id' | 'role' | 'openedAt' | 'closed' | 'ran'> & { session: null }
   role: string | null
   name: string
 }
 export const hasConversation = (seat: TeamSeat): seat is LinkedTeamSeat => seat.key !== null
 
-/** The current model choice is reported with the composer's options, including between turns. */
-export const teamSeatModelChoice = (session: Session | undefined): { id: string; name?: string } | null => {
-  const option = optionsIn(session?.options, 'model')[0]
-  if (option?.type === 'select') return { id: option.currentValue, name: selectedChoice(option)?.label ?? option.currentValue }
-  const model = session?.settings?.model
-  return model ? { id: model } : null
+/**
+ * What the desk recorded for a Seat, for its words (`seatModelWords`): the
+ * wrap's receipt on a wrapped Team, else the Seat's own record. Null for a
+ * conversation that holds no Seat.
+ */
+export const seatSaidOf = (goal: GoalView | null | undefined, seat: string): SeatSaid | null => {
+  const kept = goal?.receipt?.members?.find(one => one.seat === seat)
+  const record = [...(goal?.members ?? []), ...(goal?.pastMembers ?? [])].find(one => one.id === seat)
+  if (kept && (goal?.goal.state === 'wrapped' || !record)) return { seatLabel: kept.seatLabel, ran: kept.ran }
+  return record ?? null
 }
 
 /** Keep open Team membership in sync with teamNewsSessions in packages/server/src/goals/members.ts. */
@@ -47,7 +50,7 @@ export const teamSeats = (
       const session = member?.session ?? receipt?.answers.find(one => one.seat === id)?.session ?? null
       const role = [...rounds].reverse().find(round => round.seats.includes(id))?.role ?? member?.role ?? null
       const name = member?.name ?? member?.agent ?? member?.seatLabel ?? 'Agent'
-      const record = { id, session, role, openedAt: goal.goal.createdAt, closed: null }
+      const record = { id, session, role, openedAt: goal.goal.createdAt, closed: null, ...(member?.ran ? { ran: member.ran } : {}) }
       if (!session) { seats.push({ key: null, record: { ...record, session: null }, role, name }); continue }
       const key = sessionKey(session.runtime, session.sessionId)
       const seat: LinkedTeamSeat = { key, record: { ...record, session }, role, name }
@@ -89,12 +92,6 @@ const shortenedSeatName = (
     if (label.startsWith(runtimePrefix)) return label.slice(runtimePrefix.length)
   }
   return label
-}
-
-/** What a Seat ran on, from its own record without the agent's name; null when it names no more than the agent. */
-export const recordedSeatModel = (seatLabel: string | null | undefined, runtimeName: string | undefined): string | null => {
-  if (!seatLabel || seatLabel === runtimeName) return null
-  return runtimeName && seatLabel.startsWith(`${runtimeName} · `) ? seatLabel.slice(runtimeName.length + 3) : seatLabel
 }
 
 /** Shorten only when the visible name remains unique across all Team members. */

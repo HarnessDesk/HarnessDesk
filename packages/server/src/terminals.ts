@@ -67,7 +67,8 @@ interface TerminalRecord {
 export const terminalOwner = (runtime: RuntimeId, id: SessionId): string => JSON.stringify([runtime, id])
 
 /** The terminals of a conversation that is over, and the sentence for what they still run. */
-export interface TerminalActivity { readonly ids: readonly string[]; readonly running?: string }
+/** `apart`: the command set apart is at work in one of them; `running` says nothing of it. */
+export interface TerminalActivity { readonly ids: readonly string[]; readonly running?: string; readonly apart?: boolean }
 
 export class Terminals {
   readonly #records = new Map<string, TerminalRecord>()
@@ -171,12 +172,13 @@ export class Terminals {
   }
 
   /** The open terminals of a conversation and, when nobody else uses it, of its worktree. One at its prompt runs nothing. */
-  async activity(owner: string | null, folder: string | null): Promise<TerminalActivity> {
+  async activity(owner: string | null, folder: string | null, apart?: string): Promise<TerminalActivity> {
     const open = this.#open()
     const mine = open.filter(record => owner !== null && record.owner === owner || folder !== null && pathWithin(folder, canonicalPath(record.cwd)))
     const ids = mine.map(record => record.id), names = new Set<string>()
     let untold = 0, busy = 0
-    for (const { command } of mine) if (command !== null) { busy++; names.add(command.length > 60 ? `${command.slice(0, 59)}…` : command) }
+    const isApart = apart !== undefined && mine.some(record => record.command === apart)
+    for (const { command } of mine) if (command !== null && command !== apart) { busy++; names.add(command.length > 60 ? `${command.slice(0, 59)}…` : command) }
     const prompts = mine.filter(record => record.command === null)
     if (prompts.length) {
       const shells = await this.shells(defaultShell()[0]!)
@@ -193,9 +195,9 @@ export class Terminals {
     }
     if (busy) {
       const said = [...names], last = said.length > 1 ? ` and ${said.pop()}` : ''
-      return { ids, running: busy > 1 ? `Its terminals still run ${said.join(', ')}${last}.` : `Its terminal still runs ${said.join(', ')}${last}.` }
+      return { ids, running: busy > 1 ? `Its terminals still run ${said.join(', ')}${last}.` : `Its terminal still runs ${said.join(', ')}${last}.`, ...(isApart ? { apart: true } : {}) }
     }
-    return { ids, ...(untold ? { running: untold > 1 ? 'Its terminals are still open.' : 'Its terminal is still open.' } : {}) }
+    return { ids, ...(untold ? { running: untold > 1 ? 'Its terminals are still open.' : 'Its terminal is still open.' } : {}), ...(isApart ? { apart: true } : {}) }
   }
 
   /** Every terminal on a runtime is dead once the runtime is; say so rather than hang. */

@@ -53,7 +53,8 @@ const mapTurnStatus = (status: CodexProtocol.v2.TurnStatus): TurnStatus => statu
  */
 const toMillis = (seconds: number): number => seconds * 1000
 
-export const mapTurn = (turn: CodexTurn): Turn => ({
+/** `service`: see `mapTurnError`. */
+export const mapTurn = (turn: CodexTurn, service: string | null = null): Turn => ({
   id: turnId(turn.id),
   items: turn.items.map(mapItem),
   status: mapTurnStatus(turn.status),
@@ -62,7 +63,7 @@ export const mapTurn = (turn: CodexTurn): Turn => ({
      that away, so every consumer above — the queue's pause reason, the room's
      notice when a member stops — could only ever see "something went wrong".
      A workspace spend cap read exactly like a network blip. */
-  error: turn.error ? mapTurnError(turn.error) : null,
+  error: turn.error ? mapTurnError(turn.error, false, service, turn.completedAt == null ? undefined : toMillis(turn.completedAt)) : null,
   // Codex stamps turns in seconds; everything above the adapter is milliseconds.
   startedAt: turn.startedAt === null ? null : toMillis(turn.startedAt),
   completedAt: turn.completedAt === null ? null : toMillis(turn.completedAt),
@@ -104,7 +105,7 @@ export const stripContext = (text: string): string =>
  */
 export const nameFromMessage = (text: string): string | null =>
   // A summary the agent wrote of its own compacted history is not the person's.
-  sessionLabel(null, withoutCompaction(stripContext(text)), '') || null
+  sessionLabel({ preview: withoutCompaction(stripContext(text)) }, '') || null
 
 export const mapSummary = (
   thread: CodexThread,
@@ -145,10 +146,12 @@ export const mapSession = (
      * from a genuinely empty thread. The caller knows which it asked for.
      */
     readonly itemsLoaded: boolean
+    /** See `keyedService`. */
+    readonly service?: (provider: string) => string | null
   },
 ): Session => ({
   ...mapSummary(thread, extras.runtime ?? CODEX_RUNTIME_ID, extras.skip),
-  turns: thread.turns.map(mapTurn),
+  turns: thread.turns.map((turn) => mapTurn(turn, extras.service?.(thread.modelProvider) ?? null)),
   itemsLoaded: extras.itemsLoaded,
   forkedFrom: thread.forkedFromId ? sessionId(thread.forkedFromId) : null,
   ...(extras.settings ? { settings: extras.settings } : {}),

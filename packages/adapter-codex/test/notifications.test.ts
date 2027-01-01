@@ -36,6 +36,14 @@ test('thread status maps onto session status', () => {
   ])
 })
 
+test('a reroute is said in the chat and told to the desk, naming the model the turn goes on with', () => {
+  const events = mapNotification(
+    n('model/rerouted', { threadId: THREAD, turnId: TURN, fromModel: 'asked-model', toModel: 'other-model', reason: 'highRiskCyberActivity' }),
+  )
+  assert.deepEqual(events.map((event) => event.type), ['notice', 'turn/model'])
+  assert.deepEqual(events[1], { type: 'turn/model', sessionId: sessionId(THREAD), turnId: TURN, model: 'other-model' })
+})
+
 test('a failed turn emits both turn/completed and a classified error', () => {
   const events = mapNotification(
     n('turn/completed', {

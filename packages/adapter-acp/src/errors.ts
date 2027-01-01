@@ -1,4 +1,7 @@
-import { isFolderGone, statedResetOf, type AgentError } from '@harnessdesk/protocol'
+import {
+  isFolderGone, limitSentence, namesCertificate, noAnswerMessage, noConnectionMessage, providerReasonWords, readLimitRefusal, spentLimitOf,
+  statedResetOf, tooManyRequestsMessage, type AgentError, type LimitRefusal, type SpentLimit,
+} from '@harnessdesk/protocol'
 import { AcpError } from '@harnessdesk/transport-acp'
 
 /**
@@ -91,7 +94,7 @@ const REQUEST_CANCELLED = -32800
 /** What the transport says when the agent's process is gone or never started. */
 const PROCESS_GONE = /^(?:the agent is not running|agent failed to start|the agent exited)/i
 
-const AUTH_FAILURE = /\b401\b|unauthori[sz]ed|invalid api key|not logged in/i
+const AUTH_FAILURE = /\b401\b|unauthori[sz]ed|invalid api key|not logged in|\btoken (?:has |is )?expired\b|\brun \/login\b/i
 const NETWORK_FAILURE = /econnrefused|econnreset|enotfound|etimedout|eai_again|network (?:error|is unreachable)|fetch failed|socket hang up/i
 
 const ACCESS_REFUSAL = /\b(?:403|forbidden|EACCES|EPERM|(?:access|permission) denied)\b/i
@@ -151,6 +154,37 @@ const structuredLimit = (data: unknown): 'credits' | 'rateLimit' | undefined => 
   return undefined
 }
 
+/**
+ * What the agent itself says of the account's window beside a refusal. The Claude Code bridge puts Claude Code's
+ * last word on it in `data.rateLimit`: `rejected` is a spent window, unless paid extra usage goes on past it, and
+ * anything else is a window still open, so the refusal was a throttle.
+ */
+const windowOf = (error: unknown): { readonly spent: boolean; readonly resetsAt?: number } | undefined => {
+  const data = error instanceof AcpError && error.data !== null && typeof error.data === 'object' ? error.data as Record<string, unknown> : undefined
+  const said = data?.['rateLimit']
+  if (said === null || typeof said !== 'object') return undefined
+  const { status, resetsAt, isUsingOverage, overageStatus } = said as Record<string, unknown>
+  if (typeof status !== 'string') return undefined
+  return { spent: status === 'rejected' && (isUsingOverage !== true || overageStatus === 'rejected'), ...(typeof resetsAt === 'number' ? { resetsAt } : {}) }
+}
+
+/** The refusal read whole (`readLimitRefusal`), wherever the agent put its words. */
+const refusalOf = (error: unknown): LimitRefusal | null => error instanceof Error
+  ? readLimitRefusal(error.message) ?? readLimitRefusal((error as AcpError).details ?? '') : readLimitRefusal(String(error))
+
+/** What ran out: as the agent's bridge says it (`data.limit`), else as its words do. Undefined when neither names a limit. */
+const namedLimit = (error: unknown): SpentLimit | undefined => {
+  const data = error instanceof AcpError && error.data !== null && typeof error.data === 'object' ? error.data as Record<string, unknown> : undefined
+  const read = refusalOf(error)
+  return spentLimitOf(data?.['limit']) ?? (read && !read.throttle ? read.limit : undefined)
+}
+
+/** What ran out, for a turn that failed on a usage limit and a refusal that says more of it than that. */
+export const refusedLimit = (error: unknown, code: AgentError['code']): SpentLimit | undefined => {
+  const limit = code === 'credits' && !isBillingRefusal(code, error) ? namedLimit(error) : undefined
+  return limit && Object.keys(limit).length > 0 ? limit : undefined
+}
+
 const SNIFFED: readonly (readonly [RegExp, AgentError['code']])[] = [
   [/requires a newer version/i, 'versionGate'],
   [AUTH_FAILURE, 'auth'],
@@ -174,14 +208,48 @@ export const classifyAcpError = (error: unknown): AgentError['code'] => {
     if (error.code === REQUEST_CANCELLED) return 'interrupted'
     const limit = structuredLimit(error.data)
     if (limit) return limit
+    // A bridge of the desk's own that watched a turn give up says so by name.
+    if (GAVE_UP.has(dataOf(error)?.errorKind)) return 'network'
   }
+  const window = windowOf(error)
+  if (window?.spent) return 'credits'
   // An empty catalogue is the account's models, not its sign-in: no model to pick is the remedy's subject.
   if (isNoModelsRefusal(error)) return 'modelUnavailable'
   if (isAuthRefusal(error)) return 'auth'
   if (error instanceof AcpError && error.code !== undefined && PROTOCOL_CODES.has(error.code)) return 'protocol'
   const text = error instanceof Error ? said(error) : String(error)
+  // A 429 while the agent says the window is open is a throttle, whatever the provider calls it.
+  const limit = namedLimit(error)
+  if (limit && !(window && /\bAPI Error:/i.test(text))) return 'credits'
   for (const [words, code] of SNIFFED) if (words.test(text)) return code
   return 'unknown'
+}
+
+/** How a bridge of the desk's own says a turn gave up, having watched every try (`claude-acp`'s `GaveUp`). */
+const GAVE_UP: ReadonlySet<unknown> = new Set(['no_connection', 'no_answer', 'own_words'])
+
+const dataOf = (error: unknown): { errorKind?: unknown; reason?: unknown } | null =>
+  error instanceof AcpError && error.data && typeof error.data === 'object' ? error.data as { errorKind?: unknown; reason?: unknown } : null
+
+/**
+ * What a turn that gave up says, by the agent's name, and why as it may be
+ * asked for; null for a failure that is said as the agent said it.
+ */
+export const gaveUpOf = (error: unknown, code: AgentError['code'], agent: string): { readonly message: string; readonly reason: string } | null => {
+  if (code !== 'network') return null
+  const data = dataOf(error)
+  if (data && GAVE_UP.has(data.errorKind)) {
+    const words = typeof data.reason === 'string' ? data.reason : ''
+    // Only the agent's words say what to do: they are the whole of what is said.
+    if (data.errorKind === 'own_words') return words ? { message: words, reason: '' } : null
+    return { message: data.errorKind === 'no_answer' ? noAnswerMessage(agent) : noConnectionMessage(agent), reason: providerReasonWords(words) }
+  }
+  const words = error instanceof Error ? said(error) : String(error)
+  let all = words
+  try { if (data) all = `${words}\n${JSON.stringify(data).slice(0, 4_000)}` } catch { /* Data that cannot be written is not read. */ }
+  if (namesCertificate(all)) return null
+  const reason = all.replace(/\binternal error\b:?\s*/gi, '').replace(/:?\s*\{[\s\S]*$/, '')
+  return { message: noConnectionMessage(agent), reason: providerReasonWords(reason) }
 }
 
 /**
@@ -189,10 +257,15 @@ export const classifyAcpError = (error: unknown): AgentError['code'] => {
  * state it — for `credits` and `rateLimit` only, and never shown: the text is
  * the agent's, read for one timestamp (`statedResetOf`). OpenCode's spent
  * window, for one, says when it comes back and has no meter to ask (#2331).
+ * A window the agent reports beside the refusal gives its own reset when it is
+ * spent; the reset of one still open is not when a throttle ends.
  */
 export const statedLimitReset = (error: unknown, code: AgentError['code'], now = Date.now()): number | undefined => {
   if (code !== 'credits' && code !== 'rateLimit') return undefined
-  const text = error instanceof Error ? said(error) : String(error)
+  const window = windowOf(error)
+  const reported = window?.spent && window.resetsAt !== undefined ? statedResetOf(JSON.stringify({ resetsAt: window.resetsAt }), now) : undefined
+  if (reported !== undefined) return reported
+  const text = !(error instanceof Error) ? String(error) : window ? error.message : said(error)
   // The transport's readable details may omit sibling reset fields. Read only
   // the scalar reset fields from the original data, without displaying them.
   const data = error instanceof AcpError ? error.data : null
@@ -212,7 +285,7 @@ export const statedLimitReset = (error: unknown, code: AgentError['code'], now =
 export const limitRefusalWords = (agent: string, code: 'credits' | 'rateLimit', error?: unknown): string => {
   // A billing or balance refusal is not a window that comes back: its own reason says what to do (#2511).
   if (isBillingRefusal(code, error)) return billingWords(agent, refusalText(error))
-  return code === 'credits' ? `${agent} reached its usage limit.` : `${agent} reached a rate limit.`
+  return code === 'credits' ? limitSentence(agent, refusedLimit(error, code)) : tooManyRequestsMessage(agent)
 }
 
 const refusalText = (error: unknown): string => error === undefined ? '' : error instanceof Error ? said(error) : String(error)
@@ -238,7 +311,9 @@ const quotedMessages = (text: string): string[] =>
 /** Whether a `credits` refusal is about the account's money rather than a usage window: credit to add, no reset to wait for. */
 export const isBillingRefusal = (code: string, error: unknown): boolean => {
   const text = refusalText(error)
-  return code === 'credits' && BILLING.test(text) && !SPENT_WINDOW.test(text)
+  // A limit read whole is one, whatever its address or its offers call it.
+  const read = refusalOf(error)
+  return code === 'credits' && BILLING.test(text) && !SPENT_WINDOW.test(text) && !(read && !read.throttle)
 }
 
 /** A `credits` failure that is about the account's money, not a usage window. */

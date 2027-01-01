@@ -65,7 +65,7 @@ const rig = (asked: number) => {
       snapshot = { ...snapshot, sessions: new Map(snapshot.sessions).set(KEY, { ...current, turns } as Session) } as AppSnapshot
       listeners.forEach(one => one())
     },
-    subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }, getSnapshot: () => snapshot, workSubject: () => `session:${KEY}`,
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }, getSnapshot: () => snapshot, queueEdits: new Map(), workSubject: () => `session:${KEY}`,
     refreshWorkspaceGit: vi.fn(async () => {}), send: vi.fn(), setOption: vi.fn(), notice: vi.fn(),
     refreshTasks: vi.fn(), loadHistory: vi.fn(), resumeSession: vi.fn(), readSeatAgent: vi.fn(),
     seatRecord: vi.fn(async () => null), readSeatAttachments: vi.fn(async () => null), loadAccounts: vi.fn(),

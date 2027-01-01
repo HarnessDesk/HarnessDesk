@@ -26,6 +26,7 @@ import type {
   GitStashRef,
   GitTagRef,
   GitWorktree,
+  SessionKey,
 } from '@harnessdesk/protocol'
 
 import { handOverToComposer } from '../lib/compose'
@@ -256,16 +257,17 @@ const underwayKey = (found: Pick<Conflicted, 'attempt' | 'merge' | 'stopped'>): 
 const sameUnderway = (dismissed: string, key: string): boolean =>
   dismissed === key || (dismissed === 'merge:' && key.startsWith('merge:'))
 
-export const GitPane = () => {
+/** `owner`: the Team member whose History this is, so a commit opened from it can be sent back to that member. */
+export const GitPane = ({ owner = null }: { readonly owner?: SessionKey | null }) => {
   const mount = useMount()
   const view = mount?.view.kind === 'git' ? mount.view : null
   // Everything below is repository-scoped state — commits, refs, selection,
   // the search — so a pane re-pointed at another root remounts whole rather
   // than showing the old repository's rows until the new answers land.
-  return <GitPaneBody key={view?.root ?? ''} root={view?.root ?? null} />
+  return <GitPaneBody key={view?.root ?? ''} root={view?.root ?? null} owner={owner} />
 }
 
-const GitPaneBody = ({ root }: { root: string | null }) => {
+const GitPaneBody = ({ root, owner }: { root: string | null; owner: SessionKey | null }) => {
   const store = useStore()
   const pane = usePane()
   const snapshot = useSnapshot()
@@ -1245,6 +1247,7 @@ const GitPaneBody = ({ root }: { root: string | null }) => {
               wide={fit.sideBySide}
               remotes={remoteNames}
               onClose={closeDetail}
+              onReview={full => window.dispatchEvent(new CustomEvent('harnessdesk:review', { detail: { key: owner, whole: false, commit: { root, sha: full } } }))}
               onJump={jumpTo}
             />
           )}
@@ -2249,6 +2252,7 @@ const CommitDetail = ({
   wide,
   remotes,
   onClose,
+  onReview,
   onJump,
 }: {
   root: string
@@ -2257,6 +2261,8 @@ const CommitDetail = ({
   wide: boolean
   remotes: ReadonlySet<string>
   onClose: () => void
+  /** Opens this commit on the review page, by its whole id. */
+  onReview: (sha: string) => void
   onJump: (sha: string) => void
 }) => {
   const store = useStore()
@@ -2416,6 +2422,7 @@ const CommitDetail = ({
         <Text role="meta"><CodeText as="code">{shortSha(sha)}</CodeText></Text>
         <Text role="row" className={styles.detailTitle}>{subject}</Text>
         <ToolbarGap />
+        {detail && <Button variant="ghost" size="sm" title="Read all of its files on the review page" onClick={() => onReview(detail.sha)}>Open review</Button>}
         <Button variant="ghost" size="icon-sm" aria-label="Close the commit" onClick={onClose}>
           <CrossIcon />
         </Button>

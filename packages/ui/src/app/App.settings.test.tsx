@@ -19,6 +19,7 @@ vi.mock('../components/Sidebar', () => ({ Sidebar: (props: Record<string, unknow
 vi.mock('../components/FrontDoor', () => ({ FrontDoor: () => <output data-new-team /> }))
 vi.mock('../components/Notices', () => ({ Notices: () => null }))
 vi.mock('../components/CommandPalette', () => ({ CommandPalette: () => <output data-testid="command-palette" /> }))
+vi.mock('../components/SignIn', () => ({ SignIn: ({ runtime, again }: { runtime?: string; again?: boolean }) => <output data-sign-in={runtime ?? ''}>{again ? 'again' : 'plain'}</output> }))
 vi.mock('../components/ImportOffer', () => ({ ImportOffer: () => null }))
 vi.mock('../design', async importOriginal => ({...await importOriginal<object>(), Toaster: () => null}))
 vi.mock('../state/theme', () => ({ useTheme: () => 'light' }))
@@ -167,8 +168,8 @@ it('repeated compatibility requests route Library and Plugins through the retain
     expect(container.querySelector('[data-active]')?.textContent).toBe('true')
   } finally { Object.assign(MAIN_PAGE_ENTRIES,saved) }
 })
-it('real bracket history remains available at720 with the column closed',async()=>{
-  const store=routedStore();store.setWindowSize(720,900)
+it.each([720,480])('real bracket history remains available at %s with the column closed',async width=>{
+  const store=routedStore();store.setWindowSize(width,900)
   await act(async()=>root.render(<StoreProvider store={store}><App/></StoreProvider>))
   await click('Settings')
   expect(store.getSnapshot().sidebarFloating).toBe(false)
@@ -530,4 +531,14 @@ it('Escape from a skill goes back to the Skills catalogue and keeps it in forwar
     expect(store.getSnapshot().workbench.navigation.current).toEqual(catalogue)
     expect(store.getSnapshot().workbench.navigation.forward.at(-1)).toEqual(detail)
   } finally { MAIN_PAGE_ENTRIES.library = previous }
+})
+
+it('Sign in beside a refused turn opens that agent’s ways in again', async () => {
+  const store = routedStore()
+  await act(async () => root.render(<StoreProvider store={store}><App /></StoreProvider>))
+  await act(async () => { store.askSeatFix({ kind: 'signIn', runtime: 'fake' }) })
+  await settle()
+  const sheet = container.querySelector('[data-sign-in]')
+  expect(sheet?.getAttribute('data-sign-in')).toBe('fake')
+  expect(sheet?.textContent).toBe('again')
 })

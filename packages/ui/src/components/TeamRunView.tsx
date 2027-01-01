@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState, type ComponentProps } from 'react'
-import { sentBackCard, type FlowCheckAttempt, type Intent, type InsightReport, type SessionKey, type TeamSignal } from '@harnessdesk/protocol'
+import { seatModelWords, sentBackCard, type FlowCheckAttempt, type Intent, type InsightReport, type SessionKey, type TeamSignal } from '@harnessdesk/protocol'
 import { useSnapshot, useStore, usePane } from '../state/context'
 import type { AppStore } from '../state/store'
 import { runtimeTint } from '../lib/accounts'
-import { hasConversation, teamSeats } from '../lib/team-seats'
+import { hasConversation, seatSaidOf, teamSeats } from '../lib/team-seats'
+import { sanitizeText } from '../lib/sanitize'
 import { teamSeatCost } from '../lib/team-overview'
 import { answerStep } from '../state/needs-you'
 import { useFindingsLeft } from '../state/findings-left'
@@ -73,10 +74,9 @@ export const TeamRunView = ({ execution, origin, onOpenSeat, onPickAttempt, draw
   const findingsList = listed?.filter === 'all' ? listed : undefined
   const seats = useMemo(() => teamSeats(goal, team, execution, 'seat'), [goal, team, execution])
   const seatDetail = (id: string): string | undefined => {
-    const kept = goal?.receipt?.members?.find(member => member.seat === id)
-    const live = [...(goal?.members ?? []), ...(goal?.pastMembers ?? [])].find(member => member.id === id)
-    const model = kept?.model ?? live?.seat?.model
-    return model ? snapshot.models.find(one => one.id === model)?.displayName ?? model : kept?.seatLabel ?? live?.seatLabel
+    const said = seatSaidOf(goal, id)
+    const runtime = snapshot.runtimes.find(one => one.id === seats.find(seat => seat.record.id === id)?.record.session?.runtime)
+    return said ? sanitizeText(seatModelWords(said, runtime?.presentation.name) ?? runtime?.presentation.name ?? said.seatLabel) : undefined
   }
   const [report, setReport] = useState<{ store: typeof store; value: InsightReport } | null>(null)
   const readsUsage = insight === undefined

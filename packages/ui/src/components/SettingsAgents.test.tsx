@@ -153,8 +153,8 @@ it('renders the catalogue with honesty per row', async () => {
 
 it('explains the effect on automatic seating before an agent is added', async () => {
   const { addAgent } = await mount()
-  const notice = [...container.querySelectorAll('p')].find(one => one.textContent?.includes('future Team seats'))
-  expect(notice?.textContent).toContain('first ready runtime')
+  const notice = [...container.querySelectorAll('p')].find(one => one.textContent?.startsWith('Adding one can change'))
+  expect(notice?.textContent).toContain('which runtime a Team’s roles start on')
   expect(notice?.compareDocumentPosition(button('Add')!) ?? 0).toEqual(Node.DOCUMENT_POSITION_FOLLOWING)
   expect(addAgent).not.toHaveBeenCalled()
 })
@@ -1018,7 +1018,8 @@ it("a line opens its agent's page, where the accounts under it are", async () =>
   expect(button('Add account')).toBeTruthy()
 
   const back = container.querySelector<HTMLButtonElement>('button[aria-label="Back to Runtimes"]')
-  expect(back?.closest('[data-slot="toolbar"]')?.nextElementSibling?.querySelector('h1')?.textContent).toBe('Alpha')
+  expect(back).not.toBeNull()
+  expect(container.querySelector('h1')?.textContent).toBe('Alpha')
   await act(async () => back?.click())
   expect(listed()).toEqual(['Gamma', 'Alpha', 'Beta'])
 })

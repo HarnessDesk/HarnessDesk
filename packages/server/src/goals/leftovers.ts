@@ -42,10 +42,12 @@ export interface LaneClearing {
   readonly others?: readonly LaneOther[]
 }
 
-export interface LanesLook extends Required<LaneClearing> { readonly kept: readonly GoalKept[] }
+export interface LanesLook extends Required<LaneClearing> { readonly kept: readonly GoalKept[]; /** The test reports that go to the Trash with their worktrees. */ readonly reports?: readonly string[] }
 
 export interface LeftoversPort {
   readonly stateDir: string
+  /** There is a Trash for the test reports in a lane's worktree. */
+  readonly trash?: boolean
   /** Archive is set to leave worktrees where they are. */
   keepsWorktrees(): boolean
   /** What keeps the archive from this worktree besides the Team's own idle members. */
@@ -157,13 +159,14 @@ const unread = (lanes: readonly Lane[]): GoalKept[] => {
 }
 
 /** Why a worktree that stands will stay, or null when nothing speaks against its going. Asked the same before a wrap and after it. */
-const whyWorktreeStays = async (tree: Worktree, doing: BranchHold['doing'], goal: string, port: LeftoversPort): Promise<Why | null> => {
+const whyWorktreeStays = async (tree: Worktree, doing: BranchHold['doing'], goal: string, port: LeftoversPort, reports: string[]): Promise<Why | null> => {
   if (port.keepsWorktrees()) return WHY.setting
   if (doing) return WHY[doing]
   if (!tree.branch) return WHY.noBranch
   const used = await port.inUse?.(tree.path, goal)
   if (used) return WHY[used]
-  const contents = await worktreeContents(tree.path, { toShow: true, glance: true, deadlineMs: CONTENTS_MS }).catch(() => null)
+  const contents = await worktreeContents(tree.path, { toShow: true, glance: true, deadlineMs: CONTENTS_MS, trash: port.trash === true }).catch(() => null)
+  if (contents?.holds === 'output') reports.push(...contents.reports ?? [])
   return !contents || contents.holds === 'unknown' ? WHY.unknown : contents.holds === 'own' ? WHY.files : null
 }
 
@@ -199,7 +202,7 @@ export const mergedInto = async ({ root, trees, refs, merged }: LanesRepository,
 }
 
 type When = 'review' | 'press' | 'after'
-interface Seen { readonly rows: Kept; readonly may: readonly (BranchGrounds & { readonly lane: Lane })[]; readonly others: readonly LaneOther[] }
+interface Seen { readonly rows: Kept; readonly reports: readonly string[]; readonly may: readonly (BranchGrounds & { readonly lane: Lane })[]; readonly others: readonly LaneOther[] }
 
 /**
  * One look at every lane. `review`: the worktrees still stand, and it says
@@ -210,7 +213,7 @@ const seen = async (repository: LanesRepository, lanes: readonly Lane[], clearin
   const { root, common, trees, refs } = repository, holds = await branchHolds(common)
   const into = clearing.into.flatMap((branch): RefAt[] => refs.has(branch) ? [{ ref: HEADS + branch, at: refs.get(branch)!.tip }] : [])
   const merged = await Promise.all(into.map(({ at }) => repository.merged(at)))
-  const rows = new Kept(), others = new Map<string, LaneOther>(), may: (LaneBranch & { readonly lane: Lane })[] = []
+  const rows = new Kept(), reports: string[] = [], others = new Map<string, LaneOther>(), may: (LaneBranch & { readonly lane: Lane })[] = []
   const looked = new Map(clearing.branches.map(({ name, tip }) => [name, tip]))
 
   const lookAt = async (lane: Lane): Promise<void> => {
@@ -220,7 +223,7 @@ const seen = async (repository: LanesRepository, lanes: readonly Lane[], clearin
     const here = listedTree ? [...holds].filter(([, hold]) => samePath(hold.path, listedTree.path)) : []
     // Git calls a worktree in the middle of a rebase or a bisect detached. The branch it goes back to is among those it holds.
     const doing = tree && !tree.branch ? here.find(([, hold]) => hold.doing)?.[1].doing ?? null : null
-    const stays = !tree || when === 'press' ? null : await whyWorktreeStays(tree, doing, lane.goal, port) ?? (when === 'after' ? WHY.notRemoved : null)
+    const stays = !tree || when === 'press' ? null : await whyWorktreeStays(tree, doing, lane.goal, port, reports) ?? (when === 'after' ? WHY.notRemoved : null)
     if (tree && stays) rows.add('worktree', tree.path, lane, stays)
     else if (when === 'after' && stands && !tree) rows.add('worktree', lane.cwd, lane, WHY.notEmpty)
 
@@ -248,7 +251,7 @@ const seen = async (repository: LanesRepository, lanes: readonly Lane[], clearin
   }
   for (let at = 0; at < lanes.length; at += CONTENTS_AT_ONCE) await Promise.all(lanes.slice(at, at + CONTENTS_AT_ONCE).map(lookAt))
 
-  if (!may.length) return { rows, may: [], others: [...others.values()] }
+  if (!may.length) return { rows, reports, may: [], others: [...others.values()] }
   const histories = await readCheckout({ folder: root, entry: common }, { timeout: 30_000 }, view => branchHistories(view, common, may.map(one => one.name), into)).catch(() => null)
   const go = may.flatMap(({ name, tip, lane }) => {
     const history = histories?.get(name)
@@ -257,7 +260,7 @@ const seen = async (repository: LanesRepository, lanes: readonly Lane[], clearin
     rows.add('branch', name, lane, why)
     return []
   })
-  return { rows, may: go, others: [...others.values()] }
+  return { rows, reports, may: go, others: [...others.values()] }
 }
 
 /** The branches a Team's change was merged into, or how to tell from the repository. */
@@ -270,8 +273,8 @@ export const lookAtLanes = async (cwd: string, lanes: readonly Lane[], into: Int
   try {
     const repository = await readRepository(cwd, port.stateDir)
     const on = typeof into === 'function' ? await into(repository) : into
-    const { rows, may, others } = await seen(repository, lanes, { into: on, branches: [] }, port, when)
-    return { kept: rows.lines(), into: on, others, branches: may.map(({ name, tip }) => ({ name, tip })).sort((a, b) => a.name < b.name ? -1 : 1) }
+    const { rows, may, others, reports } = await seen(repository, lanes, { into: on, branches: [] }, port, when)
+    return { kept: rows.lines(), into: on, others, ...(reports.length ? { reports } : {}), branches: may.map(({ name, tip }) => ({ name, tip })).sort((a, b) => a.name < b.name ? -1 : 1) }
   } catch { return { kept: unread(lanes), into: known, branches: [], others: [] } }
 }
 

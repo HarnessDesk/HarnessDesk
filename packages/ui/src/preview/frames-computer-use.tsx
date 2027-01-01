@@ -18,7 +18,7 @@ const ComputerApprovalFrame = ({ tier }: { tier: 'View only' | 'Click only' | 'F
     return previewStore({ sessions: new Map([[key, session]]), activeSessionKey: key, approvals: [{ key, approval: computerApprovalFixture(tier) }] })
   }, [tier])
   return <Frame id={`computer-approval-${tier.toLowerCase().replace(' ', '-')}`} title={`Computer use approval · ${tier}`}>
-    <div className="relative min-h-96"><StoreProvider store={store}><PaneProvider scope={{ paneId: `computer-${tier}` as never, view: { kind: 'conversation', session: key }, sessionKey: key }}><Approvals placement="docked" gatewayOnly /></PaneProvider></StoreProvider></div>
+    <div className="relative min-h-96"><StoreProvider store={store}><PaneProvider scope={{ paneId: `computer-${tier}` as never, view: { kind: 'conversation', session: key }, sessionKey: key }}><Approvals placement="docked" /></PaneProvider></StoreProvider></div>
   </Frame>
 }
 const ComputerFrames = () => {

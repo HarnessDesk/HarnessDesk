@@ -178,7 +178,7 @@ it('names a Team’s lane worktrees for the Team and the attempt or seat working
 
 it('still names the lanes of a finished race, whose cards hold no claim and whose conversations are gone (sam-0374)', () => {
   const seat = (id: string, openedAt: number, model: string, project = '/code/app') => ({
-    id, agent: { id: 'implementer', name: 'Implementer', origin: 'built-in' }, seat: { runtime: AGENT, model }, openedAt,
+    id, agent: { id: 'implementer', name: 'Implementer', origin: 'built-in' }, seat: { runtime: AGENT, model: 'asked-for' }, ran: { on: [{ model, effort: null }], workedMs: 0 }, openedAt,
     checkout: { cwd: `/lanes/${id}`, project, branch: `harnessdesk/lane-${id}`, head: null }, session: { runtime: AGENT, sessionId: id },
   })
   const team = { name: 'Compare two fixes', intents: [{ id: 1 }, { id: 2 }] } as unknown as Pick<TeamState, 'name' | 'intents' | 'nicknames'>

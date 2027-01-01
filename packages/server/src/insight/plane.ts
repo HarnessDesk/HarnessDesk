@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
 
-import { INSIGHT_ROW_NOTES } from '@harnessdesk/protocol'
+import { INSIGHT_ROW_NOTES, seatRunsWords } from '@harnessdesk/protocol'
 
 import type {
   AgentOrigin, Goal, InsightAmounts, InsightComparison, InsightCompareQuery, InsightGoalsReport, InsightMetric, InsightOrderPreview, InsightOrderQuery,
@@ -283,7 +283,7 @@ export class InsightPlane implements InsightReadApi {
       if (held) held.push(sample); else bySeat.set(id, [sample])
     }
     const seatRows = seats.map((seat) => row(
-      `seat:${seat.id}`, seat.seatLabel, bySeat.get(seat.id) ?? [], sourceFor(bySeat.get(seat.id) ?? []), detail.gaps,
+      `seat:${seat.id}`, seatRunsWords(seat), bySeat.get(seat.id) ?? [], sourceFor(bySeat.get(seat.id) ?? []), detail.gaps,
       { seat: seat.id, goal: seat.board, session: seat.session, message: null, note: seat.briefDigest ? INSIGHT_ROW_NOTES.cohort : INSIGHT_ROW_NOTES.missingCohort },
     ))
     const goalRows = allGoals.flatMap((goal) => {

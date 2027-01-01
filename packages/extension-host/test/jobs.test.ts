@@ -826,7 +826,7 @@ test('nothing a job asks for along with its answer, or ever after, is the job’
   for (const end = Date.now() + 5000; !await put() && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 50))
   assert.match(await put(), /That job has ended; an artifact is put while its job runs/)
   assert.deepEqual(board.list().find((one) => one.id === job.id)!.artifacts, [])
-  // However many jobs ago it was: the name alone says whose it is.
+  // Nor does a name that looks like a job's and is none.
   await tool('late', { lease: 'job:one-of-long-ago' })
   let answers: { exitCode: number; stderr: string }[] = []
   for (const end = Date.now() + 5000; answers.length < 2 && Date.now() < end;) {
@@ -835,7 +835,8 @@ test('nothing a job asks for along with its answer, or ever after, is the job’
     answers = said.ok && said.content[0]?.type === 'text' ? JSON.parse(said.content[0].text) : []
   }
   assert.equal(answers.length, 2)
-  for (const one of answers) assert.match(one.stderr ?? JSON.stringify(one), /was stopped with its job/)
+  assert.match(answers[0]!.stderr, /was stopped with its job/)
+  assert.match(JSON.stringify(answers[1]), /names no call of this plugin/)
   assert.deepEqual([existsSync(join(project, 'with-the-answer.txt')), existsSync(join(project, 'long-after.txt'))], [false, false])
 })
 

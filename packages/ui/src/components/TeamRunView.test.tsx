@@ -86,7 +86,7 @@ it.each(['member', 'answer', 'missing'] as const)('reads wrapped Run Seats with 
       version: 1 as const, id: 'wrapped-run-receipt', goal: goal.goal.id, sentence: goal.goal.sentence,
       wrappedAt: 2, summary: 'Reviewed.', cards: [], seats: goal.members.map(seat => seat.id),
       members: goal.members.map((seat, index) => ({ seat: seat.id, agent: seat.agent?.name ?? null, seatLabel: seat.seatLabel,
-        name: `Implementer ${index + 1}`, model: `Model ${index + 1}`,
+        name: `Implementer ${index + 1}`, model: 'Asked for', ran: { on: [{ model: `Model ${index + 1}`, effort: null }], workedMs: 1000 },
         ...(pointer === 'member' && seat.id === reviewer.id ? { session: seat.session } : {}) })),
       answers: pointer === 'answer' ? [{ seat: reviewer.id, session: reviewer.session, turn: null, text: 'Reviewed.', partial: false, stopReason: null }] : [],
       evidence: [], lanes: [], revisions: [], citations: [], gaps: [],
@@ -123,8 +123,8 @@ it('keeps both receipt Seats when one conversation worked in earlier and later r
       version: 1 as const, id: 'repeated-seat-receipt', goal: goal.goal.id, sentence: goal.goal.sentence,
       wrappedAt: 2, summary: 'Reviewed.', cards: [], seats: ['seat-0', 'seat-1'],
       members: [
-        { seat: 'seat-0', agent: 'Earlier writer', seatLabel: 'First Seat', session: writer.session },
-        { seat: 'seat-1', agent: 'Later reviewer', seatLabel: 'Second Seat', session: writer.session },
+        { seat: 'seat-0', agent: 'Earlier writer', seatLabel: 'Codex · First Seat', session: writer.session },
+        { seat: 'seat-1', agent: 'Later reviewer', seatLabel: 'Codex · Second Seat', session: writer.session },
       ], answers: [], evidence: [], lanes: [], revisions: [], citations: [], gaps: [],
     }
     return { goals: new Map([[goal.goal.id, { ...goal, goal: { ...goal.goal, state: 'wrapped', receipt: receipt.id }, members: [], receipt }]]),
@@ -388,7 +388,7 @@ it('does not call a card’s findings none while more of them remain to be read'
 
 const flowing = { flow: <p data-testid="the-flow">The drawing</p> }
 const choice = (container: HTMLElement, name: string): { click: () => Promise<void> } => ({click: async () => {
-  await act(async () => container.querySelector<HTMLButtonElement>('[data-slot="page-options"] button[title="Timeline"], [data-slot="page-options"] button[title="Flow"]')!.click())
+  await act(async () => container.querySelector<HTMLButtonElement>(':is([data-bar-act], [data-slot="work-view-row"]) button[title="Timeline"], :is([data-bar-act], [data-slot="work-view-row"]) button[title="Flow"]')!.click())
   await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')].find(one => one.textContent === name)!.click())
 }})
 it('gives the Flow the whole pane: the inspector steps aside on the Flow tab and returns with the timeline', async () => {
@@ -616,13 +616,13 @@ it('names the current Run view beside Stop and preserves stopping', async () => 
   const onStop = vi.fn()
   const view = await mount(storeWith(), { ...flowing, onStop, execution: { ...runFixture('running').execution, state: 'running' } })
   try {
-    const controls = view.container.querySelector('[data-slot="page-options"]')!
-    const buttons = [...controls.querySelectorAll<HTMLButtonElement>('button')]
-    expect(buttons.map(button => button.textContent)).toEqual(['Timeline', 'Stop run…'])
+    // The bar takes the act; which half is on stands over the view.
+    const buttons = [...view.container.querySelectorAll<HTMLButtonElement>(':is([data-slot="work-view-row"], [data-bar-act]) button')]
+    expect(buttons.map(button => button.textContent)).toEqual(['Stop run…', 'Timeline'])
     expect(view.container.querySelector('button[title="View"]')).toBeNull()
     await choice(view.container, 'Flow').click()
     expect(view.container.querySelector('button[title="Flow"]')).not.toBeNull()
-    act(() => buttons[1]!.click())
+    act(() => buttons[0]!.click())
     expect(onStop).toHaveBeenCalledOnce()
   } finally { view.close() }
 })

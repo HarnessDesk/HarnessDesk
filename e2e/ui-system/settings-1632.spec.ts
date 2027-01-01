@@ -1,13 +1,14 @@
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
+import { ownPageName } from './bar-places'
 import { openFrame } from './frame-contract-helpers'
-import { expectSettingsChrome } from './frame-page-contract'
+import { expectPageHead, expectSettingsChrome } from './frame-page-contract'
 
 const frames = process.env.SETTINGS_FRAMES_DIR
 for (const theme of ['light', 'dark'] as const) {
   for (const [section, title] of [['general', 'General'], ['models', 'Models'], ['permissions', 'Permissions']] as const) {
-    test(`${section} has one visible page title and a title-free bar in ${theme}`, async ({ page }) => {
+    test(`${section} is named once, over its first words, in ${theme}`, async ({ page }) => {
       await openFrame(page, `frame-wall=settings&frame-section=${section}&frame-settings-round4=1`, theme)
       const content = page.locator('[data-page-destination="settings"]:visible')
       await expect(content).toBeVisible()
@@ -16,17 +17,10 @@ for (const theme of ['light', 'dark'] as const) {
         mkdirSync(frames, { recursive: true })
         await page.screenshot({ path: path.join(frames, `${section}-${theme}.png`) })
       }
-      const heading = content.getByRole('heading', { name: title, exact: true, level: 1 })
-      await expect(heading).toBeVisible()
-      const geometry = await heading.evaluate(node => {
-        const box = node.getBoundingClientRect()
-        const css = getComputedStyle(node)
-        const explanation = node.closest('[data-slot="page-options"]')!.nextElementSibling!.getBoundingClientRect()
-        return { left: box.left, bottom: box.bottom, explanationLeft: explanation.left, explanationTop: explanation.top, size: css.fontSize }
-      })
-      expect(geometry.left).toBe(geometry.explanationLeft)
-      expect(geometry.bottom).toBeLessThan(geometry.explanationTop)
-      expect(parseFloat(geometry.size)).toBeGreaterThan(14)
+      const heading = ownPageName(page)
+      await expect(heading).toHaveText(title)
+      await expectPageHead(content.locator('[data-slot="page"]').first())
+      expect(parseFloat(await heading.evaluate(node => getComputedStyle(node).fontSize))).toBeGreaterThan(14)
       await expectSettingsChrome(page, 1440)
     })
   }

@@ -26,8 +26,8 @@ export const useRevealOpened = (tree: RefObject<HTMLElement | null>, opened: str
   useLayoutEffect(() => {
     if (due === null || !tree.current) return
     // Compared, not selected: a session key holds a NUL, which a CSS selector cannot.
-    const row = [...tree.current.querySelectorAll<HTMLElement>('[data-session-key], [data-seat-session]')]
-      .find(one => (one.dataset.sessionKey ?? one.dataset.seatSession) === due)
+    const row = [...tree.current.querySelectorAll<HTMLElement>('[data-session-key], [data-seat-session], [data-starting-row]')]
+      .find(one => (one.dataset.sessionKey ?? one.dataset.seatSession ?? one.dataset.startingRow) === due)
     const button = row?.querySelector('[data-slot="sidebar-menu-button"]')
     if (!button) return
     button.scrollIntoView?.({ block: 'nearest' })

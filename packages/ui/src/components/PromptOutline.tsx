@@ -19,6 +19,16 @@ const whenOf = (at: number | undefined): string | undefined => {
   return sameDay ? time : `${clockFormat('day', date)}, ${time}`
 }
 
+/** A component of its own, so the rows of a long chat are made when the list is open and not with every word of an answer. */
+const OutlineMenu = ({ entries, close, onJump }: { readonly entries: readonly OutlineEntry[]; readonly close: () => void; readonly onJump: (turnId: string) => void }) => (
+  <Menu close={close}>
+    {entries.map(entry => (
+      <MenuItem key={entry.turnId} label={entry.firstLine} title={entry.firstLine} value={whenOf(entry.at)}
+        onSelect={() => { close(); onJump(entry.turnId) }} />
+    ))}
+  </Menu>
+)
+
 /**
  * Your messages: what you asked in this conversation, in order, each a way
  * back to where you asked it. Offered once the conversation is long enough
@@ -29,12 +39,7 @@ export const PromptOutline = ({ turns, onJump }: { readonly turns: readonly Turn
   if (!showsOutline(entries)) return null
   return (
     <Popover title="Your messages" label={<OutlineIcon />} triggerVariant={{ variant: 'ghost', size: 'icon-sm' }} icons="none" panelWidth="wide">
-      {close => <Menu close={close}>
-        {entries.map((entry: OutlineEntry) => (
-          <MenuItem key={entry.turnId} label={entry.firstLine} title={entry.firstLine} value={whenOf(entry.at)}
-            onSelect={() => { close(); onJump(entry.turnId) }} />
-        ))}
-      </Menu>}
+      {close => <OutlineMenu entries={entries} close={close} onJump={onJump} />}
     </Popover>
   )
 }
@@ -46,16 +51,19 @@ export const promptElement = (scroll: HTMLElement | null, turnId: string): HTMLE
 /**
  * The step shortcuts: from the message nearest the top of the transcript to the
  * one before or after it. Position is read from the rendered messages, since
- * where the reader has scrolled to is the one thing only the DOM knows.
+ * where the reader has scrolled to is the one thing only the DOM knows. In a
+ * long chat most turns rest far away or are not drawn yet: `restingTops` says
+ * where those stand.
  */
-export const usePromptSteps = ({ scroll, turns, active, jump }: {
+export const usePromptSteps = ({ scroll, turns, active, jump, restingTops }: {
   readonly scroll: RefObject<HTMLElement | null>
   readonly turns: readonly Turn[]
   readonly active: () => boolean
   readonly jump: (turnId: string) => void
+  readonly restingTops?: () => ReadonlyMap<string, number> | undefined
 }): void => {
-  const latest = useRef({ turns, active, jump })
-  latest.current = { turns, active, jump }
+  const latest = useRef({ turns, active, jump, restingTops })
+  latest.current = { turns, active, jump, restingTops }
   // The last message stepped to: near the end of the scroll it cannot reach the
   // top, and would otherwise be the next message again, and again.
   const lastStep = useRef<string | null>(null)
@@ -67,9 +75,10 @@ export const usePromptSteps = ({ scroll, turns, active, jump }: {
       const direction = (event as CustomEvent<'previous' | 'next'>).detail
       const style = getComputedStyle(element)
       const edge = element.getBoundingClientRect().top + (Number.parseFloat(style.scrollPaddingTop) || 0)
+      const resting = now.restingTops?.()
       const tops = promptOutline(now.turns).flatMap(entry => {
-        const found = promptElement(element, entry.turnId)
-        return found ? [{ turnId: entry.turnId, top: found.getBoundingClientRect().top - edge }] : []
+        const top = resting?.get(entry.turnId) ?? promptElement(element, entry.turnId)?.getBoundingClientRect().top
+        return top === undefined ? [] : [{ turnId: entry.turnId, top: top - edge }]
       })
       const atEnd = element.scrollTop + element.clientHeight >= element.scrollHeight - 1
       const from = lastStep.current === null ? -1 : tops.findIndex(one => one.turnId === lastStep.current)

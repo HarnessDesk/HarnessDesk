@@ -37,7 +37,8 @@ export async function captureWalkthrough(root: string, staged: boolean,
   const head = git.headSha ?? null
   const base = !staged && head ? await start() : null
   const [tree, committed] = await Promise.all([
-    diff(git.root, { staged, strict: true }),
+    // What is not committed is read as Review shows it: against the last commit, what is staged included.
+    diff(git.root, { ...(staged ? { staged } : { from: head ?? await emptyTree(git.root) }), strict: true }),
     base && head && base !== head && await isAncestor(git.root, base, head) ? diffRange(git.root, base, head, true) : '',
   ])
   const patches = new Map(splitByFile(tree).map(file => [file.path, file.diff]))
@@ -45,8 +46,12 @@ export async function captureWalkthrough(root: string, staged: boolean,
   const files: WalkthroughFile[] = splitByFile(committed).filter(file => file.path).map(file => ({
     ...file, part: 'committed', status: fileDiffState(file.diff),
   }))
-  for (const file of git.files) {
-    if (file.staged !== staged) continue
+  const listed = new Set<string>()
+  for (const file of staged ? git.files : [...git.files].sort((a, b) => Number(b.staged) - Number(a.staged))) {
+    if (staged ? !file.staged : listed.has(file.path)) continue
+    listed.add(file.path)
+    // Staged and then taken back altogether: nothing is left of it.
+    if (!staged && file.staged && !patches.has(file.path)) continue
     files.push({ part, path: file.path, status: file.status, diff: patches.get(file.path) ?? '',
       ...(file.origin ? { origin: file.origin } : {}) })
   }

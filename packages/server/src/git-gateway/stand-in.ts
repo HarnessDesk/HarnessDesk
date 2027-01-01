@@ -1,8 +1,9 @@
-import { spawn, execFileSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { connect } from 'node:net'
 import { readFileSync, realpathSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { parseGitWrite, gitAliasResolver } from '@harnessdesk/protocol/git-steer'
+import { parseGitWrite, gitAliasResolver, type GitAliasResolver } from '@harnessdesk/protocol/git-steer'
+import { gitReader } from './git-reader.js'
 
 export const GIT_STEER_UNREACHABLE = 'HarnessDesk: pushes from this conversation go through the git_push tool; use it instead.'
 interface Reply { action: 'done' | 'own'; ok?: boolean; output?: string; ticket?: string }
@@ -30,8 +31,10 @@ const call = (params: Record<string, unknown>): Promise<Reply> => new Promise((r
   socket.on('error', error => finish(error))
   socket.on('close', () => { if (!settled) finish(new Error('steer-closed')) })
 })
-async function real(binary: string, argv: readonly string[]): Promise<{ code: number; signal: NodeJS.Signals | null }> {
-  const path = process.env[binary === 'git' ? 'HD_GIT_REAL_GIT' : 'HD_GIT_REAL_GH']
+/** The real executable: named by the conversation's environment, else where the desk found it when it wrote the stand-in. */
+const realPath = (binary: string, installed: string): string => process.env[binary === 'git' ? 'HD_GIT_REAL_GIT' : 'HD_GIT_REAL_GH'] || installed
+async function real(binary: string, argv: readonly string[], installed: string): Promise<{ code: number; signal: NodeJS.Signals | null }> {
+  const path = realPath(binary, installed)
   if (!path) { process.stderr.write(`HarnessDesk: the real ${binary} executable was not found.\n`); return { code: 1, signal: null } }
   try { if (dirname(realpathSync(path)).endsWith('/git-steer-bin') || readFileSync(path).subarray(0, 256).toString().includes('HARNESSDESK_GIT_STAND_IN')) throw new Error('recursive stand-in') } catch { process.stderr.write('HarnessDesk: refusing a recursive or unavailable git stand-in.\n'); return { code: 1, signal: null } }
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('HD_TOOLS_') && key !== 'HD_GIT_CALLER'))
@@ -44,22 +47,24 @@ async function real(binary: string, argv: readonly string[]): Promise<{ code: nu
     child.once('exit', (code, signal) => { clean(); resolve({ code: code ?? 1, signal }) })
   })
 }
-export async function runGitStandIn(binary: string, argv: readonly string[]): Promise<void> {
-  const alias = gitAliasResolver(args => {
-    const git = process.env['HD_GIT_REAL_GIT']
-    if (!git) return undefined
-    try { return execFileSync(git, [...args], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch { return undefined }
-  })
+export async function runGitStandIn(binary: string, argv: readonly string[], installed = ''): Promise<void> {
+  // What a name stood for here goes to the host with the command: a variable of this process may have said it.
+  const aliases: Record<string, string | readonly string[]> = {}, resolve = gitAliasResolver(gitReader(binary === 'git' ? realPath(binary, installed) : undefined))
+  const alias: GitAliasResolver = (verb, globals) => {
+    const found = resolve(verb, globals)
+    if (found != null) aliases[verb] = found
+    return found
+  }
   const parsed = parseGitWrite(binary, argv, alias)
   let result: { code: number; signal: NodeJS.Signals | null }
-  if (!parsed) result = await real(binary, argv)
+  if (!parsed) result = await real(binary, argv, installed)
   else {
     let reply: Reply
-    try { reply = await call({ binary, argv, cwd: process.cwd() }) }
+    try { reply = await call({ binary, argv, cwd: process.cwd(), aliases }) }
     catch { process.stderr.write(`${GIT_STEER_UNREACHABLE}\n`); process.exitCode = 1; return }
     if (reply.output) process.stdout.write(`${reply.output}\n`)
     if (reply.action === 'own') {
-      result = await real(binary, argv)
+      result = await real(binary, argv, installed)
       if (reply.ticket) try { const recorded = await call({ ticket: reply.ticket, exitCode: result.code }); if (recorded.output) process.stdout.write(`${recorded.output}\n`) }
       catch { process.stderr.write('HarnessDesk: own git finished, but its result could not be recorded.\n') }
     } else result = { code: reply.ok ? 0 : 1, signal: null }

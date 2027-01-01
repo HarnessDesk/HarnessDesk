@@ -6,7 +6,9 @@ const caseLabel = (page: import('@playwright/test').Page, label: string) =>
 test('approval titles and body copy share their leading edge', async ({ page }) => {
   await page.goto('/design.html?view=room-side-by-side')
   const waiting = caseLabel(page, 'room — Side by side · two members, waiting for you')
-  const dialog = waiting.getByRole('dialog', { name: 'Run this command?' })
+  const dialog = waiting.getByRole('region', { name: 'Run this command?' })
+  // The box they share rests as one line, so the tile has the room for the whole request.
+  await expect(waiting.getByRole('button', { name: 'Review', exact: true })).toBeHidden()
   await expect(dialog).toBeVisible()
   const offset = await dialog.evaluate(surface => {
     const title = surface.querySelector('h2')!.getBoundingClientRect()
@@ -36,9 +38,11 @@ for (const width of [256, 320]) test(`a ${width}px waiting tile keeps its member
   await page.evaluate(async () => { await document.fonts.ready })
   await expect.poll(() => tile.evaluate(element => element.getBoundingClientRect().width)).toBe(width)
   // The tile's chosen identity is its nickname; the reusable Agent is a separate fact.
-  // The tile's own bar; a waiting approval card inside the tile has a header of its own.
-  const header = tile.locator('header[data-slot="bar"]')
-  const lines = await header.getByText('Beta', { exact: true }).evaluate(element => {
+  // Where one chat fits, the names over it are its head: the tile draws no second one.
+  // (A waiting approval card inside the tile has a header of its own.)
+  await expect(tile.locator('header[data-slot="bar"]')).toHaveCount(0)
+  const header = narrow.locator('[data-slot="side-by-side-names"]')
+  const lines = await header.getByRole('tab', { name: 'Beta' }).getByText('Beta', { exact: true }).evaluate(element => {
     const range = document.createRange()
     range.selectNodeContents(element)
     return new Set([...range.getClientRects()].map(rect => rect.top)).size
@@ -66,14 +70,14 @@ test('the catalogue renders shipped composer slots and Side by side cases', asyn
   const two = caseLabel(page, 'room — Side by side · two members, grid without a composer')
   await expect(two.locator('[data-slot="side-by-side-tile"]')).toHaveCount(2)
   await expect(two.locator('[data-slot="composer"]')).toHaveCount(0)
-  await expect(two.getByRole('dialog')).toHaveCount(0)
+  await expect(two.locator('[data-slot="approval-card"]')).toHaveCount(0)
 
   const four = caseLabel(page, 'room — Side by side · four members, tile states and ceiling')
   await expect(four.locator('[data-slot="side-by-side-tile"]')).toHaveCount(4)
   const tile = (nickname: string) => four.locator(`[data-slot="side-by-side-tile"][aria-label="${nickname}"]`)
   await expect(tile('Alpha').getByText('Working', { exact: true })).toBeVisible()
   await expect(tile('Alpha').getByText('Edit', { exact: true })).toBeVisible()
-  await expect(four.getByRole('dialog')).toHaveCount(0)
+  await expect(four.locator('[data-slot="approval-card"]')).toHaveCount(0)
   await expect(tile('Beta').getByText('Done', { exact: true })).toBeVisible()
   await expect(tile('Gamma').getByText('Stopped', { exact: true })).toBeVisible()
   await expect(tile('Delta').getByText(/Working|Waiting for you|Done|Stopped/)).toHaveCount(0)
@@ -84,22 +88,29 @@ test('the catalogue renders shipped composer slots and Side by side cases', asyn
   const narrow = caseLabel(page, 'room — Side by side · narrow tabs')
   await expect(narrow.getByRole('tablist', { name: 'Side by side tiles' })).toBeVisible()
   await expect(narrow.getByRole('tab')).toHaveCount(4)
-  await expect(narrow.getByRole('dialog')).toHaveCount(0)
+  await expect(narrow.locator('[data-slot="approval-card"]')).toHaveCount(0)
 })
 
-test('the waiting grid case renders the shipped dialog and badge', async ({ page }) => {
+test('the waiting grid case renders the shipped card and badge', async ({ page }) => {
   await page.goto('/design.html?view=room-side-by-side')
   const waiting = caseLabel(page, 'room — Side by side · two members, waiting for you')
   await expect(waiting.locator('[data-slot="side-by-side-tile"]')).toHaveCount(2)
-  await expect(waiting.getByRole('dialog', { name: 'Run this command?' })).toBeVisible()
-  await expect(waiting.locator('[data-slot="side-by-side-tile"][aria-label="Beta"]').getByText('Waiting', { exact: true })).toBeVisible()
+  const beta = waiting.locator('[data-slot="side-by-side-tile"][aria-label="Beta"]')
+  await expect(beta.getByText('Waiting', { exact: true })).toBeVisible()
+  await expect(beta.getByText('Run this command?', { exact: true }).filter({ visible: true })).toBeVisible()
+  // It stands whole in its tile: what is asked, where, and the answers.
+  const card = beta.getByRole('region', { name: 'Run this command?' })
+  await expect(card.getByText('pnpm test', { exact: true })).toBeVisible()
+  await expect(card.getByText('/workspace/demo-client', { exact: false })).toBeVisible()
+  for (const name of ['Decline', 'Decline with a reason…', 'Allow once']) await expect(card.getByRole('button', { name, exact: true })).toBeVisible()
+  await expect(beta.getByRole('button', { name: 'Review', exact: true })).toBeHidden()
 })
 
-test('the waiting tab case renders the shipped mark and dialog', async ({ page }) => {
+test('the waiting tab case renders the shipped mark and card', async ({ page }) => {
   await page.goto('/design.html?view=room-side-by-side')
   const waitingTabs = caseLabel(page, 'room — Side by side · narrow tabs with a waiting mark')
   await expect(waitingTabs.getByRole('tab', { name: 'Beta waiting for you' }).getByLabel('waiting for you')).toBeVisible()
-  await expect(waitingTabs.getByRole('dialog', { name: 'Run this command?' })).toBeVisible()
+  await expect(waitingTabs.getByRole('region', { name: 'Run this command?' })).toBeVisible()
 })
 
 test('the catalogue renders refused and partial TurnFiles states', async ({ page }) => {

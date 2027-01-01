@@ -282,7 +282,7 @@ it("offers HarnessDesk's own worktrees of this project to start in", () => {
 it('names a finished race’s worktree by its Team and the model it ran on, and reads the run for the attempt (sam-0374)', async () => {
   const lane = { path: '/state/lanes/1', branch: 'harnessdesk/lane-0001' }
   const seat = { id: 'seat-1', agent: { id: 'implementer', name: 'Implementer', origin: 'built-in' }, openedAt: 1,
-    seat: { runtime: 'sample', model: 'model-x' }, checkout: { cwd: lane.path, project: MAIN.path, branch: lane.branch, head: null },
+    seat: { runtime: 'sample', model: 'model-y' }, ran: { on: [{ model: 'model-x', effort: null }], workedMs: 60_000 }, checkout: { cwd: lane.path, project: MAIN.path, branch: lane.branch, head: null },
     session: { runtime: 'sample', sessionId: 's-1' } }
   const store = rig({
     worktrees: [{ ...lane, head: 'b', isMain: false, managed: true }] as Worktree[],

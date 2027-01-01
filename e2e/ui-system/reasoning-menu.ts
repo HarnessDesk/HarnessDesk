@@ -1,9 +1,13 @@
 import type { Page } from '@playwright/test'
 
+import { openThisBox } from './composer-box'
+
 /* The composer's model menu and its "Reasoning effort" flyout, as the two
    flyout specs reach them in the preview. */
 
 export const modelControl = (page: Page) => page.locator('button[title$="odel and reasoning"]')
+/** The box that carries it rests as one line until somebody writes there. */
+export const openModelBox = (page: Page) => openThisBox(page.locator('[data-slot="composer"]').filter({ has: modelControl(page) }))
 export const reasoningRow = (page: Page) => page.getByRole('menuitem', { name: /^Reasoning effort/ })
 export const level = (page: Page, name: RegExp) => page.getByRole('menuitemradio', { name })
 

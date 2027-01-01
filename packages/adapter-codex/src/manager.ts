@@ -7,6 +7,7 @@ import { CodexAppServer, CodexRpcError, type CodexAppServerOptions, type CodexPr
 import { ManagerError, managerEnvironment, withoutKeys, type ManagerCallResult, type ManagerControl, type ManagerFailure, type ManagerSession, type ManagerSessionOptions, type ManagerTurn, type ManagerUsage } from '@harnessdesk/protocol'
 
 import { mapThrown, mapTurnError } from './mapping/errors.js'
+import { keyedService } from './service.js'
 import { VENDOR_SURFACES_OFF } from './vendor-surfaces.js'
 
 /**
@@ -110,6 +111,8 @@ export class CodexManager implements ManagerSession {
   readonly #tools: ReadonlySet<string>
   readonly #enders = new Set<() => void>()
   #thread: string | null = null
+  /** See `keyedService`. */
+  #service: string | null = null
   #model: string | null = null
   #ended: ManagerError | null = null
   #turn: OpenTurn | null = null
@@ -175,6 +178,7 @@ export class CodexManager implements ManagerSession {
     if (missing) throw new ManagerError('not-held', 'The agent did not confirm the limits it was given.', missing)
     this.#thread = started.thread.id
     this.#model = started.model || null
+    this.#service = keyedService(config, started.modelProvider)
   }
 
   /** Whether the only instructions it loaded are the person's own for Codex, which its folder holds. Codex names that folder by its real path. */
@@ -319,7 +323,7 @@ export class CodexManager implements ManagerSession {
         if (!turn) return
         if (status === 'completed') { this.#settle({ text: turn.closing.join('\n\n') || turn.last }); return }
         if (status === 'interrupted' || !error) { this.#settle(new ManagerError(status === 'interrupted' ? 'stopped' : 'failed', 'The agent stopped before it answered.')); return }
-        const mapped = mapTurnError(error)
+        const mapped = mapTurnError(error, false, this.#service)
         this.#settle(new ManagerError(error.codexErrorInfo === 'contextWindowExceeded' ? 'too-long' : failureOf(mapped.code), mapped.message))
       }
     }

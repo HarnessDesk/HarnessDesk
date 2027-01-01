@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 
-import { level, modelControl, reasoningRow } from './reasoning-menu'
+import { level, modelControl, openModelBox, reasoningRow } from './reasoning-menu'
 import { revealPreviewConversation } from './sidebar-preview-actions'
 
 /*
@@ -36,6 +36,8 @@ async function stopAfter(page: Page, from: Locator): Promise<Locator> {
 
 async function openModelMenu(page: Page) {
   const trigger = modelControl(page)
+  // Tab past the picker is out of the box, which rests then.
+  await openModelBox(page)
   await trigger.focus()
   await page.keyboard.press('Enter')
   await expect(reasoningRow(page)).toBeVisible()
@@ -55,6 +57,7 @@ test.describe('a Popover’s menu', () => {
     await page.setViewportSize({ width: 1440, height: 800 })
     await page.goto('/preview.html')
     const trigger = modelControl(page)
+    await openModelBox(page)
     await trigger.scrollIntoViewIfNeeded()
     await trigger.evaluate((node) => window.scrollBy(0, node.getBoundingClientRect().bottom - (window.innerHeight - 24)))
   })

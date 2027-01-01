@@ -143,13 +143,19 @@ export interface HostContext {
 
   /** The person is at a window or phone of this desk now. */
   readonly personHere: () => void
+  /** The person is looking at this conversation in a window: an answer in it needs no alert on their phones. */
+  readonly looked: (deep: 'lead' | `chat:${string}`, usedAt: number) => void
   readonly hostClock: () => { readonly hostNowMs: number; readonly clockEpoch: string }
   readonly gitGateway: GitGateway
+  /** Runs a push the person makes in the app, so that no agent's command running meanwhile is told to have made it. */
+  readonly personPushes: <T>(root: string, push: () => Promise<T>) => Promise<T>
   /** Renames a branch, unless a Team that is not wrapped has it on record. */
   readonly renameBranch: (root: string, from: string, to: string) => Promise<void>
   /** The commit a conversation started on, for the review that diffs from it. */
   readonly walkthroughs: import('../walkthrough.js').Walkthroughs
   readonly reviewBase: import('../review-base.js').ReviewBase
+  /** What a conversation did since the person's last message, and its own commits. */
+  readonly sinceMessage: import('../since-message.js').SinceMessage
   readonly options: HostOptions
   readonly registry: SessionRegistry
   readonly state: StateStore
@@ -201,17 +207,23 @@ export interface HostContext {
   readonly quietRuns: {
     keepWaiting(runtime: RuntimeId, id: SessionId, since: number): void
   }
-  readonly briefs: Pick<import('../session-index.js').SessionIndex, 'beginBrief' | 'acceptBrief' | 'brief' | 'listBriefs' | 'readOnly' | 'isOwn'>
+  readonly briefs: Pick<import('../session-index.js').SessionIndex, 'beginBrief' | 'acceptBrief' | 'brief' | 'listBriefs' | 'readOnly' | 'isOwn' | 'rememberTaskStart' | 'taskStart'>
   readonly clientSignal?: AbortSignal
   /** Set while an assistant's request is answered: what it may still do, and the projects it may read. */
   readonly assistant?: import('../assistant-door.js').AssistantRequest
+  /** Set while a phone or a browser archives, deletes or wraps: neither shows what went to the Trash, so a test report stays. */
+  readonly untold?: true
   observe(listener: (event: WireNotification) => void): () => void
-  readonly sessionIndex: Pick<import('../session-index.js').SessionIndex, 'simulatorStatus' | 'get' | 'everIn' | 'removeSimulator' | 'turnReverted' | 'setTurnReverted' | 'folder' | 'folderSince' | 'copyFolderSince' | 'repo'> & {
+  /** A window is looking at this chat: what has come of its turns' commits since they ended (`turn-commits.ts`). */
+  readonly lookForCommits: (runtime: RuntimeId, id: SessionId) => void
+  readonly sessionIndex: Pick<import('../session-index.js').SessionIndex, 'simulatorStatus' | 'get' | 'knownIds' | 'everIn' | 'takeBackUnused' | 'removeSimulator' | 'turnReverted' | 'setTurnReverted' | 'turnWork' | 'folder' | 'folderSince' | 'copyFolderSince' | 'repo'> & {
     list(params: HostParams<'session/index'>): Page<SessionSummary>
     /** The listed conversations whose name matches, on any page of `list`, of every registered agent. */
     named(query: string, limit: number, includeTeamSeats?: boolean): { readonly data: readonly SessionSummary[]; readonly complete: boolean }
     /** Whether any retained own conversation, on any runtime ever registered, has finished a turn. */
     worked(): boolean
+    /** The folder is a worktree the desk made for this conversation, and no other ever worked there. */
+    worksAlone(runtime: RuntimeId, id: SessionId, path: string): boolean
     record(session: Session): void
     reopen(session: Session): void
     refreshMissingFolder(cwd: string, runtime: RuntimeId, id: SessionId): Promise<boolean | undefined>
@@ -256,6 +268,10 @@ export interface HostContext {
   /** What still runs in a worktree or for a conversation: turns, background tasks and terminals. */
   readonly stillRunning: import('../still-running.js').StillRunning
   readonly worktrees: Worktrees
+  /** The merges back asked for ahead of a turn's end, which the host makes. */
+  readonly mergesWhenDone: import('../merge-when-done.js').MergesWhenDone
+  /** Which app windows are connected, or may come back. */
+  readonly windows: import('../desk-windows.js').DeskWindows
   readonly team: Team
   /** The phone link's controls; refuses with `phone-link-unavailable` where the link is not running. */
   readonly features: Pick<import('../features.js').DeskFeatures, 'read' | 'set' | 'repair'>
@@ -544,6 +560,7 @@ export interface HostContext {
   }
 
   readonly sessions: {
+    noteChatSender?(at: { readonly runtime: RuntimeId; readonly sessionId: SessionId }, sender: 'phone' | 'desktop'): void
     interrupt(runtime: RuntimeId, live: AgentSession): Promise<void>
     /** Takes back every approval and question a conversation still waits on. Its agent is told, and nobody waits for it. */
     withdrawQuestions(runtime: RuntimeId, id: SessionId, reason: string): Promise<void>
@@ -733,7 +750,7 @@ export interface HostContext {
      * is not one of those, so the answer goes to the live turn as usual.
      * Throws a sentence, the question kept, when it is and cannot be heard now.
      */
-    answerStopped(runtime: string, sessionId: string, approvalId: string, decision: ApprovalDecision, delivering?: () => void): Promise<boolean>
+    answerStopped(runtime: string, sessionId: string, approvalId: string, decision: ApprovalDecision, delivering?: () => void): Promise<boolean | 'expired'>
   }
 
   readonly queue: {
@@ -745,6 +762,11 @@ export interface HostContext {
     ownResume(record: SessionRecord): void
     nextId(): string
     retiredPersonSeat(record: SessionRecord): string | null
+    /** Notes the folder at the press of a person's message that now waits, for what is new since it. Never holds anything up. */
+    noteQueued(record: SessionRecord, message: import('@harnessdesk/protocol').QueuedMessage): void
+    /** The same for words that join the running turn; `settleNote` says whether they went. */
+    noteJoining(record: SessionRecord, input: readonly UserContent[]): Promise<import('../since-message.js').TakenMark | undefined>
+    settleNote(mark: import('../since-message.js').TakenMark | undefined, went: boolean): Promise<void>
     /** Replaces one queued message in place, refusing stale or currently delivering ids, and a change the disk does not take. */
     update(record: SessionRecord, id: string, input: readonly UserContent[]): void
     /** Takes back one waiting message, or all of them. Refused, with nothing taken back, where the disk does not take it. */
@@ -765,7 +787,7 @@ export interface HostContext {
     sendNow(record: SessionRecord, input: readonly UserContent[], held?: AgentSession, effectStarted?: EffectStarted,
       admitLive?: DispatchAdmission<AgentSession>, personSeat?: string | null, older?: ReadonlySet<string>,
       /** The person sent it themselves, from a window or their own phone or browser: not the Lead, an assistant or a due time. */
-      own?: boolean): Promise<TurnId>
+      own?: boolean, sender?: 'phone' | 'desktop'): Promise<TurnId>
     /**
      * Sends one waiting message now. Idle, it goes first. Mid-turn it is added to the running turn when `steer`
      * says the runtime can take that; otherwise `stop` ends the turn and the message opens the next one.

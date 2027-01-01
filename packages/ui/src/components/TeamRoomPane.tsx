@@ -6,9 +6,11 @@ import { strandedCards } from '../lib/stranded'
 import { stepDoor } from '../lib/needs-you'
 import { teamRunStory } from '../lib/run-story'
 import { Banner, InfoCard, NativeSelect, SubjectActionsMenu } from '../design'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useId, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 
 import {
+  seatModelWords,
+  seatRunsWords,
   cardsLeftBehind,
   checkoutWait,
   continuedBy,
@@ -37,9 +39,9 @@ import { raceRoleId } from '../lib/flows'
 import { runtimeTint } from '../lib/accounts'
 import type { Tint } from '../design'
 import { brandForRuntime } from '../lib/brands'
-import { elapsedSince } from '../lib/clock'
+import { runningElapsed } from '../lib/turn-view'
 import { goalRunOf, namedGoalRun } from '../lib/goal-run'
-import { teamSeats, hasConversation, compactTeamSeatName, teamSeatModelChoice, recordedSeatModel } from '../lib/team-seats'
+import { teamSeats, hasConversation, compactTeamSeatName, seatSaidOf } from '../lib/team-seats'
 import { isRecord, RECORD_REASON } from '../lib/team-record'
 import { teamOverviewOf } from '@harnessdesk/client/views'
 import { clientSnapshot } from '../lib/client-snapshot'
@@ -71,7 +73,7 @@ import { useNeedsYouAnswers } from '../state/needs-you'
 import type { AppSnapshot } from '../state/snapshot'
 import { sidebarPlacement } from '../state/workbench'
 import { useMount } from '../panels/mount'
-import { useTopBar, useTopBarView, useWorkDetails, WorkViewControlsOutlet } from '../panels/top-bar'
+import { BarPlacesScope, useTopBar, useTopBarView, useWorkDetails, WorkViewControlsOutlet } from '../panels/top-bar'
 import { TEAM_FRAME_PAGES, type TeamFramePage } from '../state/layout'
 import { TeamRunFacts } from './TeamRunFacts'
 import { RunFlowFile } from './RunFlow'
@@ -101,7 +103,6 @@ import { Approvals } from './Approvals'
 import { HeldConversation } from './HeldConversation'
 import { StopTurn } from './StopTurn'
 import { SideBySide, sideBySideTileEntry } from './SideBySide'
-import { ComparisonVerdict } from './ComparisonVerdict'
 import { ComparisonActions } from './ComparisonActions'
 import { ComparisonSummary, ChangeStats, Row, Rows } from '../design'
 import { comparisonMergeOf, type ComparisonMergeReceipt } from '../lib/comparison-merge'
@@ -131,9 +132,9 @@ import {
   ToolProse,
   PanelFilter,
   type SeatListRow,
-  type TopBarTab,
+  BarViews, type BarView, ComposerStrip,
   ActionError,
-  Page, Tabs, TabsList, TabsTrigger, Tooltip, TooltipTrigger, TooltipContent,
+  Page,
   Bar,
   Button,
   Chip,
@@ -146,7 +147,7 @@ import {
   MenuItem,
   MenuToggle,
   PageStack,
-  PaneColumn, PaneTabsRow,
+  PaneColumn,
   PaneSurface,
   Popover,
   ProgressMark,
@@ -186,15 +187,6 @@ const AT_THE_FLOOR = { rows: 0, onlyMessages: true } as const
  * Chat View shows Seat conversations side by side. Membership controls
  * live in persistent Details, alongside the unchanged sidebar's Seats.
  */
-
-/** Team destinations share the compact body strip below the title and tools. */
-const TeamViewTab = ({tab, title, waiting = false}:{tab:TopBarTab; title?: string; waiting?: boolean}) => {
-  const reason=useId()
-  const trigger=<TabsTrigger value={tab.value} data-team-page={tab.value} count={tab.count} disabled={Boolean(tab.disabled)}
-    title={tab.disabled || title} aria-describedby={tab.disabled ? reason : undefined}
-    className={tab.disabled ? 'aria-disabled:pointer-events-auto' : undefined} onClick={()=>{if(!tab.disabled)tab.run()}}>{waiting && <Dot tone="warning" pulse aria-hidden />}{tab.label}</TabsTrigger>
-  return tab.disabled ? <><Tooltip><TooltipTrigger render={trigger}/><TooltipContent>{tab.label} — {tab.disabled}</TooltipContent></Tooltip><span id={reason} className="sr-only">{tab.disabled}</span></> : trigger
-}
 
 export const TeamRoomPane = ({
   room,
@@ -792,10 +784,13 @@ export const TeamRoomPane = ({
       ?? (runtime === snapshot.activeRuntime ? snapshot.models.find(one => one.id === model)?.displayName : undefined)
       ?? fallback
   }
-  const liveSeatModel = (seat: (typeof allSeats)[number]): string | null => {
-    if (record || !hasConversation(seat) || seat.record.closed) return null
-    const choice = teamSeatModelChoice(snapshot.sessions.get(seat.key))
-    return choice ? sanitizeText(choice.name ?? seatModelName(seat.record.session.runtime as RuntimeId, choice.id, choice.id) ?? choice.id) : null
+  /* A member's model is its Seat's record's, never its loaded chat's or what was asked for: the same words while it
+     works, once its chat is put down and after the wrap. `undefined` for a conversation that holds no Seat. */
+  const seatModel = (seat: string, runtime: RuntimeId | null | undefined): string | null | undefined => {
+    const said = seatSaidOf(goal, seat)
+    if (!said) return undefined
+    const words = seatModelWords(said, snapshot.runtimes.find(one => one.id === runtime)?.presentation.name)
+    return words === null ? null : sanitizeText(words)
   }
   const [reportRead, setReportRead] = useState<{ store: typeof store; value: InsightReport } | null>(null)
   // A pane survives room and connection changes. Only its current owner may supply usage to the Run.
@@ -851,8 +846,6 @@ export const TeamRoomPane = ({
   }) : null, [heldClient, flowExecution, snapshot.sessions, snapshot.boardEvidence, waitingSeats, room])
   const comparison = comparisonTimeline && flowExecution ? comparisonVerdictOf(comparisonTimeline, flowExecution, intents) : null
   const comparisonId = comparison?.id ?? null
-  const [comparisonDismissal, setComparisonDismissal] = useState({ id: comparisonId, hidden: false })
-  if (comparisonDismissal.id !== comparisonId) setComparisonDismissal({ id: comparisonId, hidden: false })
   const hasComparison = Boolean(comparisonTimeline?.rows.some(one => one.attempt))
   const [comparisonChoice, setComparisonChoice] = useState<{id: string | null; card: number | null}>({id:comparisonId, card:null})
   const [mergedComparison, setMergedComparison] = useState<ComparisonMergeReceipt | null>(null)
@@ -910,7 +903,6 @@ export const TeamRoomPane = ({
    */
   const savedSeatName = (seat: (typeof allSeats)[number]): string => (seat.key ? team?.nicknames?.[seat.key]
     ?? peers?.find(peer => sessionKey(peer.runtime, peer.sessionId) === seat.key)?.nickname : undefined) ?? seat.name
-  const seatIdentity = (seat: (typeof allSeats)[number]) => [...(goal?.members ?? []), ...(goal?.pastMembers ?? [])].find(one => one.id === seat.record.id)
   const compactSeatName = (seat: (typeof allSeats)[number]): string => compactTeamSeatName(seat, allSeats, goal, savedSeatName)
   const roster = useMemo(
     () =>
@@ -941,8 +933,10 @@ export const TeamRoomPane = ({
               one.claim?.sessionId === peer.sessionId &&
               one.claim?.runtime === peer.runtime,
           ) ?? null
+        const ran = seatModel(seat.record.id, peer.runtime)
         return {
-          peer,
+          peer: ran === undefined ? peer : { ...peer, model: ran },
+          ...(ran === undefined ? {} : { ran }),
           ...(health?.state === 'unavailable' ? { unavailable: health.message } : {}),
           displayName: compactSeatName(seat),
           key,
@@ -1162,15 +1156,17 @@ export const TeamRoomPane = ({
   const workOpen = open === 'overview' || open === 'run'
   const pendingReplies = attentionRows.filter(row => row.kind === 'request' && row.item.kind !== 'card').length
   const chatCount = held + pendingReplies
+  const showFindings = open === 'board' || open === 'findings'
+  const showStalled = flowExecution?.state === 'stalled' && (!workOpen || timelineRun?.id !== flowExecution.id)
   const chatCountTitle = [pendingReplies ? `${pendingReplies} pending ${pendingReplies === 1 ? 'reply' : 'replies'}` : null, held ? `${held} held ${held === 1 ? 'message' : 'messages'}` : null].filter(Boolean).join(' · ') || undefined
-  const teamTabs: TopBarTab[] = [
-    { value: 'overview', label: 'Work', run: () => show('overview') },
-    { value: 'board', label: 'Tasks', count: intents.length || undefined, run: () => show('board') },
-    { value: 'room', label: 'Chat', count: chatCount || undefined, run: () => show(chatLayout.current === 'side-by-side' ? 'side-by-side' : 'room') },
+  const teamViews: BarView[] = [
+    { value: 'overview', label: 'Work' },
+    { value: 'board', label: 'Tasks', count: intents.length || undefined },
+    { value: 'room', label: 'Chat', count: chatCount || undefined, title: chatCountTitle, waiting: pendingReplies > 0 },
   ]
   useTopBar(mainOwner, {
     lead: <WindowControls />,
-    compact: { lead: <WindowControls history={false} />, more: close => <><WindowControls menu close={close} /><WorkTools menu close={close} changesRefusal={teamChangesRefusal} /></> },
+    compact: { more: close => <WorkTools menu close={close} changesRefusal={teamChangesRefusal} /> },
     place: sanitizeText(title), placeTitle: sanitizeText(fullTitle), state: runState ? <Dot tone={runState.tone} pulse={runState.pulse} title={runState.label} aria-label={runState.label} /> : undefined,
     placeMenu: close => actions.items(close, pullRequest && <MenuItem icon={<PullRequestIcon />} label="Open pull request" onSelect={() => { void openExternal(pullRequest.url); close() }} />),
     tools: <WorkTools changesRefusal={teamChangesRefusal} />,
@@ -1209,7 +1205,8 @@ export const TeamRoomPane = ({
     const kept = goal?.receipt?.members?.find(one => one.seat === id)
     const session = seat?.session ?? kept?.session ?? goal?.receipt?.answers.find(one => one.seat === id)?.session
     const role = detailsRun.rounds.find(one => one.seats.includes(id))?.role
-    return { id, name: sanitizeText(seat?.agent?.name ?? kept?.agent ?? seat?.seatLabel ?? kept?.seatLabel ?? role ?? id),
+    const said = seatSaidOf(goal, id)
+    return { id, name: sanitizeText(seat?.agent?.name ?? kept?.agent ?? (said ? seatRunsWords(said) : null) ?? role ?? id),
       key: session ? sessionKey(session.runtime, session.sessionId) : null }
   }) : []
   const seatRows: SeatListRow[] = seatsInOrder.map(seat => {
@@ -1228,10 +1225,9 @@ export const TeamRoomPane = ({
     const runtimeInfo = snapshot.runtimes.find(info => info.id === seat.record.session?.runtime)
     const runtimeName = runtimeInfo?.presentation.name
     const missingRuntime = key !== null && !stopped && !runtimeInfo
-    const savedModel = goal?.receipt?.members?.find(one => one.seat === seat.record.id)?.model
-      ?? (stopped ? recordedSeatModel([...(goal?.members ?? []), ...(goal?.pastMembers ?? [])].find(one => one.id === seat.record.id)?.seatLabel, runtimeName) : null)
+    const said = seatModel(seat.record.id, seat.record.session?.runtime as RuntimeId | undefined)
     const model = missingRuntime ? null
-      : liveSeatModel(seat) ?? (savedModel ? sanitizeText(savedModel) : member ? seatModelName(member.peer.runtime, member.peer.model) : null)
+      : said !== undefined ? said : member ? seatModelName(member.peer.runtime, member.peer.model) : null
     // A Seat that has stopped is no longer in the roster, and still has the agent it ran on.
     const brand = member?.brand ?? (runtimeInfo ? brandForRuntime(runtimeInfo) : null)
     return {
@@ -1318,12 +1314,12 @@ export const TeamRoomPane = ({
   </ToolBody>, Boolean(mainOwner))
 
   useTopBarView(mainOwner, {
-    view: { label: open === 'side-by-side' ? 'Split' : 'Together', content: close => <Menu close={close}>
-      <MenuItem label="Together" selected={open === 'room'} onSelect={() => { show('room'); close() }} />
-      <MenuItem label="Split" selected={open === 'side-by-side'}
+    view: { label: open === 'side-by-side' ? 'Split' : 'Together', content: close => <>
+      <MenuItem icon={<CommentIcon size={16} />} label="Together" selected={open === 'room'} onSelect={() => { show('room'); close() }} />
+      <MenuItem icon={<SideBySideIcon size={16} />} label="Split" selected={open === 'side-by-side'}
         disabled={record ? RECORD_REASON : roster.length === 0 ? 'There are no conversations to watch' : false}
         onSelect={() => { if (open !== 'side-by-side') toggleSideBySide(); close() }} />
-    </Menu> },
+    </> }, viewInMore: 'Chats',
   }, Boolean(mainOwner) && (open === 'room' || open === 'side-by-side'))
 
   useLayoutEffect(() => {
@@ -1397,7 +1393,7 @@ export const TeamRoomPane = ({
   })
   const workSummary = (
 <TeamOverview pendingInChat defaultExpanded onTask={openRecordedCard} onSeatAgent={() => setAdding(true)} onBoardCard={card => { setBoardTarget({ room, card }); show('board') }}
-              notices={timelineRun ? undefined : seatNotices} onChat={() => { const request = overview.needsYou.find(item => item.kind !== 'card'); show(pendingApproval ? 'room' : request?.sessionKey ?? 'room') }} compact={Boolean(timelineRun)} attention={attentionRows} uncheckedDone={goal?.uncheckedDone} onBoard={() => show('board')} model={{...overview,seats:workSeats}} unavailable={new Set(unlinked.map(seat=>seat.record.id))} answers={needsYouAnswers} onWrap={!record && goal?.activity === 'ready-to-wrap' && !wrapDisabled ? () => setWrapping(true) : undefined} onRun={() => { if (flowExecution) { setChosenRun(flowExecution.id); setSelectedRunRows(was => new Map(was).set(flowExecution.id, 'run')); store.chooseWorkTool('details', 'run-details') }; show('run') }}
+              notices={timelineRun ? undefined : seatNotices} onChat={() => { const request = overview.needsYou.find(item => item.kind !== 'card'); show(pendingApproval ? 'room' : request?.sessionKey ?? 'room') }} compact={Boolean(timelineRun)} attention={attentionRows} uncheckedDone={goal?.uncheckedDone} reviewed={goal?.reviewed} onBoard={() => show('board')} model={{...overview,seats:workSeats}} unavailable={new Set(unlinked.map(seat=>seat.record.id))} answers={needsYouAnswers} onWrap={!record && goal?.activity === 'ready-to-wrap' && !wrapDisabled ? () => setWrapping(true) : undefined} review={record ? undefined : goal?.review} onAskReview={record ? undefined : () => store.teamAskReview(room)} onTellFix={record ? undefined : card => store.teamTellFix(room, card)} onRun={() => { if (flowExecution) { setChosenRun(flowExecution.id); setSelectedRunRows(was => new Map(was).set(flowExecution.id, 'run')); store.chooseWorkTool('details', 'run-details') }; show('run') }}
               faces={seatFaces}
               metered={new Map(seats.flatMap(seat => {
                 const runtime = snapshot.runtimes.find(one => one.id === seat.record.session.runtime)
@@ -1411,9 +1407,9 @@ export const TeamRoomPane = ({
               runRules={flowExecution?.document.flow.rules}
               runtimeNames={new Map(seats.flatMap(seat => {
                 const runtime = snapshot.runtimes.find(one => one.id === seat.record.session.runtime)
-                const model = liveSeatModel(seat)
+                const model = seatModel(seat.record.id, seat.record.session.runtime as RuntimeId)
                 const label = model ? [runtime?.presentation.name, model].filter(Boolean).join(' · ')
-                  : seatIdentity(seat)?.seatLabel?.trim() || runtime?.presentation.name
+                  : runtime?.presentation.name ?? seatSaidOf(goal, seat.record.id)?.seatLabel?.trim()
                 return label ? [[seat.record.id, label]] : []
               }))}
               timeline={overviewTimeline}
@@ -1423,27 +1419,26 @@ export const TeamRoomPane = ({
   )
 
   return (
+    <BarPlacesScope owner={mainOwner}>
     <PaneSurface className={`${styles.pane} h-full`} data-slot="team-room">
       {actions.dialogs}
       {stopSeatQuestion}
-      <PaneTabsRow title={title ? sanitizeText(title) : undefined} controls={<>
-        {(open === 'board' || open === 'findings') && <span data-slot="task-navigation"><Button variant="ghost" size="sm"
-          disabled={!goal} aria-label={`Findings${findingCount ? ` ${findingCount}` : ''}`} aria-pressed={open === 'findings'}
-          title={!goal ? 'Findings are available for a Team with a goal' : undefined}
-          onClick={() => show('findings')}>
-          Findings{findingCount ? <Text role="meta" numeric>{findingCount}</Text> : null}
-        </Button></span>}
-        {flowExecution?.state === 'stalled' && (!workOpen || timelineRun?.id !== flowExecution.id) && <Button variant="ghost" size="sm"
-          onClick={() => {
-            if (canDecideFindings(flowExecution.id)) openFindingsDecision(flowExecution.id)
-            else { setChosenRun(flowExecution.id); show('run') }
-          }}>{canDecideFindings(flowExecution.id) ? 'Decide findings' : 'Review stopped Run'}</Button>}
-        <WorkViewControlsOutlet owner={mainOwner} />
-      </>}>
-        <Tabs value={open === 'side-by-side' || singleMember ? 'room' : open === 'findings' ? 'board' : open === 'run' ? 'overview' : open}>
-          <TabsList aria-label="Team views" data-look="quiet" scrollable className="justify-start">{teamTabs.map(tab => <TeamViewTab key={tab.value} tab={tab} title={tab.value === 'room' ? chatCountTitle : undefined} waiting={tab.value === 'room' && pendingReplies > 0}/>)}</TabsList>
-        </Tabs>
-      </PaneTabsRow>
+        <BarViews label="Team views" items={teamViews}
+          value={open === 'side-by-side' || singleMember ? 'room' : open === 'findings' ? 'board' : open === 'run' ? 'overview' : open}
+          onChange={view => show(view === 'room' && chatLayout.current === 'side-by-side' ? 'side-by-side' : view as TeamFramePage)} />
+        <WorkViewControlsOutlet owner={mainOwner} beside={showFindings || showStalled ? <>
+          {showFindings && <Button variant="ghost" size="sm" data-slot="task-navigation"
+            disabled={!goal} aria-label={`Findings${findingCount ? ` ${findingCount}` : ''}`} aria-pressed={open === 'findings'}
+            title={!goal ? 'Findings are available for a Team with a goal' : undefined}
+            onClick={() => show('findings')}>
+            Findings{findingCount ? <Text role="meta" numeric ink={open === 'findings' ? 'secondary' : undefined}>{findingCount}</Text> : null}
+          </Button>}
+          {showStalled && <Button variant="ghost" size="sm"
+            onClick={() => {
+              if (canDecideFindings(flowExecution.id)) openFindingsDecision(flowExecution.id)
+              else { setChosenRun(flowExecution.id); show('run') }
+            }}>{canDecideFindings(flowExecution.id) ? 'Decide findings' : 'Review stopped Run'}</Button>}
+        </> : undefined} />
       {workOpen && runs.length > 1 && <PaneColumn inset="reading"><NativeSelect aria-label="Choose a Run" value={timelineRun?.id ?? ''} onChange={event => setChosenRun(event.target.value)}>
         {runs.map((one, index) => <option key={one.id} value={one.id}>Run {index + 1}</option>)}
       </NativeSelect></PaneColumn>}
@@ -1482,7 +1477,7 @@ export const TeamRoomPane = ({
           {open === 'receipt' ? (
             // Its own scroll box, as the Runs and Overview tabs have: the body
             // clips, so a receipt taller than the pane lost its last lines.
-            <Page width="wide" fill scroll>
+            <Page width="wide" align="start" fill scroll>
               {goal?.receipt ? (
                 <>
                   <GoalReceiptCost receipt={goal.receipt}>
@@ -1559,7 +1554,8 @@ export const TeamRoomPane = ({
                   const peer = seat?.key ? memberOf(seat.key) : null
                   const runtimeName = snapshot.runtimes.find(runtime => runtime.id === seat?.record.session?.runtime)?.presentation.name
                   const agent = peer?.agent ?? runtimeName ?? seat?.name ?? one.attempt ?? 'Attempt'
-                  const model = peer?.model ?? recordedSeatModel(seat && seatIdentity(seat)?.seatLabel, runtimeName)
+                  const said = seat && seatModel(seat.record.id, seat.record.session?.runtime as RuntimeId | undefined)
+                  const model = said !== undefined ? said : peer?.model
                   const kept = one.card === mergeReceipt.card
                   return <Row key={one.id}
                     mark={<Chip size="sm" tone={kept ? 'brand' : 'neutral'}>{one.attempt?.replace(/^Attempt /, '')}</Chip>}
@@ -1586,7 +1582,8 @@ export const TeamRoomPane = ({
               paneId={mount?.id ?? 'team-room'}
               memberOf={(key) => {
                 const member = memberOf(key)
-                return member ? { nickname: member.nickname, displayName: roster.find(one => one.key === key)?.displayName, agent: member.agent, model: member.model ?? undefined } : undefined
+                const row = roster.find(one => one.key === key)
+                return member ? { nickname: member.nickname, displayName: row?.displayName, agent: member.agent, model: (row?.peer ?? member).model ?? undefined } : undefined
               }}
               entryOf={(key) => {
                 const entry = roster.find((one) => one.key === key)
@@ -1603,20 +1600,12 @@ export const TeamRoomPane = ({
                   label: comparisonLetters.get(key),
                 })
               }}
-              notice={hasComparison && comparison?.kind === 'waiting' && <>
-                <ComparisonVerdict verdict={comparison}
-                  dismissed={comparisonDismissal.id === comparisonId && comparisonDismissal.hidden}
-                  onDismiss={() => setComparisonDismissal({ id: comparisonId, hidden: true })}
-                  nameOfSeat={id => { const seat = seats.find(one => one.record.id === id); return members.find(one => sessionKey(one.runtime, one.sessionId) === seat?.key)?.nickname ?? seat?.name ?? 'Judge' }}
-                  onOpenRun={row => {
-                    if (!flowExecution) return
-                    setChosenRun(flowExecution.id)
-                    if (row) setSelectedRunRows(was => new Map(was).set(flowExecution.id, row))
-                    show('run')
-                  }}
-                  onPick={() => { if (comparison?.kind === 'waiting') setPickingComparison(comparison.id) }} />
-              </>}
-              decision={!mergeReceipt && comparison?.kind === 'picked' && chosenAttempt && flowExecution && goal && <ComparisonActions key={comparison.id}
+              /* A race's own step stands over the box, one line while it waits for a pick and a card once there is one. It
+                  is never put away: nothing goes on until it is answered. */
+              decision={hasComparison && comparison?.kind === 'waiting' ? <ComposerStrip key={comparison.id} role="status" data-comparison-waiting=""
+                mark={<Dot tone="warning" />} name="Your pick is next">
+                <Button variant="secondary" size="xs" onClick={() => setPickingComparison(comparison.id)}>Pick an attempt…</Button>
+              </ComposerStrip> : !mergeReceipt && comparison?.kind === 'picked' && chosenAttempt && flowExecution && goal && <ComparisonActions key={comparison.id}
                 room={room} root={goal.goal.root} execution={flowExecution} cards={intents} verdict={comparison} choice={chosenAttempt}
                 onKeep={card => setComparisonChoice({id:comparisonId, card})} onMerged={setMergedComparison} />}
               onOpenMember={(key) => show(key)}
@@ -1659,7 +1648,6 @@ export const TeamRoomPane = ({
                     <div className={styles.columnBody}>
                       <PaneProvider scope={{ paneId: `${mount?.id ?? 'team-room'}:${key}`, view: { kind: 'conversation', session: key }, sessionKey: key }}>
                         <HeldConversation header={false} teamMenuOwner={mainOwner} onChooseProject={onChooseProject} onSignIn={onSignIn} onOpenUsage={onOpenUsage} onOpenRuntimes={onOpenRuntimes} />
-                        <Approvals />
                       </PaneProvider>
                     </div>
                   </section>
@@ -1672,6 +1660,7 @@ export const TeamRoomPane = ({
         </div>
       </div>
     </PaneSurface>
+    </BarPlacesScope>
   )
 }
 
@@ -1977,7 +1966,7 @@ const RoomLiveLine = ({
     if (!subject) return null
     const session = snapshot.sessions.get(subject.key)
     const turn = session ? currentTurn(session) : undefined
-    const elapsed = !waiting && turn ? elapsedSince(turn.startedAt, now) : null
+    const elapsed = !waiting && turn ? runningElapsed(turn, now) : null
     /* One voice for the tail: every line is the transcript's own live line,
        at its size and in its ink. Working is motion, so its words shimmer, and
        its clock ticks beside them, outside the live region — a screen reader
@@ -2254,6 +2243,17 @@ const Room = ({
     setFirstRow({ id: target.entry.id, index: next })
   }
   const [behind, setBehind] = useState<{ rows: number; onlyMessages: boolean }>(AT_THE_FLOOR)
+  /** The reader sees the very end, and not only something near it. */
+  const atEnd = useRef(true)
+  // Who reads the end keeps it when the box under it grows, by a name it goes to or a second line. Who reads a few lines
+  // over it keeps those.
+  useLayoutEffect(() => {
+    const box = stream.current
+    if (!box || typeof ResizeObserver === 'undefined') return
+    const size = new ResizeObserver(() => { if (following.current && atEnd.current) box.scrollTop = box.scrollHeight })
+    size.observe(box)
+    return () => size.disconnect()
+  }, [])
   const counted = useRef(rows.length)
   const countedApproval = useRef(pendingId)
   const [unseenApproval, setUnseenApproval] = useState<string | null>(null)
@@ -2361,8 +2361,9 @@ const Room = ({
           className={styles.stream}
           onScroll={(event) => {
             const box = event.currentTarget
-            const near = box.scrollHeight - box.scrollTop - box.clientHeight < 64
+            const left = box.scrollHeight - box.scrollTop - box.clientHeight, near = left < 64
             following.current = near && later === 0
+            atEnd.current = left < 2
             if (!following.current && firstRow === null && visibleRows[0]) setFirstRow({ id: visibleRows[0].entry.id, index: start })
             if (following.current) {
               setFirstRow(null)

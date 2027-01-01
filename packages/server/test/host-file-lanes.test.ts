@@ -154,7 +154,7 @@ test('a main-checkout conversation keeps its own checkout after a workspace swit
     assert.deepEqual(actual, expected, first)
     assert.deepEqual(await d.where(scope), expected.tool)
     assert.deepEqual(await d.context(scope), expected.context)
-    assert.equal(d.host.registry.get(d.agent.info.id, scope.sessionId as Session['id'])?.shellCheckout?.source, 'fallback')
+    assert.deepEqual(d.host.registry.get(d.agent.info.id, scope.sessionId as Session['id'])?.shellCheckout, { project: d.project, cwd: d.project, source: 'own' })
   }
 })
 

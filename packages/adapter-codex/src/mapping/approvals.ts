@@ -272,6 +272,8 @@ export const mapFileChangeApproval = (
     ['accept', 'acceptForSession', 'decline'],
     describeFileDecision,
   )
+  // The folder it opens stays open for the session, so the plain yes lasts as well.
+  const lasting = params.grantRoot ? options.map(option => option.intent === 'approve' ? { ...option, lasts: 'conversation' as const } : option) : options
   return {
     approval: {
       ...base(params, requestId),
@@ -280,7 +282,7 @@ export const mapFileChangeApproval = (
       // One without its text reads as an empty file.
       ...(changes.every(change => typeof (change as { diff?: unknown } | null)?.diff === 'string') ? {} : { unsaid: true as const }),
       grantRoot: params.grantRoot ?? null,
-      options,
+      options: lasting,
     },
     raw,
   }

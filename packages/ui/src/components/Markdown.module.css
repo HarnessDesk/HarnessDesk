@@ -520,3 +520,26 @@
 .chat li {
   margin: var(--hd-space-px) 0;
 }
+
+/* Each piece lays out separately while retaining its source newline. */
+.codeChunk {
+  display: block;
+}
+
+/* A long block prints whole, over as many pages as it takes. */
+@media print {
+  .codeBlock:has(:global(code[data-long-code])),
+  .markdown pre:has(:global(code[data-long-code])) {
+    overflow: visible;
+    box-shadow: none;
+    background: transparent;
+  }
+
+  .markdown pre :global(code[data-long-code]) {
+    min-width: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: CanvasText;
+    color-scheme: light;
+  }
+}

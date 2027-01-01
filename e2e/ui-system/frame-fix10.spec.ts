@@ -82,7 +82,10 @@ const openFrame = async (page: Page, query: string, theme: 'light' | 'dark' = 'l
     const transcript = page.locator('[data-live-transcript]')
     await expect(transcript).toContainText('Waiting for approval · List files in storefront')
     await expect(transcript).not.toContainText('Listing files')
-    await expect(transcript.locator('[data-slot="turn-work-live"]')).toHaveText('Waiting for approval')
+    // Said at the step and by the request's own card, and nowhere else on the screen.
+    await expect(transcript.locator('[data-slot="turn-work-live"]')).toHaveCount(0)
+    await expect(page.getByText(/waiting for approval/i).filter({ visible: true })).toHaveCount(1)
+    await expect(page.locator('[data-chat-request]')).toBeVisible()
 
 
   })

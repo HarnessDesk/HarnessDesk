@@ -87,6 +87,18 @@ it('opens a failed turn on a fresh read, its failed step\'s output still behind 
   expect(fold?.textContent).toContain('· 1 failed')
 })
 
+it.each([[{ attempt: 3, of: 5 }, 'Trying again, 3 of 5…'], [{ attempt: 7 }, 'Trying again…'], [{}, 'Trying again…'], [{ attempt: 3, of: 10, offline: true }, 'No connection. Trying again…']] as const)('says a retry in the live line, in place of the step (%o)', (retry, words) => {
+  const turn: Turn = { id: turnId('turn-live'), items: [], status: 'inProgress', startedAt: Date.now() - 60_000, diff: null }
+  const key = sessionKey(runtimeId('fake'), sessionId('s1'))
+  const snapshot = { ...emptySnapshot(), activeSessionKey: key, retries: new Map([[key, retry]]) }
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
+  act(() => root.render(<StoreProvider store={store}><TurnWork turn={turn} work={[]} root="/work" /></StoreProvider>))
+  expect(container.textContent).toContain(words)
+  expect(container.textContent).not.toContain('Thinking')
+  act(() => root.render(<StoreProvider store={store}><TurnWork turn={{ ...turn, status: 'failed' }} work={[]} root="/work" /></StoreProvider>))
+  expect(container.textContent).not.toContain('Trying again')
+})
+
 it('draws a step the person\'s Stop cut as Stopped, never failed (#2370)', () => {
   const cut = {
     id: 'tool-cut', type: 'toolCall', tool: 'run_page_script', source: { kind: 'builtin' }, args: null, status: 'failed', completedAt: 1,
@@ -503,12 +515,15 @@ it('waits on a command approval and describes running only after it is allowed',
   const store = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as AppStore
   const draw = () => act(() => root.render(<StoreProvider store={store}><TurnWork turn={turn} work={[command]} root="/work/storefront" /></StoreProvider>))
   draw()
-  expect(container.querySelector('[data-slot="turn-work-live"]')?.textContent).toBe('Waiting for approval')
+  // The step says it, once; the line that tells what goes on says nothing, for nothing does.
+  expect(container.textContent!.split('Waiting for approval').length).toBe(2)
+  expect(container.querySelector('[data-slot="turn-work-live"]')).toBeNull()
   expect(container.textContent).not.toContain('Listing files')
   const fold = container.querySelector<HTMLButtonElement>('[data-testid="turn-work"] > button')!
   for (const expanded of [true, false]) {
     expect(fold.getAttribute('aria-expanded')).toBe(String(expanded))
-    expect(container.querySelector('[data-slot="turn-work-live"][data-settled]')?.textContent).toBe('Waiting for approval')
+    expect(container.querySelector('[data-slot="turn-work-live"]')).toBeNull()
+    expect(fold.textContent).toContain('Work paused')
     expect(container.querySelector('[data-slot="conversation-quiet"]')).toBeNull()
     if (expanded) act(() => fold.click())
   }
@@ -555,7 +570,7 @@ it('leaves a running command to the command strip instead of saying it twice', (
   expect(container.querySelector('[data-slot="code-block-command"]')?.textContent).toContain('git commit')
 })
 
-it('an ACP permission waits in both the live line and its tool row, scoped by runtime', () => {
+it('an ACP permission waits at its tool row, scoped by runtime', () => {
   const key = sessionKey(runtimeId('fixture'), sessionId('session-one'))
   const tool: AgentItem = { id: itemId('permission-tool'), type: 'toolCall', tool: 'bash', args: {command:'ls -la'},
     source: {kind:'builtin'}, status:'inProgress' } as AgentItem
@@ -566,8 +581,8 @@ it('an ACP permission waits in both the live line and its tool row, scoped by ru
   const store = {subscribe:()=>()=>{},getSnapshot:()=>snapshot} as unknown as AppStore
   const draw = () => act(() => root.render(<StoreProvider store={store}><TurnWork turn={turn} work={[tool]} root="/work" /></StoreProvider>))
   draw()
-  expect(container.querySelector('[data-slot="turn-work-live"]')?.textContent).toBe('Waiting for approval')
-  expect(container.textContent).toContain('Waiting for approval ·')
+  expect(container.querySelector('[data-slot="turn-work-live"]')).toBeNull()
+  expect(container.textContent!.split('Waiting for approval ·').length).toBe(2)
   expect(container.querySelector('[aria-label="Running"]')).toBeNull()
   expect(container.textContent).not.toContain('Working for')
   snapshot.approvals = [{...snapshot.approvals[0]!,key:sessionKey(runtimeId('other-fixture'),sessionId('session-one'))}]

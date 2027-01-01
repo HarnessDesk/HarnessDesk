@@ -181,7 +181,10 @@ it('heads the page as the roadmap says', () => {
   mount()
   expect(container.querySelector('[data-topbar-title]')).toBeNull()
   expect(container.querySelector('[data-slot="page-title"]')).toBeNull()
-  expect(container.textContent).toContain('Reusable roles for your Teams.')
+  expect(container.querySelector('h1')?.textContent).toBe('Agents')
+  // What the page is for is on its name; the page starts with the Agents.
+  expect(container.querySelector('h1')?.title).toContain('Reusable roles for your Teams.')
+  expect(container.textContent).not.toContain('Reusable roles')
 })
 
 it('offers Retry for the first roster read and shows origin counts only after the host answers', async () => {
@@ -270,7 +273,7 @@ it('keeps a retained definition readable without its actions until the same ID i
   await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Retry')!.click())
   expect(loadAgents).toHaveBeenCalledOnce()
   await show(after, '/w/storefront', null)
-  await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Start a conversation as Second reviewer')!.click())
+  await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Start a conversation')!.click())
   expect(startAsAgent).toHaveBeenCalledWith(after)
 })
 
@@ -614,7 +617,7 @@ it('the supplied Agent route is authoritative and its parent records the list ro
   act(() => parent!.click())
   expect(onFocus).toHaveBeenCalledWith(null)
   mount({}, {}, { focus: null, onFocus })
-  expect(container.textContent).toContain('Reusable roles for your Teams.')
+  expect(container.querySelector('h1')?.textContent).toBe('Agents')
 })
 
 
@@ -702,7 +705,7 @@ it('points a person who came to add a coding program to Settings › Runtimes', 
   const openRuntimes = vi.fn()
   const actions: ShellActions = { chooseProject: () => {}, signIn: () => {}, openUsage: () => {}, openRuntimes, openAgents: () => {}, reviewImports: () => {} }
   act(() => root.render(<StoreProvider store={store}><ShellProvider actions={actions}><RosterHarness /></ShellProvider></StoreProvider>))
-  expect(container.textContent).toContain('Reusable roles for your Teams.')
+  expect(container.querySelector('h1')?.textContent).toBe('Agents')
   const add = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Manage runtimes')
   expect(add).toBeDefined()
   act(() => add!.click())

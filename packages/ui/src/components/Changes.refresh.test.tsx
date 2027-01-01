@@ -59,6 +59,24 @@ it('the Changes pane re-reads when the window comes back, and shows what a git c
   } finally { await act(async () => root.unmount()); host.remove() }
 })
 
+it('the Changes pane re-reads as soon as a merge the desk made is through, not at the next poll', async () => {
+  const { store, request, restore } = world()
+  let snapshot = store.getSnapshot()
+  const listeners = new Set<() => void>()
+  Object.assign(store, { getSnapshot: () => snapshot, subscribe: (one: () => void) => { listeners.add(one); return () => listeners.delete(one) } })
+  const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
+  try {
+    await act(async () => root.render(<StoreProvider store={store}><ChangesView /></StoreProvider>))
+    expect(host.textContent).toContain('a.ts')
+    const before = reads(request, 'git/status')
+    restore()
+    // What `mergeWorktreeBack` ends with: the list of worktrees is read again, the same as it was.
+    await act(async () => { snapshot = { ...snapshot, worktrees: [...snapshot.worktrees] }; for (const one of listeners) one() })
+    expect(reads(request, 'git/status')).toBe(before + 1)
+    expect(host.textContent).not.toContain('a.ts')
+  } finally { await act(async () => root.unmount()); host.remove() }
+})
+
 it('does not offer to stage the old uncommitted files while Git checks after a commit', async () => {
   const { store, request } = world()
   const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)

@@ -7,6 +7,7 @@ import { sessionKey, type SessionKey, type TeamMessage, type TeamPeerInfo } from
 import { StoreProvider } from '../state/context'
 import { dismissOverlays, escapeSurface } from '../lib/overlays'
 import { emptySnapshot, type AppSnapshot, type AppStore } from '../state/store'
+import { STOP_SETTLE_MS } from '../lib/use-composer-rest'
 import { RoomComposer, type RoomComposerDraft, type RoomComposerHandle, type RoomMember } from './RoomComposer'
 
 /**
@@ -273,12 +274,29 @@ it('keeps an explicit grid draft until its visible recipients are loaded', () =>
   expect(container.textContent).toContain('Loading the visible Seats')
 })
 
+it('says in its own resting line that the Seats are loading, with nothing over it', () => {
+  rig(null, true, [OPUS.key, GPT.key])
+  expect(container.querySelector('[data-slot="composer"]')!.hasAttribute('data-resting')).toBe(true)
+  expect(box().placeholder).toContain('Loading the visible Seats')
+  expect(container.querySelector('[data-slot="room-composer-notice"]')).toBeNull()
+  act(() => type('Keep this'))
+  expect(container.querySelector('[data-slot="room-composer-notice"]')!.textContent).toContain('Loading the visible Seats')
+  expect(box().placeholder).not.toContain('Loading')
+})
+
+/** Until Stop has stood long enough to be pressed. */
+const stands = () => act(async () => { await new Promise(done => setTimeout(done, STOP_SETTLE_MS + 20)) })
+
 it('Stop on the grid interrupts only addressed working members', async () => {
   const { store } = rig([{ ...OPUS, busy: true }, { ...GPT, busy: true }, GEMINI], true, [OPUS.key, GPT.key])
   act(() => type('@op'))
   act(() => press('Enter'))
   const stop = container.querySelector<HTMLButtonElement>('button[aria-label="Stop addressed agents"]')
   expect(stop).not.toBeNull()
+  // It has just taken Send's place: a press meant for that one stops nobody.
+  act(() => stop!.click())
+  expect(store.interrupt).not.toHaveBeenCalled()
+  await stands()
   act(() => stop!.click())
   await act(async () => {})
   expect(store.interrupt).toHaveBeenCalledExactlyOnceWith(OPUS.key)
@@ -290,6 +308,7 @@ it('Stop on the grid names an agent that refused to stop', async () => {
   vi.mocked(store.interrupt).mockResolvedValueOnce(false)
   act(() => type('@op'))
   act(() => press('Enter'))
+  await stands()
   act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Stop addressed agents"]')!.click())
   await act(async () => {})
   expect(trouble).toHaveBeenLastCalledWith(expect.stringContaining('Could not stop'))
@@ -590,7 +609,7 @@ for (const layout of ['thread', 'side-by-side'] as const) {
        the tail has no child, so neither layout draws a line or a gap. */
     expect(container.querySelector('[data-slot="room-composer-notice"]')).toBeNull()
     expect(container.textContent).not.toContain('cannot message each other')
-    expect(container.querySelector('[data-slot="composer-tail"]')?.childNodes).toHaveLength(0)
+    expect(container.querySelector('[data-slot="composer-tail"] > *, [data-strip]')).toBeNull()
 
     // The chip in the box and the switch in Send to still say it.
     const chip = [...container.querySelectorAll('[data-slot="composer-chip"]')].find(one => one.textContent === 'Board-only')
@@ -967,13 +986,41 @@ it('shows each latest shared copy as delivered, queued or refused with the host 
     })),
   ]
   const view = { ...snapshot, teams: new Map([[ROOM, { channel } as never]]) }
-  rig([OPUS, GPT, GEMINI], true, [OPUS.key, GPT.key, GEMINI.key], view)
+  rig([OPUS, GPT, GEMINI], true, [OPUS.key, GPT.key, GEMINI.key], view, new Map([[OPUS.key, 'A'], [GPT.key, 'B'], [GEMINI.key, 'C']]))
   const outcomes = container.querySelector('[data-slot="room-composer-outcomes"]')
   expect(outcomes?.getAttribute('role')).toBe('status')
-  expect(outcomes?.textContent).toContain('Opus: delivered')
-  expect(outcomes?.textContent).toContain('GPT: Queued — next after this turn')
-  expect(outcomes?.textContent).toContain('Gemini: refused — Connection unavailable. Restart it to continue.')
-  expect(outcomes?.textContent).not.toContain('Older words')
+  expect(outcomes?.textContent).toBe('Delivered to Opus · waits for GPT · Gemini: refused — Connection unavailable. Restart it to continue.')
+  // A refusal is read whole, in its own place, and stays.
+  expect(outcomes?.hasAttribute('data-floating')).toBe(false)
+  expect(outcomes?.hasAttribute('data-whole')).toBe(true)
+})
+
+it('a receipt stands in the air over the resting box, and goes a few seconds after all have it', () => {
+  vi.useFakeTimers()
+  const now = Date.now(), labels = new Map([[OPUS.key, 'A'], [GPT.key, 'B']])
+  const show = (at: number, states: readonly ('delivered' | 'queued')[], id = 'post') => {
+    const channel = states.map((state, index) => ({ id: `${id}-${index}`, at, kind: 'message' as const, from: { kind: 'user' as const },
+      to: { runtime: [OPUS, GPT][index]!.peer.runtime, sessionId: [OPUS, GPT][index]!.peer.sessionId, title: '' }, text: 'Compare them', batch: { id, size: 2, template: 'Compare them' }, state })) as readonly TeamMessage[]
+    rig([OPUS, GPT], true, [OPUS.key, GPT.key], { ...snapshot, teams: new Map([[ROOM, { channel } as never]]) }, labels)
+  }
+  const receipt = () => container.querySelector<HTMLElement>('[data-slot="room-composer-outcomes"]')
+  // Delivered long before this box was drawn, whenever its Team's messages came.
+  rig([OPUS, GPT], true, [OPUS.key, GPT.key], snapshot, labels)
+  show(now - 60_000, ['delivered', 'delivered'])
+  expect(receipt()).toBeNull()
+  // One that waited is told however long that took.
+  show(now - 50_000, ['delivered', 'queued'], 'slow')
+  expect(receipt()?.textContent).toBe('Delivered to Opus · waits for GPT')
+  expect(receipt()?.hasAttribute('data-floating')).toBe(true)
+  act(() => vi.advanceTimersByTime(60_000))
+  expect(receipt()).not.toBeNull()
+  show(now - 50_000, ['delivered', 'delivered'], 'slow')
+  expect(receipt()?.textContent).toBe('Delivered to Opus, GPT')
+  act(() => vi.advanceTimersByTime(5_900))
+  expect(receipt()).not.toBeNull()
+  act(() => vi.advanceTimersByTime(200))
+  expect(receipt()).toBeNull()
+  vi.useRealTimers()
 })
 
 

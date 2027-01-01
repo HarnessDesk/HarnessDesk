@@ -20,5 +20,5 @@ for (const theme of ['light', 'dark']) test(`room-only missing folders stay out 
   const tree = page.locator('#sidebar-structure [data-region="session-tree"]')
   await expect(tree.locator('[data-project-root="/work/completed-clone"]')).toHaveCount(0)
   await expect(tree.getByRole('button', { name: 'Room Check the release notes', exact: true })).toBeVisible()
-  await expect(tree.locator('[data-region="gone-folders"]')).toHaveText('1 folder is gone')
+  await expect(tree.locator('[data-region="gone-folders"]')).toHaveText('1 folder is gone · completed-clone')
 })

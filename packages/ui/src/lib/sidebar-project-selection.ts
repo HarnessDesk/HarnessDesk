@@ -2,6 +2,7 @@ import { sessionKey, type SessionSummary, type TeamState } from '@harnessdesk/pr
 import { panes, type LayoutNode } from '../state/layout'
 
 type ProjectRow =
+  | { readonly kind: 'starting'; readonly id: number }
   | { readonly kind: 'room'; readonly room: Pick<TeamState, 'id'> }
   | { readonly kind: 'session'; readonly summary: Pick<SessionSummary, 'runtime' | 'id'> }
 
@@ -13,7 +14,8 @@ export const selectedProjectRowIndex = (
   root: LayoutNode,
 ): number => {
   const active = rows.findIndex(row => row.kind === 'room' ? row.room.id === activeTeamId
-    : String(sessionKey(row.summary.runtime, row.summary.id)) === activeKey)
+    : row.kind === 'starting' ? `draft:${row.id}` === activeKey
+      : String(sessionKey(row.summary.runtime, row.summary.id)) === activeKey)
   if (active >= 0) return active
   const visible = panes(root)
   return rows.findIndex(row => row.kind === 'room'

@@ -24,8 +24,14 @@ export function folderToOpenAgain(row: Pick<SessionSummary, 'cwd' | 'folderBindi
 
 /** Whether a turn's changes were made in another folder than the one now at its conversation's path. */
 export function fromAnotherFolder(snapshot: Pick<AppSnapshot, 'sessions' | 'history'>, key: SessionKey, turn: Turn): boolean {
+  return turnsFromAnotherFolder(snapshot, key)(turn)
+}
+
+/** The same for many turns of one conversation, whose row in the history is looked up once. */
+export function turnsFromAnotherFolder(snapshot: Pick<AppSnapshot, 'sessions' | 'history'>, key: SessionKey): (turn: Turn) => boolean {
   const row = snapshot.history.find(one => sessionKey(one.runtime, one.id) === key)
-  return row?.folderReplaced !== undefined || fromEarlierFolder(row?.folderSince ?? snapshot.sessions.get(key)?.folderSince, turn)
+  const since = row?.folderSince ?? snapshot.sessions.get(key)?.folderSince
+  return turn => row?.folderReplaced !== undefined || fromEarlierFolder(since, turn)
 }
 
 /** The latest turn, unless it ran in another folder than the one there now: its changes are not this tree's. */
@@ -65,6 +71,14 @@ export function missingSessionFolder(row: Folder & Pick<SessionSummary, 'runtime
   }
   if (row.folderBinding && row.folderGone !== undefined) return row.folderGone ? snapshot.foldersGone.get(path) ?? unavailable(path) : null
   return snapshot.foldersGone.get(path) ?? null
+}
+
+/** Why nothing can be done with a conversation's files, in a line, or null while its folder is there. */
+export function folderRefusal(snapshot: History & Availability, session: SessionSummary | null | undefined): string | null {
+  // An agent that still has the chat open keeps its message box (`retainedFolderSessions`); the files are gone all the same.
+  const missing = session ? missingSessionFolder(sessionFolderRecord(snapshot, session), { ...snapshot, retainedFolderSessions: new Set() }) : null
+  if (missing === null) return null
+  return missing === 'Folder changed' ? 'This chat’s folder has changed' : 'This chat’s folder is gone'
 }
 
 /** Keep reports for the captured directory distinct from general project availability at its pathname. */

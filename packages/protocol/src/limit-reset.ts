@@ -35,6 +35,9 @@ const RELATIVE = new RegExp(String.raw`${LEAD}\s+in\s+(?:about\s+|approximately\
 const ISO = String.raw`\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?`
 const ABSOLUTE_ISO = new RegExp(String.raw`${LEAD}\s+(?:at|on|after)\s+(${ISO})`, 'i')
 const CLOCK = new RegExp(String.raw`${LEAD}\s+(?:at|after)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?(?![\d:])`, 'i')
+/** "try again at Jan 2nd, 2027 3:15 PM": a clock time on a named day, as Codex writes one that is not today's. */
+const DATED = new RegExp(String.raw`${LEAD}\s+(?:at|on)\s+([a-z]{3})[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,\s*(\d{4})(?:,|\s+at)?\s+(\d{1,2}):(\d{2})\s*(am|pm)`, 'i')
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
 /** `"retryAfterMs": 6840000`, the shape a provider error's JSON names it in milliseconds. */
 const FIELD_MS = /["']?retry_?after_?ms["']?\s*[:=]\s*["']?(\d+(?:\.\d+)?)(?=["'\s,;)}\]]|$)/i
 /**
@@ -117,6 +120,10 @@ export const statedResetOf = (text: string | null | undefined, now: number): num
   const candidates: (() => number | undefined)[] = [
     () => span === undefined ? undefined : now + span,
     () => { const iso = ABSOLUTE_ISO.exec(said); return iso ? instantOf(iso[1]!.replace(' ', 'T')) : undefined },
+    () => {
+      const dated = DATED.exec(said), month = dated ? MONTHS.indexOf(dated[1]!.toLowerCase()) : -1
+      return dated && month >= 0 ? new Date(Number(dated[3]), month, Number(dated[2]), Number(dated[4]) % 12 + (dated[6]!.toLowerCase() === 'pm' ? 12 : 0), Number(dated[5])).getTime() : undefined
+    },
     () => {
       const clock = CLOCK.exec(said)
       // A bare number ("resets at 5") could be anything; a clock time has minutes or a meridiem.

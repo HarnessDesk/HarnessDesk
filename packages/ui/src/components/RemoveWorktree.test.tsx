@@ -332,3 +332,18 @@ it('names the commits no branch has, and the answer covers them', async () => {
   await act(async () => button('Remove worktree')!.click())
   expect(store.removeWorktree).toHaveBeenCalledExactlyOnceWith(TREE.path, true, 'reviewed')
 })
+
+it('shows why a removal was refused, and closing takes down only what was about the review', async () => {
+  const { store, onClose } = await rig({ modified: 0, untracked: 0, unpushedCommits: 0, files: [], ignored: [], ignoredCount: 0 })
+  const refused = 'The worktree has 2 commits that no branch has, so nothing was deleted. Make a branch or a tag for them first.'
+  const withdrawn = vi.fn()
+  store.withdrawNotice = withdrawn
+  store.removeWorktree = vi.fn(async () => ({ refused }))
+
+  await act(async () => button('Remove worktree')!.click())
+  expect(document.body.textContent).toContain(refused)
+  expect(onClose).not.toHaveBeenCalled()
+
+  await act(async () => root.render(null))
+  expect(withdrawn.mock.calls).toEqual([[`worktree-review:${TREE.path}`]])
+})

@@ -291,10 +291,10 @@ Controls are one height so a row of them lines up without anyone counting pixels
 | `--hd-row-h` | `calc(20px + 4px * 2 + 2px)` |
 | `--hd-icon-target` | `24px` |
 | `--hd-icon-target-sm` | `20px` |
-| `--hd-bar-h` | `40px` |
+| `--hd-bar-h` | `44px` |
 | `--hd-bar-divider-h` | `14px` |
 | `--hd-bar-title-min` | `180px` |
-| `--hd-bar-title-max` | `320px` |
+| `--hd-bar-title-max` | `460px` |
 | `--hd-bar-gap` | `6px` |
 | `--hd-bar-pad` | `12px` |
 | `--hd-bar-tool-gap` | `4px` |
@@ -320,11 +320,16 @@ Controls are one height so a row of them lines up without anyone counting pixels
 | `--hd-toast-bottom` | `16px` |
 | `--hd-toast-clearance` | `0px` |
 | `--hd-composer-min` | `44px` |
+| `--hd-composer-rest-h` | `44px` |
+| `--hd-composer-air` | `40px` |
+| `--hd-composer-shared-max` | `960px` |
+| `--hd-composer-rest-words` | `112px` |
 | `--hd-composer-max` | `302px` |
 | `--hd-composer-line` | `20px` |
 | `--hd-composer-radius` | `22px` |
 | `--hd-bubble-radius` | `22px` |
 | `--hd-notice-radius` | `16px` |
+| `--hd-strip-h` | `calc(32px + 4px)` |
 | `--hd-notice-bar` | `3px` |
 | `--hd-composer-shell-shadow` | `0 4px 16px rgba(0, 0, 0, 0.05)` |
 | `--hd-composer-shell-shadow-focus` | `0 4px 16px rgba(0, 0, 0, 0.05)` |
@@ -505,6 +510,7 @@ One row in a navigation list — the sidebar's sessions, the settings sheet's pa
 | `--hd-sidebar-row-pitch` | `calc(32px + 2px)` |
 | `--hd-sidebar-group-space` | `20px` |
 | `--hd-bar-h-lg` | `48px` |
+| `--hd-bar-h-sm` | `36px` |
 | `--hd-left-row-h` | `calc(32px + 2px)` |
 | `--hd-left-row-gap` | `0px` |
 | `--hd-left-menu-gap` | `8px` |
@@ -1380,29 +1386,65 @@ The consequence that earns a second line under an approval choice.
 
 `packages/ui/src/design/patterns/ApprovalDialog.tsx`
 
-The pane-local approval surface. Base UI owns focus containment, Escape,
-dismissal semantics, and screen-reader dialog behavior; this pattern keeps
-the safety policy explicit and keeps the portal inside its conversation.
-The warning mark hangs in a gutter; title and body share one text column
-in both placements.
+A request shares the reading column with the conversation's waiting
+messages and composer. Its evidence scrolls independently of its title
+and answers. Team and Workbench cards can also stand in their own stream.
 
-A request comes up by itself, so its answers take no press of the pointer
-until they have stood where they are for a moment (`useAnswerPress`);
-`focusKey` names the request. A screen has nothing to remember.
-
-The overlay leaves the conversation readable: its scrim tints without a
-blur and takes no pointer, only the surface does, and its layer sits under
-the menus so the Inbox and other popovers open above a waiting request.
-
-`placement="docked"` is the same question as a card in the chat stream:
-no scrim, no blur, no portal, not a dialog. The conversation scrolls the
-whole request while the composer remains available below it. One filled
-button identifies the primary action. A reviewed result leads with the
-inspection action. Each visible choice retains its keyboard binding.
+An answer takes a pointer after the request has stood for a moment.
+`focusKey` names the request for both pointer and keyboard handling.
 
 `emphasis="even"` is for a grant of access, where no answer is the
 default: every answer is drawn alike, so a bright "Allow" never outweighs
 "Don't allow" (blind test K13).
+
+### `BAR_GIVES`
+
+`packages/ui/src/design/patterns/BarPlaces.tsx`
+
+What a bar too narrow for everything gives up, in this order, one after the other.
+
+### `BarPart`
+
+`packages/ui/src/design/patterns/BarPlaces.tsx`
+
+Draws its children in one place of the bar.
+
+### `BarAct`
+
+`packages/ui/src/design/patterns/BarPlaces.tsx`
+
+What a page can do, in the bar. `movable`: the page has a place of its own
+for it when the bar has none. One with a natural place there (a run's Stop at
+the end of its Flow) goes before the views do; one the page has only its
+first row for goes `last`.
+
+### `Act`
+
+`packages/ui/src/design/patterns/BarPlaces.tsx`
+
+The act by itself, for a page that puts more than one part in the same place: drawn in one `BarPart` they stand in
+the order they are written, while parts of their own stand in the order they came.
+
+### `BarMark`
+
+`packages/ui/src/design/patterns/BarPlaces.tsx`
+
+The mark of an act that is out of sight in the page. The name gives way to it.
+
+### `BarViews`
+
+`packages/ui/src/design/patterns/BarPlaces.tsx`
+
+A page's views, after its name. A bar too narrow for all of them says the
+one that is on, and its arrow opens the others. A press on the view that is
+on goes there again: a page may show something inside it (a Team's Findings).
+
+### `ViewRow`
+
+`packages/ui/src/design/patterns/BarPlaces.tsx`
+
+One low row over a page, for what the bar has no place for: what stands beside the view, then its menu. The words of
+both stand on the page's edges.
 
 ### `BoardCard`
 
@@ -1545,17 +1587,34 @@ A named action and the key that invokes it.
 
 A recorded recommendation and the person's next decision, above the shared composer.
 
-### `ComparisonNotice`
-
-`packages/ui/src/design/patterns/ComparisonNotice.tsx`
-
-A comparison’s quiet result shelf, composed from Alert. Its fixed grid track keeps the tiles still; long recorded text scrolls whole while actions remain visible.
-
 ### `ComparisonSummary`
 
 `packages/ui/src/design/patterns/ComparisonSummary.tsx`
 
 The reading page in the same Side by side body, once the person has merged.
+
+### `ComposerStrip`
+
+`packages/ui/src/design/patterns/ComposerStrip.tsx`
+
+One of the things that stand over the message box: the goal, a note, what
+waits, what runs, whose turn it is. They all have one shell — the box's
+width, one corner, one hairline, the page's own ground — so several of them
+read as one stack with the box (docs/decisions.md, "What stands over the box
+has one shell").
+
+What one line can say is one 36px line: what it is first, in full, then the
+rest, cut where the line ends and whole on hover. A sentence that has to be
+read is never cut: `whole` lets the shell grow, and its corner stays.
+
+Several of a kind rest as how many there are and the first one; a press
+anywhere on the line opens them all under it (`fold`, `rows`).
+
+### `StripRows`
+
+`packages/ui/src/design/patterns/ComposerStrip.tsx`
+
+What an open strip holds, one row each.
 
 ### `ComposerTrack`
 
@@ -1625,6 +1684,33 @@ The shared composer and approval dock. `ConversationShell` can put it in
 flow below the transcript. `lead` gives Jump to latest its own space at the
 top of the dock, clear of the reply.
 
+### `TurnDivider`
+
+`packages/ui/src/design/patterns/ConversationShell.tsx`
+
+The rule between two turns, on the reading column.
+
+### `TurnFrame`
+
+`packages/ui/src/design/patterns/ConversationShell.tsx`
+
+One turn in a transcript's stack. `resting` is its height while it is far out
+of sight: it keeps its place and is not laid out. `spoken` is what a screen
+reader hears of it meanwhile. See
+`lib/use-conversation-history.ts` for when a turn rests.
+
+### `TurnBlock`
+
+`packages/ui/src/design/patterns/ConversationShell.tsx`
+
+Turns that stand together: no box of its own while one of them is in sight, and a single one once `resting`.
+
+### `TurnsWaiting`
+
+`packages/ui/src/design/patterns/ConversationShell.tsx`
+
+The room of turns that are not drawn yet.
+
 ### `TranscriptAssistantMessage`
 
 `packages/ui/src/design/patterns/ConversationShell.tsx`
@@ -1661,7 +1747,7 @@ takes their shape instead: `action` is `primary` or `secondary`, drawn as
 
 `packages/ui/src/design/patterns/CustomizeTabs.tsx`
 
-One section vocabulary for the shared capability destination.
+One section vocabulary for the shared capability destination, among the bar's views.
 
 ### `DashboardBands`
 
@@ -1752,7 +1838,7 @@ Secondary choices can move to the next line together.
 
 `packages/ui/src/design/patterns/DecisionCard.tsx`
 
-Shared reading order for inline decisions and the pane-local approval dialog.
+Shared reading order for decisions.
 
 ### `DecisionCard`
 
@@ -2446,7 +2532,9 @@ Page scroll owners end above the measured floating result stack.
 
 `packages/ui/src/design/patterns/MainDestination.tsx`
 
-Each visited page owns one scroll element for the current project.
+Each visited page owns one scroll element for the current project. It keeps
+its scrollbar's strip whether or not it scrolls, so a page and its name in
+the bar stand still; `Page` takes the strip out of its own end gutter.
 
 ### `issueSummary`
 
@@ -2611,8 +2699,7 @@ besides send — as one tinted strip rather than loose sentences on the
 page's own ground. It styles its direct children, so any line can ride in
 it, and two or more join: no gap, only the outer corners round.
 
-`plain` draws no strip, for lines that read on from a transcript. `floating`
-puts them on one card as wide as their words, for a composer over tiles.
+`plain` draws no strip, for lines that read on from a transcript.
 
 ### `NoticeStrip`
 
@@ -2687,13 +2774,19 @@ A result that takes a moment: one toast that says it is under way and then
 turns into how it ended, rather than a spinner somewhere and a second toast
 later. The promise's own value can name the ending.
 
+### `PageMeasure`
+
+`packages/ui/src/design/patterns/Page.tsx`
+
+The measure of the page around a part, for the bar that heads it (`PageName`).
+
 ### `Page`
 
 `packages/ui/src/design/patterns/Page.tsx`
 
 A page's column — the one way a page sets its width and its margins.
-The content column anchors a standalone page's title at every measure;
-the title and its chooser or verb scroll together under the fixed bar.
+It tells the bar over it which measure it took, so the page's name stands
+over the page's first words at every measure (`PageName`).
 
 A screen says what kind of page it is and passes its blocks; it does not
 write a max-width, a padding or an outer margin of its own. `reading` is the
@@ -2706,13 +2799,10 @@ its page blocks: the canvas keeps its frame inset while those blocks use the
 chosen centred page measure. A dense canvas with topInset="page" replaces
 its smaller top inset with the page's top content inset while keeping the
 same full-width canvas frame.
-Reading and wide pages keep the reading inset (`--hd-page-gutter`) on all
-four edges — except above a page that opens with its title. That page
-starts at the body's top, and its title row is one bar tall, so the title
-stands in the same band as the sidebar's brand row and reads on the
-wordmark's line (docs/decisions.md, "A page title stands on the
-wordmark's line"). A surface that brings its own geometry — a terminal, a diff,
-a graph — bleeds instead of taking a page.
+Reading and wide pages keep the reading inset (`--hd-page-gutter`) at their
+sides and foot, and start 16px under the bar that names them (`--page-top`):
+no page draws a head of its own. A surface that brings its own geometry — a
+terminal, a diff, a graph — bleeds instead of taking a page.
 
 Blocks inside sit one stack gap (`--hd-page-stack`) apart; a `Section` brings
 its own larger step. A Team's Findings drew its
@@ -2783,25 +2873,30 @@ Every page choice under it opens an in-page menu unless the choice names its own
 
 `packages/ui/src/design/patterns/PageOptions.tsx`
 
-Current choices, search and read actions in the first body block. A title
-uses the page role on the content edge, with the primary choice and the
-page's act on the right. Search and secondary choices follow at the page
-stack gap; long titles and menu choices wrap within the page.
+What a page is called, what narrows it and what can be done on it.
 
-The act is the page's one filled button and it stands last, on the content's
-right edge, so it is in the same place on every page: a page is read from
-its name to what can be done with it. A row under a title or beside a field
-is 32px tall and so is the act; a bare tool row is 28px, like the tabs and
-the View beside it.
+With a `title` it is the page's head, and the head is the window's bar
+(`BarPlaces`): the name over the page's first words, then search, the
+choices and, last, the page's act, so the act is in the same place on every
+page. Nothing of it is drawn in the page. A bar too narrow for all of it
+gives search and the choices to the page's first row, and last the act.
 
-### `PageTitle`
+A page whose column is centred (Settings, one Agent) names itself in the
+page: its name in the bar stood alone over the middle of the window, higher
+than the sidebar's wordmark and smaller. There it stands on the wordmark's
+line in the wordmark's size, with what can be done at its end. In a narrow
+window it is in the bar like every other.
+
+Without a title it is a row of a page's own controls. The act is the page's
+one filled button and it stands last, on the content's right edge. A row
+beside a field is 32px tall and so is the act; a bare tool row is 28px, like
+everything in the bar.
+
+### `PageName`
 
 `packages/ui/src/design/patterns/PageOptions.tsx`
 
-A page's name as its h1 and what the page can do at its end, on one line as
-tall as the bar, so the title stands on the sidebar wordmark's line.
-`PageOptions` heads a page with it; a pane heads its tabs with it
-(`PaneTabsRow title`).
+A page's name, the page's h1, in the bar. `Page` says how wide the page is, so the name stands over its words.
 
 ### `PageRecordViews`
 
@@ -2822,20 +2917,8 @@ Row actions and portalled menus never activate the record; the title is its keyb
 
 `data-slot`/`data-inset` are for a test or a screen's own CSS to read, the
  same convention the rest of `design/patterns` stamps. A prose `page`
- keeps the full reading inset above and below its content; `Page` may set
- `--page-top` to start a page that opens with its title at the top.
-
-### `PaneTabsRow`
-
-`packages/ui/src/design/patterns/PaneColumn.tsx`
-
-Tabs under a pane's top bar keep the reading gutter and a small vertical
-step. Tabs yield and scroll; their current view and action stay beside them.
-
-With a `title` the pane gives its h1 the full measure. Tabs and actions
-share the next row when they fit and wrap independently when they don't.
-The head declares the page inset: its h1 stands on the pane's gutter while
-the cards under it keep their own inner column.
+ keeps the full reading inset above and below its content; `Page` sets
+ `--page-top`, so a page starts 16px under the bar that names it.
 
 ### `useComposerHeightVar`
 
@@ -2904,6 +2987,19 @@ What a menu must stay inside: the scrolling body of the dialog its trigger sits 
 from a dialog's form used to take the whole window as its room, so it opened over the dialog's footer — Start
 covered — and ran off the dialog's foot with its own last rows cut (UX round 12-15, a New Team seat). Inside the
 body it takes the side with room and, short of it, scrolls under `--available-height`, never over the footer.
+
+### `PopoverColumns`
+
+`packages/ui/src/design/patterns/Popover.tsx`
+
+Lists that answer one question together, side by side in a `columns` panel: who sits, on which model, how hard it
+thinks. Each scrolls on its own, so a long list never carries the others out of sight.
+
+### `PopoverColumnsFoot`
+
+`packages/ui/src/design/patterns/Popover.tsx`
+
+One control under the lists, headed and inset as each of them is, so the panel reads down one edge.
 
 ### `PopoverSurface`
 
@@ -3181,6 +3277,15 @@ Use `body` for blocks below the divider that share the row's text inset.
 `density="compact"` is a card row at panel-row height with a 16px face, no
 divider, one trailing value and one action.
 
+### `CheckRow`
+
+`packages/ui/src/design/patterns/Settings.tsx`
+
+A row whose one control is a tick, ticked from anywhere on it: a name that
+did nothing sent people hunting for the small box at the row's far end. The
+box stays the keyboard's target and the row's name for it; the rest of the
+line is only a wider place to press.
+
 ### `RowButton`
 
 `packages/ui/src/design/patterns/Settings.tsx`
@@ -3406,11 +3511,37 @@ A quiet conversation or room state ends on the inset rail and folds to a dot for
 
 The sign-in boundary's own navigation ground.
 
+### `SplitHead`
+
+`packages/ui/src/design/patterns/Split.tsx`
+
+The head of one chat: which one it is, who, how it stands, and what can be done to it.
+
+### `SplitWho`
+
+`packages/ui/src/design/patterns/Split.tsx`
+
+Who a chat is with, on one line: the model gives way whole before the name loses a letter.
+
+### `SplitNames`
+
+`packages/ui/src/design/patterns/Split.tsx`
+
+The names as the head, where only one chat fits: no second row says the name
+of the one on show again. More names than fit scroll in their one line, and
+the one on show is always in sight; what that chat says and its controls stay.
+
+### `SplitBody`
+
+`packages/ui/src/design/patterns/Split.tsx`
+
+What is under a chat's head. `clears` keeps its last words above the box that several share.
+
 ### `TeamsBoardToolbar`
 
 `packages/ui/src/design/patterns/TeamsBoard.tsx`
 
-The Teams page's body controls: creation, project scope and search.
+The Teams page's head: creation, project scope and search.
 
 ### `TeamsBoard`
 
@@ -3613,8 +3744,8 @@ list only goes down, except when the audit learns to see something it was blind 
 | `rawColour` | 0 | Will not follow a palette or theme change. |
 | `arbitraryUtility` | 0 | Will not follow a foundation, a type scale or a density change — and the CSS rules cannot see them. |
 | `retiredComponent` | 4 | The app frame retires these components: the shell draws the top bar, the panel frame and the page, and a screen that still renders one is a page outside the frame. |
-| `pageMeasureInScreen` | 16 | A screen that names the column or page width or its gutter decides its own page, which is how four left edges came to sit on one Findings page. |
-| `screenLayout` | 1853 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
+| `pageMeasureInScreen` | 11 | A screen that names the column or page width or its gutter decides its own page, which is how four left edges came to sit on one Findings page. |
+| `screenLayout` | 1788 | Layout belongs to the frame, the page template and the blocks; a screen that positions its own content is assembling a page the system cannot reach. |
 
 ## Screens against the standard
 

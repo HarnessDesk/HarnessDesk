@@ -213,7 +213,8 @@ test("evidence a restored Seat produced carries that Seat's own label, not just 
     },
   }])
   const refs = await plane.factIdsOfGoal('g1', project)
-  assert.deepEqual(refs, [{ id: 'fact-restored', seat: 'restored-seat', seatLabel: 'Claude · Opus' }])
+  // No turn of it was kept, so its model is said as what it was seated on.
+  assert.deepEqual(refs, [{ id: 'fact-restored', seat: 'restored-seat', seatLabel: 'Claude · seated on Opus' }])
 })
 
 test("through the host: a room's evidence is read from its project's store, with the checks the project names", async (t) => {

@@ -40,7 +40,7 @@ for (const theme of ['light', 'dark'] as const) {
   test(`Agents retained dialogs close and primary footer actions stay rightmost in ${theme}`, async ({ page }) => {
     await openFrame(page, 'frame-wall=agents', theme)
     const agents = page.locator('[data-page-destination="agents"]:visible')
-    await agents.getByRole('button', { name: 'New Agent…', exact: true }).click()
+    await page.locator('[data-slot="top-bar"]:visible').getByRole('button', { name: 'New Agent…', exact: true }).click()
     let dialog = page.getByRole('dialog', { name: 'New Agent', exact: true })
     await primaryRightmost(dialog, 'Copy and open')
     await dialog.getByRole('radio', { name: /^A blank Agent/ }).click()

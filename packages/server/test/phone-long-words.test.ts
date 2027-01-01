@@ -91,11 +91,16 @@ test('a random string stays hidden, whatever letters it is made of and whatever 
     'groups of letters': () => groups(9, 5, lower), 'groups of digits': () => groups(8, 6, digits), 'groups of both': () => groups(8, 5, upper + digits),
     'words and then a token': () => `checkout-service-production-${of(24, lower + upper + digits)}`,
   }
-  // By chance one in many thousands of the all-letter kinds could read as words: the bound is on the whole, never on one draw.
+  // By chance one in many thousands could read as words, or as a path where it has signs of one: the bound is on the
+  // whole, never on one draw, and no draw is shown whole. Measured for the kind with such signs: one in 5,800 in part.
   for (const [kind, make] of Object.entries(kinds)) {
     let shown = 0
-    for (let at = 0; at < 2_000; at++) if (scrubText(make()).replace(/[^A-Za-z0-9]/g, '').length > 24) shown++
-    assert.ok(shown <= 1, `${kind}: ${shown} of 2,000`)
+    for (let at = 0; at < 2_000; at++) {
+      const text = make(), read = scrubText(text)
+      assert.notEqual(read, text, kind)
+      if (read.replace(/[^A-Za-z0-9]/g, '').length > 24) shown++
+    }
+    assert.ok(shown <= (kind === 'a cloud secret' ? 5 : 1), `${kind}: ${shown} of 2,000`)
   }
   for (const text of ['12ab'.repeat(10), 'notHex7'.repeat(7), 'AaBbCcDd'.repeat(8), 'checkout-service-token-is-x7k9m2p4q8w3z6v1b5n0', 'zurueckschicken-qwxz-jvkq-zxqj-wvkx-qjzx-kvwq']) all(text, '…')
 })

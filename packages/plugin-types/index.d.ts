@@ -1,5 +1,5 @@
 /**
- * The HarnessDesk plugin API, version 1.13.0: what `ctx` offers (`HarnessContext`),
+ * The HarnessDesk plugin API, version 1.14.0: what `ctx` offers (`HarnessContext`),
  * the plugin definition (`HarnessPluginModule`, `HarnessPlugin`) and `harnessdesk.plugin.json`
  * (`PluginManifestFile`).
  *
@@ -12,7 +12,7 @@
 declare const brand: unique symbol
 
 /** The plugin API version these declarations describe; `engines.harnessdesk` in a manifest names a range of it. */
-export type PluginApiVersion = '1.13.0'
+export type PluginApiVersion = '1.14.0'
 
 export type AndroidAction = { center: PixelPoint; durationMs: number; endDistance: number; frameId?: string; kind: "pinch"; startDistance: number } | { durationMs: number; frameId?: string; from: PixelPoint; kind: "swipe"; to: PixelPoint } | { durationMs: number; frameId?: string; kind: "longPress"; x: number; y: number } | { frameId?: string; kind: "drag"; path: readonly TimedPoint[] } | { kind: "rotateDevice"; orientation: IosOrientation }
 
@@ -201,7 +201,7 @@ export interface EmulateResult {
   readonly width: number
 }
 
-export type Evidence = { readonly added: number; readonly dirty?: boolean; readonly files: number; readonly from: string; readonly kind: "diff"; readonly removed: number; readonly to: string } | { readonly advisory?: true; readonly at: string; readonly counted?: boolean; readonly digest?: string; readonly dirty: boolean; readonly exit: null | number; readonly kind: "check"; readonly name: string; readonly run: string; readonly tail: string; readonly timedOut: boolean } | { readonly against?: readonly string[]; readonly at: string; readonly by: string; readonly kind: "review"; readonly reviewTarget?: ReviewTargetBinding; readonly verdict: string } | { readonly at: string; readonly checks: readonly CheckRun[]; readonly kind: "ci" } | { readonly at: string; readonly id: string; readonly kind: "finding"; readonly state: "open" | "repaired" | "withdrawn" } | { readonly exact: boolean; readonly kind: "spend"; readonly turns: number; readonly usd: number } | { readonly head: string; readonly kind: "pr"; readonly number: number; readonly state: "closed" | "merged" | "open"; readonly url: null | string }
+export type Evidence = { readonly added: number; readonly commits?: readonly string[]; readonly dirty?: boolean; readonly files: number; readonly from: string; readonly kind: "diff"; readonly removed: number; readonly to: string } | { readonly advisory?: true; readonly at: string; readonly counted?: boolean; readonly digest?: string; readonly dirty: boolean; readonly exit: null | number; readonly kind: "check"; readonly name: string; readonly run: string; readonly tail: string; readonly timedOut: boolean } | { readonly against?: readonly string[]; readonly at: string; readonly by: string; readonly kind: "review"; readonly reviewTarget?: ReviewTargetBinding; readonly verdict: string } | { readonly at: string; readonly checks: readonly CheckRun[]; readonly kind: "ci" } | { readonly at: string; readonly id: string; readonly kind: "finding"; readonly state: "open" | "repaired" | "withdrawn" } | { readonly exact: boolean; readonly kind: "spend"; readonly turns: number; readonly usd: number } | { readonly head: string; readonly kind: "pr"; readonly number: number; readonly state: "closed" | "merged" | "open"; readonly url: null | string }
 
 export interface EvidenceCheckout {
   readonly branch: null | string
@@ -1108,6 +1108,7 @@ export interface SavedPicture {
 
 export interface ScopeQuery {
   readonly enterCheckout?: boolean
+  readonly noPlace?: string
   readonly runtime?: RuntimeId
   readonly sessionId?: SessionId
   readonly turnId?: TurnId

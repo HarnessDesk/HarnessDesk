@@ -73,7 +73,7 @@ export const changedFileSaid = ({ path, kind }: FileChange): string =>
   kind.type === 'update' && kind.movePath ? `${path} → ${kind.movePath}` : path
 
 /** Agent words on the card: invisible characters made visible, then the card's sanitizer. */
-const clean = (entry: string): string => sanitizeText(escapeControls(entry, { keepLayout: false }))
+const clean = (entry: string): string => sanitizeText(escapeControls(entry, { keepLayout: false, spaces: true }))
 
 /**
  * A network entry an agent sent. One that is an address, or may carry a user, is read as every other address is; where

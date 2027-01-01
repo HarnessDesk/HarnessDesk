@@ -1,4 +1,6 @@
 import { expect, test, vi } from 'vitest'
+import { runtimeId, sessionKey, type Session, type SessionKey } from '@harnessdesk/protocol'
+import { readDestination } from './destinations'
 import { AppStore } from './store'
 import { panes } from './layout'
 import '../panels/builtins'
@@ -101,6 +103,47 @@ test('Changes review captures remembered work without changing its layout or doc
   expect(store.getSnapshot().layout).toBe(before.main)
 })
 
+test('Changes review in a Team is of the member asked for, or the one whose page is open', () => {
+  const store = new AppStore('ws://localhost:0/')
+  const writer = sessionKey(runtimeId('codex'), 'writer'), reviewer = sessionKey(runtimeId('codex'), 'reviewer')
+  const at = (key: SessionKey, cwd: string) => [key, { id: key, runtime: 'codex', cwd, turns: [] } as unknown as Session] as const
+  Object.assign(store.getSnapshot(), { workspace: { path: '/synthetic/project', name: 'project' },
+    sessions: new Map([at(writer, '/synthetic/writer'), at(reviewer, '/synthetic/reviewer')]) })
+  store.openTeamRoom('team-demo')
+  store.openReview()
+  expect(store.getSnapshot().workbench.navigation.current).toMatchObject({ root: '/synthetic/project' })
+  expect(store.getSnapshot().workbench.navigation.current).not.toHaveProperty('member')
+  store.returnToWork()
+  store.openReview(reviewer)
+  expect(store.getSnapshot().workbench.navigation.current).toMatchObject({ root: '/synthetic/reviewer', member: reviewer, returnTo: { kind: 'room' } })
+  store.returnToWork()
+  store.openTeamMemberChat('team-demo', writer)
+  store.openReview()
+  const review = store.getSnapshot().workbench.navigation.current
+  expect(review).toMatchObject({ root: '/synthetic/writer', member: writer })
+  // Kept with the layout, so a reload shows the same member.
+  expect(readDestination(JSON.parse(JSON.stringify(review)))).toEqual(review)
+})
+
+test('Changes review opens on a commit picked in History, of the folder it was picked in', () => {
+  const store = new AppStore('ws://localhost:0/')
+  const sha = 'a'.repeat(40), writer = sessionKey(runtimeId('codex'), 'writer')
+  Object.assign(store.getSnapshot(), { workspace: { path: '/synthetic/project', name: 'project' },
+    sessions: new Map([[writer, { id: writer, runtime: 'codex', cwd: '/synthetic/writer', turns: [] } as unknown as Session]]) })
+  store.openReview(null, false, { root: '/synthetic/other', sha })
+  const review = store.getSnapshot().workbench.navigation.current
+  expect(review).toMatchObject({ kind: 'changes-review', root: '/synthetic/other', commit: sha })
+  expect(readDestination(JSON.parse(JSON.stringify(review)))).toEqual(review)
+  expect(readDestination({ ...review, commit: '--output=x' })).not.toHaveProperty('commit')
+  store.returnToWork()
+  store.openTeamRoom('team-demo')
+  // The member's own folder: its agent can be asked about the commit. Another folder's is the project's.
+  store.openReview(writer, false, { root: '/synthetic/writer', sha })
+  expect(store.getSnapshot().workbench.navigation.current).toMatchObject({ root: '/synthetic/writer', member: writer, commit: sha })
+  store.returnToWork()
+  store.openReview(writer, false, { root: '/synthetic/other', sha })
+  expect(store.getSnapshot().workbench.navigation.current).not.toHaveProperty('member')
+})
 
 test('review freezes its root and originating work, then returns without closing it', () => {
   const store = new AppStore('ws://localhost:0/')

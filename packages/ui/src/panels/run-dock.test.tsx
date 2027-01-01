@@ -10,7 +10,7 @@ import { runDockStore } from '../preview/frames-run-dock'
 import { PaneProvider, StoreProvider } from '../state/context'
 import { views } from './views'
 import { RunDockProvider, RunDetailsView, useRunDock } from './run-dock'
-import { TopBarProvider, WorkViewControlsOutlet, TopBarOutlet } from './top-bar'
+import { BarPlacesScope, TopBarProvider, WorkViewControlsOutlet, TopBarOutlet } from './top-bar'
 import { RECORD_REASON } from '../lib/team-record'
 import './builtins'
 
@@ -75,7 +75,7 @@ it('selecting Timeline or Flow changes main only, while selecting a row explicit
   }
   const choose = (label: string) => {
     const current = container.querySelector('[data-slot="run-workspace"]')?.getAttribute('data-view') === 'flow' ? 'Flow' : 'Timeline'
-    act(() => container.querySelector<HTMLButtonElement>(`[data-slot="page-options"] button[aria-label="${current}"]`)!.click())
+    act(() => container.querySelector<HTMLButtonElement>(`[data-slot="work-view-row"] button[aria-label="${current}"]`)!.click())
     act(() => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(one => one.textContent === label)!.click())
   }
   try {
@@ -195,7 +195,7 @@ it.each([
       <RunWorkspace model={runTimeline(fixture)} number={1} selectedRow={null} onSelect={()=>{}} onStop={onStop}
         stopRefusal={_kind==='record'?RECORD_REASON:undefined} inspector={{input:{...fixture,execution:{...fixture.execution,state}},seats:[]}} />
     </TopBarProvider></StoreProvider>))
-    const stop=container.querySelector<HTMLButtonElement>('[data-slot="page-options"] > button')!
+    const stop=container.querySelector<HTMLButtonElement>('[data-bar-act] > button')!
     expect(stop.textContent).toBe('Stop run…')
     expect(stop.disabled).toBe(true)
     expect(stop.title).toBe(reason)
@@ -215,6 +215,37 @@ it('a Run that settled on its own has no Stop verb at all', () => {
   } finally {act(()=>root.unmount());container.remove()}
 })
 
+it('in a narrow bar Stop stands at the Flow, and its mark is in the bar while that place is scrolled away', () => {
+  const store=runDockStore(),fixture=runFixture(),onStop=vi.fn()
+  const seen: ((seen: boolean) => void)[] = []
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback: (entries: { intersectionRatio: number }[]) => void) { seen.push(whole => callback([{ intersectionRatio: whole ? 1 : 0.4 }])) }
+    observe() {} disconnect() {}
+  })
+  const wide: Record<string, number> = { 'data-topbar-title': 180, 'data-bar-act': 90 }
+  const bounds = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return new DOMRect(0, 0, this.dataset.slot === 'top-bar' ? 240 : Object.entries(wide).find(([name]) => this.hasAttribute(name) && !this.hidden)?.[1] ?? 0, 28)
+  })
+  const container=document.createElement('div'),root=createRoot(container)
+  try {
+    act(()=>root.render(<StoreProvider store={store}><TopBarProvider><BarPlacesScope owner="">
+      <WorkViewControlsOutlet owner="" /><TopBarOutlet owner="" fallback={{place:'Recorded Run',more:()=>null}} />
+      <RunWorkspace unified flow={<div>Recorded Flow</div>} model={runTimeline(fixture)} number={1} selectedRow={null} onSelect={()=>{}} onStop={onStop} inspector={{input:fixture,seats:[]}} />
+    </BarPlacesScope></TopBarProvider></StoreProvider>))
+    const bar = container.querySelector('[data-topbar="acts"]')!
+    const inPage = container.querySelector<HTMLButtonElement>('[data-slot="run-flow-section"] [data-act-in-page] button')!
+    expect(inPage.textContent).toBe('Stop run…')
+    expect(bar.querySelector('button')).toBeNull()
+    act(()=>seen.at(-1)!(false))
+    const mark = bar.querySelector<HTMLButtonElement>('[data-bar-mark] button')!
+    expect(mark.getAttribute('aria-label')).toBe('Stop run…')
+    act(()=>mark.click())
+    expect(onStop).toHaveBeenCalledOnce()
+    act(()=>seen.at(-1)!(true))
+    expect(bar.querySelector('button')).toBeNull()
+  } finally {act(()=>root.unmount());container.remove();bounds.mockRestore();vi.unstubAllGlobals()}
+})
+
 it('the permanent Stop verb calls the parent’s existing consent opener', () => {
   const store=runDockStore(),fixture=runFixture(),onStop=vi.fn()
   const container=document.createElement('div'),root=createRoot(container)
@@ -223,7 +254,7 @@ it('the permanent Stop verb calls the parent’s existing consent opener', () =>
       <WorkViewControlsOutlet owner="" /><TopBarOutlet owner="" fallback={{place:'Recorded Run',more:()=>null}} />
       <RunWorkspace model={runTimeline(fixture)} number={1} selectedRow={null} onSelect={()=>{}} onStop={onStop} inspector={{input:fixture,seats:[]}} />
     </TopBarProvider></StoreProvider>))
-    act(()=>container.querySelector<HTMLButtonElement>('[data-slot="page-options"] > button')!.click())
+    act(()=>container.querySelector<HTMLButtonElement>('[data-bar-act] > button')!.click())
     expect(onStop).toHaveBeenCalledOnce()
   } finally {act(()=>root.unmount());container.remove()}
 })

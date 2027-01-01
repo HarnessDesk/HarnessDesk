@@ -1,4 +1,4 @@
-import { forwardRef, isValidElement, useEffect, useImperativeHandle, useLayoutEffect, useId, useRef, useState, type HTMLAttributes, type ReactNode, type Ref, type RefObject } from 'react'
+import { forwardRef, isValidElement, useEffect, useImperativeHandle, useLayoutEffect, useId, useRef, useState, type HTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react'
 
 import { escapeSurface, onDismissOverlays, type DismissDetail } from '../../lib/overlays'
 import {
@@ -178,9 +178,10 @@ export const Popover = ({
   tightTrigger?: boolean
   /**
    * Every menu sizes to its content within the foundation's shared minimum
-   * and maximum. `wide` gives nested choices the wide menu presentation.
+   * and maximum. `wide` gives nested choices the wide menu presentation, and
+   * `columns` is the room for a few lists read side by side.
    */
-  panelWidth?: 'content' | 'wide' | 'fixed' | 'trigger'
+  panelWidth?: 'content' | 'wide' | 'fixed' | 'trigger' | 'columns'
   icons?: MenuIcons
   onOpenChange?: (open: boolean) => void
   /** Colours the trigger by risk, for controls where neutral would mislead. */
@@ -416,6 +417,39 @@ export const PopoverGroupLabel = ({
     {children}
   </div>
 )
+
+/**
+ * Lists that answer one question together, side by side in a `columns` panel: who sits, on which model, how hard it
+ * thinks. Each scrolls on its own, so a long list never carries the others out of sight.
+ */
+export const PopoverColumns = ({ children }: { readonly children: ReactNode }) => {
+  // Tab steps from one list to the next, as it does from one control to the next, landing on what is picked there. A
+  // menu reads Tab as leaving it, so the step is taken before the menu hears of the key; off either end of the lists
+  // the menu answers as it always does.
+  const step = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    if (event.key !== 'Tab') return
+    const lists = [...event.currentTarget.children].filter(list => list.querySelector(COLUMN_ROW))
+    const at = lists.findIndex(list => list.contains(event.target as Node))
+    const next = at < 0 ? undefined : lists[at + (event.shiftKey ? -1 : 1)]
+    if (!next) return
+    event.preventDefault()
+    event.stopPropagation()
+    ;(next.querySelector<HTMLElement>(`${COLUMN_ROW}[aria-checked="true"]`) ?? next.querySelector<HTMLElement>(COLUMN_ROW))!.focus()
+  }
+  return <div className={styles.columns} onKeyDownCapture={step}>{children}</div>
+}
+
+const COLUMN_ROW = '[role^="menuitem"]:not([disabled]):not([aria-disabled="true"])'
+
+export const PopoverColumn = ({ children }: { readonly children: ReactNode }) =>
+  <div className={styles.column}>{children}</div>
+
+/** One control under the lists, headed and inset as each of them is, so the panel reads down one edge. */
+export const PopoverColumnsFoot = ({ label, children }: { readonly label: string; readonly children: ReactNode }) =>
+  <div className={styles.columnsFoot}>
+    <PopoverGroupLabel>{label}</PopoverGroupLabel>
+    <div className={styles.columnsFootControl}>{children}</div>
+  </div>
 
 /** The floating plate shared by anchored menus and inline trigger pickers. */
 export const PopoverSurface = forwardRef<

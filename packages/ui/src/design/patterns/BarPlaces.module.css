@@ -1,0 +1,14 @@
+.act, .views, .view { display: flex; align-items: center; flex: none; gap: var(--hd-space-2); white-space: nowrap; }
+.act[hidden], .views[hidden] { display: none; }
+/* The view that is on is the one that is read: the others step back. */
+.views [role='tab'] { font-weight: var(--hd-weight-medium); }
+
+/* A quiet button's words, not its box, stand on the page's edges. */
+.row { --row-ink: calc(-1 * (var(--hd-space-2-5) + var(--hd-border-width))); display: flex; align-items: center; flex: none; gap: var(--hd-space-2); height: var(--hd-btn-h-sm); margin-top: var(--hd-space-3); padding-inline: var(--hd-page-gutter); }
+.beside, .end { display: flex; align-items: center; gap: var(--hd-space-2); min-width: 0; }
+.beside { margin-inline-start: var(--row-ink); }
+/* One that shows its box stands on the edge with it: the view that is on, and an act. */
+.beside:has(> [aria-pressed='true']:first-child) { margin-inline-start: 0; }
+.beside:empty, .end:empty { display: none; }
+.end { flex: none; margin-inline: auto var(--row-ink); }
+.end:has(> [data-variant]:last-child:not([data-variant='ghost'])) { margin-inline-end: 0; }

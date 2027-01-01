@@ -1,6 +1,6 @@
 import { resolve, sep } from 'node:path'
 
-import { isBusy, type HostParams, type HostResult } from '@harnessdesk/protocol'
+import { isBusy, type HostParams, type HostResult, type RuntimeId, type SessionId } from '@harnessdesk/protocol'
 
 import type { EffectStarted } from '../dispatch-admission.js'
 import { inventory, WorktreeInventoryChanged } from '../git-worktree.js'
@@ -9,7 +9,7 @@ import { canonicalPath } from '../path-identity.js'
 import { shownAt } from '../worktree-contents.js'
 import { worktreeEntryOf } from '../worktree-entry.js'
 import { makeForStart } from '../failed-starts.js'
-import { noteMadeWorktree } from '../start-take-back.js'
+import { draftWorktreeState, dropDraftWorktree, noteMadeWorktree } from '../start-take-back.js'
 import { assertAbsolute, confineWorkspaceAction, workspaceActionPath } from '../workspace.js'
 import type { HostContext, MethodsUnder } from './context.js'
 import { takeAwayLate } from './sessions.js'
@@ -37,6 +37,49 @@ const openOrGone = async (ctx: HostContext, path: string): Promise<string | null
     if (gone === null) throw error
     return gone
   }
+}
+
+/**
+ * Held while a conversation in the worktree is working, as bringing it
+ * home is: a turn writing files there would race the merge's read of them.
+ * So is one working in the main checkout, where a clean merge writes. A
+ * conversation in another worktree nested under it is not in the way.
+ */
+export const mergeWorktreeBack = async (ctx: HostContext, params: HostParams<'worktree/mergeBack'>): Promise<HostResult<'worktree/mergeBack'>> => {
+  const gone = await openOrGone(ctx, params.path)
+  if (gone) throw new Error(`Nothing was committed or merged: the project is no longer at ${gone}. This chat’s files are still in ${params.path}.`)
+  const target = resolve(params.path)
+  const inside = (cwd: string, root: string): boolean => cwd === root || cwd.startsWith(root + sep)
+  const busy = ctx.registry.snapshot().filter(isBusy).map((session) => resolve(session.cwd))
+  if (busy.some((cwd) => inside(cwd, target))) {
+    throw new Error(`A conversation in ${params.path} is still working. Merge it back once its turn ends.`)
+  }
+  const main = await repositoryRoot(params.path)
+  if (main !== null) {
+    const home = resolve(main)
+    const others = (await ctx.worktrees.list(home)).filter((entry) => !entry.isMain).map((entry) => resolve(entry.path))
+    if (busy.some((cwd) => inside(cwd, home) && !others.some((other) => inside(cwd, other)))) {
+      throw new Error(`A conversation in ${home} is still working, and the merge writes there. Merge it back once its turn ends.`)
+    }
+  }
+  return ctx.worktrees.mergeBack(params.path, params.base, params.commit, params.seen)
+}
+
+/** What stands between a worktree's work and the branch it merges into, or that its folder or its project is gone. */
+export const readMergeState = async (ctx: HostContext, path: string): Promise<HostResult<'worktree/mergeState'>> => {
+  const nothing = { base: null, branch: null, tip: null, baseTip: null, ahead: 0, behind: 0, uncommitted: [], merging: false, mergeHead: null, conflicts: [] }
+  // Git answers from inside the folder, so its absence is said before anything is asked of Git.
+  if (await ctx.sessionWorktrees.folderGone(path)) return { ...nothing, folderGone: true }
+  const gone = await openOrGone(ctx, path)
+  if (gone) return { ...nothing, projectGone: gone }
+  return ctx.worktrees.mergeState(path)
+}
+
+/** A merge asked for with a message (`turn/queue`): held to the same repositories as a press, and to the chat's own worktree. */
+export const assertMayAskMerge = async (ctx: HostContext, params: { readonly runtime: RuntimeId; readonly sessionId: SessionId }, path: string): Promise<void> => {
+  await confineToOpenRepository(path, await ctx.workspaces.openRoots(path, 'repository'))
+  const cwd = ctx.registry.get(params.runtime, params.sessionId)?.session.cwd
+  if (cwd === undefined || resolve(cwd) !== resolve(path)) throw new Error('This conversation does not work in that worktree, so nothing will be merged when it is done.')
 }
 
 /**
@@ -68,6 +111,18 @@ export const worktreeMethods = {
   // judged, not in the wire's spelling resolved again.
   'worktree/create': (ctx, params) => makeForStart(ctx.state.directory, params.start, ctx.clientSignal, () => createSessionWorktree(ctx, params),
     tree => ({ place: { cwd: tree.path, whole: true } }), tree => takeAwayLate(ctx, { worktree: tree.path })),
+
+  // The worktree made for a draft that has no chat yet (`start-take-back.ts`).
+  'worktree/draftState': (ctx, params) => {
+    assertAbsolute(params.path)
+    return draftWorktreeState(ctx, params)
+  },
+
+  'worktree/draftDrop': (ctx, params) => {
+    assertAbsolute(params.path)
+    assertAbsolute(params.root)
+    return dropDraftWorktree(ctx, params)
+  },
 
   // The verbs that change a repository, and the read their dialogs make
   // first, are held to repositories opened here (the projects the desk
@@ -142,34 +197,27 @@ export const worktreeMethods = {
     return ctx.worktrees.bringHome(params.path, await ctx.sessionWorktrees.namesAt(target), assertUnused, { ...params, expect: params.expect || null })
   },
 
-  'worktree/mergeState': async (ctx, params) => {
-    const gone = await openOrGone(ctx, params.path)
-    if (gone) return { base: null, branch: null, tip: null, baseTip: null, ahead: 0, behind: 0, uncommitted: [], merging: false, mergeHead: null, conflicts: [], projectGone: gone }
-    return ctx.worktrees.mergeState(params.path)
+  'worktree/mergeState': (ctx, params) => readMergeState(ctx, params.path),
+
+  'worktree/mergeBack': mergeWorktreeBack,
+
+  'worktree/mergeAskAgain': async (ctx, params) => {
+    assertAbsolute(params.path)
+    await ctx.mergesWhenDone.askAgain(params, params.path, () => assertMayAskMerge(ctx, params, params.path))
+    return null
   },
 
-  // Held while a conversation in the worktree is working, as bringing it
-  // home is: a turn writing files there would race the merge's read of them.
-  // So is one working in the main checkout, where a clean merge writes. A
-  // conversation in another worktree nested under it is not in the way.
-  'worktree/mergeBack': async (ctx, params) => {
-    const gone = await openOrGone(ctx, params.path)
-    if (gone) throw new Error(`Nothing was committed or merged: the project is no longer at ${gone}. This chat’s files are still in ${params.path}.`)
-    const target = resolve(params.path)
-    const inside = (cwd: string, root: string): boolean => cwd === root || cwd.startsWith(root + sep)
-    const busy = ctx.registry.snapshot().filter(isBusy).map((session) => resolve(session.cwd))
-    if (busy.some((cwd) => inside(cwd, target))) {
-      throw new Error(`A conversation in ${params.path} is still working. Merge it back once its turn ends.`)
-    }
-    const main = await repositoryRoot(params.path)
-    if (main !== null) {
-      const home = resolve(main)
-      const others = (await ctx.worktrees.list(home)).filter((entry) => !entry.isMain).map((entry) => resolve(entry.path))
-      if (busy.some((cwd) => inside(cwd, home) && !others.some((other) => inside(cwd, other)))) {
-        throw new Error(`A conversation in ${home} is still working, and the merge writes there. Merge it back once its turn ends.`)
-      }
-    }
-    return ctx.worktrees.mergeBack(params.path, params.base, params.commit, params.seen)
+  // Neither of these reads or writes anything in the worktree, which can be gone by now.
+  'worktree/mergeCallOff': async (ctx, params) => {
+    assertAbsolute(params.path)
+    ctx.mergesWhenDone.callOff(params.runtime, params.sessionId)
+    return null
+  },
+
+  'worktree/mergeAnswered': async (ctx, params) => {
+    assertAbsolute(params.path)
+    await ctx.mergesWhenDone.answered(params.runtime, params.sessionId)
+    return null
   },
 
   // Branches a conversation's own worktree was cut on and no worktree has

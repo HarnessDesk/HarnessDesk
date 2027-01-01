@@ -722,6 +722,9 @@ const treeWith = (
     triggerGoal: vi.fn(async () => null),
     refreshWorkspaceGit: async () => {},
     loadTeamRuns: vi.fn(async () => {}),
+    loadBoardEvidence: vi.fn(async () => {}),
+    loadLanePreferences: vi.fn(async () => {}),
+    previewGoalWrap: vi.fn(() => new Promise<never>(() => {})),
     ...storeOverrides,
   } as unknown as AppStore
   act(() => {
@@ -1561,9 +1564,9 @@ it('keeps an open project menu when only the conversation’s original alias dis
   const remove = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Remove project…')!
   await act(async () => remove.click())
   const confirm = document.querySelector<HTMLElement>('[aria-label="Remove project"]')!
-  expect(confirm.textContent).toContain('1 session')
+  expect(confirm.textContent).toContain('1 conversation')
   await act(async () => [...confirm.querySelectorAll('button')].find(button => button.textContent === 'Remove')!.click())
-  expect(archiveSessions).toHaveBeenCalledExactlyOnceWith([missing], expect.any(Function))
+  expect(archiveSessions).toHaveBeenCalledExactlyOnceWith([missing], expect.any(Function), { forgetting: true })
   expect(forgetWorkspace).toHaveBeenCalledExactlyOnceWith(link)
   // The history still identifies this project after the recent workspace rolls off.
   view.update({ workspaces: [other] })
@@ -2415,6 +2418,20 @@ it('starts Rename with the shown name where an agent lists the chat by the messa
   expect(container.querySelector<HTMLInputElement>('[data-left-rename] input')!.value).toBe('Fix the footer')
 })
 
+it('shows a name the person gave however it begins, in the row and in Rename, and reads a host that says nothing of it as before', () => {
+  const runtime = { id: 'agent', name: 'Agent', capabilities: {}, presentation: { name: 'Agent' } } as unknown as RuntimeInfo
+  const preview = 'Release note for 2.14', title = 'Release note for 2.14 with every fix since the last one and the names of those who helped'
+  for (const [named, shown] of [[true, title], [undefined, preview]] as const) {
+    const row = { id: 'session-g', runtime: runtime.id, title, preview, ...(named ? { named } : {}), cwd: '/repo', status: { type: 'idle' }, createdAt: 1, updatedAt: 2, archived: false } as unknown as SessionSummary
+    const snapshot = { ...emptySnapshot(), status: 'open', activeRuntime: runtime.id, runtimes: [runtime], history: [row] } as AppSnapshot
+    const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, openSession: vi.fn(), renameSession: vi.fn() } as unknown as AppStore
+    act(() => { root.render(<StoreProvider key={shown} store={store}><SessionTree now={3} /></StoreProvider>) })
+    act(() => [...container.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')].find(button => button.getAttribute('aria-label') === `Actions for ${shown}`)!.click())
+    act(() => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('Rename'))!.click())
+    expect(container.querySelector<HTMLInputElement>('[data-left-rename] input')!.value).toBe(shown)
+  }
+})
+
 it('starts Rename on a numbered row with the name alone, never its (2)', () => {
   const runtime = { id: 'agent', name: 'Agent', capabilities: {}, presentation: { name: 'Agent' } } as unknown as RuntimeInfo
   const asked = (id: string, createdAt: number) => ({
@@ -2911,9 +2928,9 @@ it.each(['trash', 'erase', false, 'unavailable'] as const)('offers Archive, Remo
   const deletion = item('Delete everywhere…')
   expect(deletion).toBeDefined()
   expect(deletion.getAttribute('aria-disabled') === 'true').toBe(disposition !== 'trash')
-  expect(deletion.title).toBe(disposition === 'erase' ? 'Delete permanently in Agent.'
+  expect(deletion.title).toBe(disposition === 'erase' ? 'Agent erases it for good, so delete it there.'
     : disposition === false ? 'Agent doesn’t support deletion.' : disposition === 'unavailable' ? 'This conversation’s runtime is unavailable.' : '')
-  if (disposition !== 'trash' && disposition !== 'erase') {
+  if (disposition !== 'trash') {
     expect(deletion.querySelector('[data-menu-hint]')?.textContent).toBe(deletion.title)
   }
   act(() => item('Remove from HarnessDesk').click())
@@ -2941,14 +2958,18 @@ it('gives a linked conversation\'s refused rows their reason, never the conseque
 it('says of several selected chats that a chosen one changed agents', () => {
   const rows = ['plain', 'linked'].map(id => summary({ id }))
   const conversation = { conversationId: 'c1', segments: [{ runtime: rows[1]!.runtime, sessionId: rows[1]!.id }] }
-  const { container: tree } = treeWith([], [rows[0]!, { ...rows[1]!, conversation }])
+  const view = treeWith([], [rows[0]!, { ...rows[1]!, conversation }])
+  const tree = view.container
+  view.update({ runtimes: agents({ codex: 'trash' }) })
   for (const id of ['plain', 'linked']) act(() => tree.querySelector<HTMLButtonElement>(`button[aria-label="${id}"]`)!.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true })))
   const archive = [...tree.querySelectorAll<HTMLButtonElement>('[role="toolbar"] button')].find(one => one.textContent === 'Archive')!
   expect(archive.disabled).toBe(true)
-  expect(archive.title).toBe('A chosen chat changed agents and can’t be archived yet.')
+  // A greyed button takes no pointer, so the hover line sits around it.
+  expect(archive.parentElement!.title).toBe('A chosen chat changed agents and can’t be archived yet.')
+  expect(archive.getAttribute('aria-description')).toBe('A chosen chat changed agents and can’t be archived yet.')
   const remove = [...tree.querySelectorAll<HTMLButtonElement>('[role="toolbar"] button')].find(one => one.textContent === 'Delete')!
-  expect(remove.disabled).toBe(true)
-  expect(remove.title).toBe('A chosen chat changed agents and can’t be deleted yet.')
+  // The plain one can still go; the question will name the other.
+  expect(remove.disabled).toBe(false)
 })
 
 it.each([{ readableHistory: false }, { deskCopy: true }, { listHistory: false, readableHistory: false }, { listHistory: false, deskCopy: true }])('warns when the desk holds the only readable body: %s', patch => {
@@ -3146,6 +3167,15 @@ it('keeps indexed and live session errors visible without a failed turn', () => 
   expect(view.container.querySelector('[aria-label="status-error"]')?.getAttribute('title')).toContain('Agent disconnected')
   view.update({ sessions: new Map([[sessionKey(one.runtime, one.id), { ...one, status: { type: 'idle' }, turns: [] } as unknown as Session]]) })
   expect(mark()).toBeNull()
+})
+
+it('says a spent limit in the desk’s words on the failed mark, never the provider’s with its addresses', () => {
+  const raw = "You've hit your usage limit. Upgrade to Pro (https://example.com/pro), visit https://example.com/usage to purchase more credits or try again at 3:15 PM."
+  const one = summary({ id: 'limited', status: { type: 'error', message: raw } })
+  const view = treeWith([], [one])
+  const mark = view.container.querySelector('[data-region="session-row"] [data-left-mark]')
+  expect(mark?.getAttribute('aria-label')).toMatch(/ reached its usage limit\.$/)
+  expect(view.container.innerHTML).not.toContain('example.com')
 })
 
 it('keeps expansion local to each project and resets it when the UI session ends', () => {
@@ -3405,12 +3435,13 @@ it('a retained Seat keeps its recorded model on hover without a live conversatio
   const saved = summary({ id: 'retained-seat' })
   const team = room({ id: 'retained-team', name: 'Build' })
   const record = { id: 'past-seat', session: { runtime: saved.runtime, sessionId: saved.id },
-    seat: { runtime: saved.runtime, model: 'demo-model' }, seatLabel: 'Writer', role: null,
+    seat: { runtime: saved.runtime, model: 'asked-for' }, seatLabel: 'Writer', ran: { on: [{ model: 'demo-model', effort: null }], workedMs: 0 }, role: null,
     openedAt: 1, closed: { at: 2 }, agent: null } as unknown as import('@harnessdesk/protocol').SeatRecord
   const goal = { ...triggerGoalView(team, null), pastMembers: [record] } as GoalView
   treeWith([team], [saved], [], {}, undefined, null, new Map([[team.id, goal]]))
   act(() => container.querySelector<HTMLButtonElement>('[data-left-disclosure]')!.click())
   expect(container.querySelector<HTMLButtonElement>('[data-region="seat-row"] button')?.title).toContain('demo-model')
+  expect(container.querySelector<HTMLButtonElement>('[data-region="seat-row"] button')?.title).not.toContain('asked-for')
 })
 
 
@@ -3594,7 +3625,7 @@ it.each(['running', 'stalled'] as const)('a %s Team menu stops only after the ca
   expect(stopFlowExecution).toHaveBeenCalledExactlyOnceWith('running-run', 'You stopped this Run. No further step starts.')
 })
 
-it.each(['open', 'wrapping', 'problem'] as const)('a %s Team menu preserves Wrap eligibility and the receipt question', (state) => {
+it.each(['open', 'wrapping', 'problem'] as const)('a %s Team menu preserves Wrap eligibility and its question', (state) => {
   const board = room({ id: 'wrap-menu', name: 'Build' })
   const base = triggerGoalView(board)
   const goal = state === 'wrapping' ? { ...base, goal: { ...base.goal, state: 'wrapping' as const } }
@@ -3606,7 +3637,7 @@ it.each(['open', 'wrapping', 'problem'] as const)('a %s Team menu preserves Wrap
   if (state === 'open') {
     act(() => wrap.click())
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Wrap this Team')
-    expect([...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].some(one => one.textContent === 'Review receipt')).toBe(true)
+    expect([...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].some(one => one.textContent === 'Change what is recorded')).toBe(true)
   }
 })
 
@@ -3753,17 +3784,21 @@ it('keeps the failed remainder of a bulk deletion retryable', async () => {
 })
 
 
-it('reports one kept-worktree notice after bulk deletion', async () => {
+it.each([
+  [{ warning: 'Worktree kept' }, '2 worktrees stayed. Review them in Archive.'],
+  [{ went: 'Its worktree was removed; the branch stays. Its test report (output/) is in the Trash.', reports: ['output/'] }, '2 worktrees were removed with what can be made again. 2 test reports are in the Trash.'],
+  [{ warning: 'Worktree kept', reports: ['output/'] }, '2 test reports are in the Trash. 2 worktrees stayed. Review them in Archive.'],
+])('reports the worktrees in one notice after bulk deletion: %o', async (outcome, said) => {
   const rows = ['one', 'two'].map(id => summary({ id }))
   const resultNotice = vi.fn()
   const view = treeWith([], rows, [], {}, undefined, null, new Map(), {
-    deleteSession: vi.fn(async () => ({ disposition: 'trash' as const, warning: 'Worktree kept' })), resultNotice,
+    deleteSession: vi.fn(async () => ({ disposition: 'trash' as const, ...outcome })), resultNotice,
   })
   view.update({ runtimes: [{ id: rows[0]!.runtime, capabilities: { deleteHistory: 'trash' }, presentation: { name: 'Agent' } } as RuntimeInfo] })
   for (const id of ['one', 'two']) act(() => view.container.querySelector<HTMLButtonElement>(`button[aria-label="${id}"]`)!.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true })))
   act(() => [...view.container.querySelectorAll<HTMLButtonElement>('[role="toolbar"] button')].find(button => button.textContent === 'Delete')!.click())
   await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')].find(button => button.textContent === 'Move to Trash')!.click())
-  expect(resultNotice).toHaveBeenCalledExactlyOnceWith('info', '2 worktrees stayed. Review them in Archive.')
+  expect(resultNotice).toHaveBeenCalledExactlyOnceWith('info', said)
 })
 
 
@@ -3780,14 +3815,66 @@ it('unpins an entirely pinned selection and exposes its menu on a selected row',
   expect(pin.mock.calls.map(call => call[0])).toEqual(rows.map(row => String(sessionKey(row.runtime, row.id))))
 })
 
-it('shows the count of undeletable selected conversations', () => {
-  const rows = [summary({ id: 'one' }), summary({ id: 'two', runtime: runtimeId('other') })]
+const agents = (rows: Readonly<Record<string, 'trash' | 'erase' | false>>): RuntimeInfo[] =>
+  Object.entries(rows).map(([id, deleteHistory]) => ({ id: runtimeId(id), capabilities: { deleteHistory }, presentation: { name: id } }) as unknown as RuntimeInfo)
+const changedAgents = (row: SessionSummary): SessionSummary =>
+  ({ ...row, conversation: { conversationId: `c-${row.id}`, segments: [{ runtime: row.runtime, sessionId: row.id }] } })
+const pickRows = (tree: HTMLElement, ids: readonly string[]) => {
+  for (const id of ids) act(() => tree.querySelector<HTMLButtonElement>(`button[aria-label="${id}"]`)!.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true })))
+}
+const bulkButton = (tree: HTMLElement, label: string) =>
+  [...tree.querySelectorAll<HTMLButtonElement>('[role="toolbar"] button')].find(one => one.textContent === label)!
+
+it('asks once, naming how many go and which stay and why, then moves only those', async () => {
+  const rows = [summary({ id: 'goes', runtime: runtimeId('Trashing') }), summary({ id: 'erased', runtime: runtimeId('Erasing') }),
+    summary({ id: 'refused', runtime: runtimeId('Refusing') }), changedAgents(summary({ id: 'linked', runtime: runtimeId('Trashing') })),
+    summary({ id: 'orphan', runtime: runtimeId('Gone') })]
+  const remove = vi.fn(async () => ({ disposition: 'trash' as const }))
+  const view = treeWith([], rows, [], {}, undefined, null, new Map(), { deleteSession: remove })
+  view.update({ runtimes: agents({ Trashing: 'trash', Erasing: 'erase', Refusing: false }) })
+  pickRows(view.container, rows.map(row => row.id))
+  const button = bulkButton(view.container, 'Delete')
+  expect(button.disabled).toBe(false)
+  act(() => button.click())
+  expect(remove).not.toHaveBeenCalled()
+  const dialog = document.querySelector('[role="alertdialog"]')!
+  expect(dialog.textContent).toContain('Delete 1 of 5 conversations everywhere?')
+  expect(dialog.textContent).toContain('1 moves to the Trash.')
+  expect(dialog.textContent).toContain('4 stay:')
+  expect([...dialog.querySelectorAll('li')].map(line => line.textContent).sort()).toEqual([
+    'erased · Erasing erases it for good, so delete it there.',
+    'linked · A chat that changed agents can’t be deleted yet.',
+    'orphan · This conversation’s runtime is unavailable.',
+    'refused · Refusing doesn’t support deletion.',
+  ])
+  await act(async () => [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(one => one.textContent === 'Move to Trash')!.click())
+  expect(remove.mock.calls).toEqual([['goes', 'Trashing']])
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+  // What stayed is still chosen, so Archive is one press away.
+  for (const id of ['erased', 'refused', 'linked', 'orphan']) {
+    expect(view.container.querySelector(`button[aria-label="${id}"]`)!.getAttribute('aria-pressed')).toBe('true')
+  }
+})
+
+it.each([
+  ['their agents cannot', { one: 'erase', two: false } as const, [], 'Their agents can’t move them to the Trash. Archive them instead.'],
+  ['their agents are unavailable', {}, [], 'Their agents are unavailable. Archive them instead.'],
+  ['all changed agents', { one: 'trash', two: 'trash' } as const, ['one', 'two'], 'Chats that changed agents can’t be deleted yet.'],
+  ['one changed agents', { one: 'trash', two: 'erase' } as const, ['one'], 'None can be deleted. To Archive the rest, unselect chats that changed agents.'],
+])('keeps Delete off when none can go, and says why: %s', async (_, capabilities, linked, line) => {
+  const rows = ['one', 'two'].map(id => summary({ id, runtime: runtimeId(id) }))
+    .map(row => (linked as readonly string[]).includes(row.id) ? changedAgents(row) : row)
   const view = treeWith([], rows)
-  view.update({ runtimes: [{ id: rows[0]!.runtime, capabilities: { deleteHistory: 'trash' }, presentation: { name: 'Agent' } }, { id: rows[1]!.runtime, capabilities: { deleteHistory: 'erase' }, presentation: { name: 'Other' } }] as RuntimeInfo[] })
-  for (const id of ['one', 'two']) act(() => view.container.querySelector<HTMLButtonElement>(`button[aria-label="${id}"]`)!.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true })))
-  const button = [...view.container.querySelectorAll<HTMLButtonElement>('[role="toolbar"] button')].find(button => button.textContent === 'Delete')!
+  view.update({ runtimes: agents(capabilities) })
+  pickRows(view.container, ['one', 'two'])
+  const button = bulkButton(view.container, 'Delete')
   expect(button.disabled).toBe(true)
-  expect(button.title).toBe('1 selected conversation cannot be deleted from here.')
+  // A greyed button takes no pointer, so the hover line sits around it.
+  expect(button.parentElement!.title).toBe(line)
+  expect(button.getAttribute('aria-description')).toBe(line)
+  await act(async () => view.container.querySelector<HTMLButtonElement>('button[aria-label="one"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(one => one.querySelector('[data-menu-label]')?.textContent === 'Delete')!
+  expect(item.querySelector('[data-menu-hint]')?.textContent).toBe(line)
 })
 
 it('toggles focused rows with Shift+Space and Cmd+Space and limits aria-pressed to a selection', () => {
@@ -4010,6 +4097,21 @@ it('shows a neutral quiet mark on the original row, below waiting, failed and fo
   expect(mark()?.getAttribute('aria-label')).toBe('Needs you')
 })
 
+it('marks a chat whose merge stopped as needing the person, says what for, and lets a running turn come first', () => {
+  const row = summary({ id: 'merge' })
+  const key = sessionKey(row.runtime, row.id)
+  const view = treeWith([], [row], [])
+  const mark = () => [...view.container.querySelectorAll<HTMLElement>('[data-session-key]')].find(one => one.dataset.sessionKey === key)?.querySelector('[data-left-mark]')
+  const merge = { path: row.cwd, base: 'main', branch: 'harnessdesk/parser', at: 1 }
+  view.update({ merges: new Map([[key, { ...merge, phase: 'waiting' }]]) })
+  expect(mark()).toBeFalsy()
+  view.update({ merges: new Map([[key, { ...merge, phase: 'stopped', reason: 'Not merged into main: 1 file still had conflicts.' }]]) })
+  expect(mark()?.getAttribute('aria-label')).toBe('The merge you asked for stopped')
+  expect(mark()?.getAttribute('title')).toBe('The merge you asked for stopped. Open it to see why.')
+  view.update({ history: [{ ...row, status: { type: 'active' } }] })
+  expect(mark()?.getAttribute('aria-label')).toBe('Working')
+})
+
 it('shows the live clear even when a sidebar result still carries a quiet timestamp', () => {
   const row = summary({ id: 'quiet-hit', status: { type: 'active' }, quietSince: 1 })
   const key = sessionKey(row.runtime, row.id)
@@ -4074,4 +4176,124 @@ describe('a project that only chats that changed agents still hold', () => {
     view.update({ activeSessionKey: sessionKey(kept.runtime, kept.id) })
     expect(view.store.setOthersOpen).toHaveBeenCalledWith(true)
   })
+})
+
+it('shows the first ask with a working mark and hands the row over to the real chat once', () => {
+  const view = treeWith([])
+  const first = { text: 'Fix the parser', project: '/repo', runtime: runtimeId('demo') }
+  view.update({ draftsStarting: new Map([[0, first]]) })
+  const rows = () => view.container.querySelectorAll('button[aria-label="Fix the parser"]')
+  expect(rows()).toHaveLength(1)
+  expect(rows()[0]?.parentElement?.querySelector('[aria-label="Working"]')).not.toBeNull()
+  expect(view.container.textContent).not.toContain('No conversations yet')
+  const chat: Session = {
+    id: sessionId('new-chat'), runtime: first.runtime, cwd: '/repo', preview: 'Fix the parser',
+    createdAt: 3, updatedAt: 3, status: { type: 'idle' }, turns: [], itemsLoaded: true,
+  }
+  const key = sessionKey(chat.runtime, chat.id)
+  view.update({ draftsStarting: new Map([[0, { ...first, session: key }]]), sessions: new Map([[key, chat]]) })
+  expect(rows()).toHaveLength(1)
+  expect(rows()[0]?.parentElement?.querySelector('[aria-label="Working"]')).not.toBeNull()
+})
+
+it.each(['project', 'Chats'] as const)('keeps the first row in its final place in %s', (place) => {
+  const inChats = place === 'Chats'
+  const folder = inChats ? '/chats' : '/repo'
+  const older = summary({ id: 'older-start', cwd: folder, title: 'Review checklist', updatedAt: 1 })
+  const pin = summary({ id: 'pin-start', cwd: folder, title: 'Release notes', updatedAt: 0 })
+  const made = summary({ id: 'just-started', cwd: folder, title: 'Fix the parser', updatedAt: 3 })
+  const key = sessionKey(made.runtime, made.id)
+  const team = room({ id: 'release-team', name: 'Release Team', updatedAt: 4 })
+  const toggle = vi.fn((root: string) => view.update({
+    listPrefs: { ...view.store.getSnapshot().listPrefs, collapsed: view.store.getSnapshot().listPrefs.collapsed.filter(path => path !== root) },
+  }))
+  const view = treeWith(inChats ? [] : [team], [older, pin], [],
+    { collapsed: ['/repo'], pinnedSessions: [sessionKey(pin.runtime, pin.id)] },
+    undefined, null, new Map(), { toggleCollapsed: toggle })
+  if (inChats) view.update({ workspace: null, workspaces: [], chatsFolderRoots: [folder] })
+  const order = () => [...view.container.querySelectorAll('button')].map(one => (one.getAttribute('aria-label') ?? one.textContent?.trim())?.replace(/^Room /, ''))
+    .filter(name => ['Release notes', 'Release Team', 'Fix the parser', 'Review checklist'].includes(name ?? ''))
+  const start = { text: 'Fix the parser', runtime: made.runtime, pane: 'p1', project: inChats ? undefined : folder, pressedAt: 2 }
+  const tree = view.container.querySelector('[data-region="session-tree"]')!
+  act(() => tree.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })))
+  view.update({ draftsStarting: new Map([[0, start]]) })
+  const during = order()
+  expect(during).toContain('Fix the parser')
+  if (!inChats) expect(view.store.getSnapshot().listPrefs.collapsed).toEqual([])
+  else expect(view.container.querySelector('[data-no-folder] button[aria-label="Fix the parser"]')).not.toBeNull()
+  view.update({ draftsStarting: new Map([[0, { ...start, session: key }]]), history: [made, older, pin] })
+  expect(order()).toEqual(during)
+  view.update({ draftsStarting: new Map(), activeSessionKey: key })
+  expect(order()).toEqual(during)
+  expect(during).toEqual(inChats ? ['Release notes', 'Fix the parser', 'Review checklist']
+    : ['Release notes', 'Release Team', 'Fix the parser', 'Review checklist'])
+})
+
+
+const buttonsForHandoff = (view: ReturnType<typeof treeWith>) => [...view.container.querySelectorAll<HTMLButtonElement>(
+  '[data-starting-row] [data-slot="sidebar-menu-button"], [data-session-key] [data-slot="sidebar-menu-button"]',
+)]
+
+it.each([false, true])('keeps overlapping starts in press order through handoff (pointer held: %s)', (held) => {
+  const view = treeWith([])
+  const first = summary({ id: 'first-chat', title: 'First ask', updatedAt: 12 })
+  const second = summary({ id: 'second-chat', title: 'Second ask', updatedAt: 11 })
+  const firstKey = sessionKey(first.runtime, first.id)
+  const secondKey = sessionKey(second.runtime, second.id)
+  const before = { text: 'First ask', runtime: first.runtime, project: '/repo', pressedAt: 1, session: firstKey }
+  const after = { text: 'Second ask', runtime: second.runtime, project: '/repo', pressedAt: 2, session: secondKey }
+  const titles = () => buttonsForHandoff(view).map(button => button.getAttribute('aria-label'))
+  const pane = view.store.getSnapshot().layout.focused
+  view.update({ draftIds: new Map([[pane, 2]]), draftsStarting: new Map([[1, before], [2, after]]) })
+  expect(titles()).toEqual(['Second ask', 'First ask'])
+  if (held) act(() => view.container.querySelector('[data-region="session-tree"]')!.dispatchEvent(new MouseEvent('pointermove', { bubbles: true })))
+  view.update({ draftsStarting: new Map([[2, after]]), history: [first], startedDraftRows: new Map([[firstKey, { draft: 1, pressedAt: 1, updatedAt: 12 }]]) })
+  expect(titles()).toEqual(['Second ask', 'First ask'])
+  view.update({ draftsStarting: new Map(), history: [first, second], activeSessionKey: secondKey, startedDraftRows: new Map([
+    [firstKey, { draft: 1, pressedAt: 1, updatedAt: 12 }], [secondKey, { draft: 2, pressedAt: 2, updatedAt: 11 }],
+  ]) })
+  expect(titles()).toEqual(['Second ask', 'First ask'])
+  view.update({ history: [{ ...first, updatedAt: 13 }, second] })
+  expect(titles()).toEqual(held ? ['Second ask', 'First ask'] : ['First ask', 'Second ask'])
+})
+
+it('shows a matching start under an empty project with an agent filter', () => {
+  const agent = runtimeId('agent')
+  const view = treeWith([], [], [], { agent })
+  view.update({ draftsStarting: new Map([[0, { runtime: agent, text: 'Fix the parser', project: '/repo' }]]) })
+  expect(view.container.querySelector('[data-project-root="/repo"] button[aria-label="Fix the parser"]')).not.toBeNull()
+  view.update({ listPrefs: { ...view.store.getSnapshot().listPrefs, agent: runtimeId('another-agent') } })
+  expect(view.container.querySelector('button[aria-label="Fix the parser"]')).toBeNull()
+})
+
+it.each([0, 60])('transfers focus from the starting row with %i older chats', (count) => {
+  const older = Array.from({ length: count }, (_, index) => summary({ id: `older-${index}`, updatedAt: 1 }))
+  const view = treeWith([], older, [], { expandedProjects: ['/repo'] })
+  const pane = view.store.getSnapshot().layout.focused
+  const made = summary({ id: 'new-chat', title: 'Fix the parser', updatedAt: 3 })
+  const key = sessionKey(made.runtime, made.id)
+  const start = { text: made.title!, project: '/repo', pane, runtime: made.runtime, pressedAt: 2, session: key }
+  view.update({ draftsStarting: new Map([[0, start]]) })
+  const button = () => view.container.querySelector<HTMLButtonElement>('button[aria-label="Fix the parser"]')!
+  act(() => button().focus())
+  expect(document.activeElement).toBe(button())
+  view.update({ activeSessionKey: key, history: [made, ...older], draftsStarting: new Map(),
+    startedDraftRows: new Map([[key, { draft: 0, pressedAt: 2, updatedAt: 3 }]]) })
+  expect(document.activeElement).toBe(button())
+  expect(button().tabIndex).toBe(0)
+  if (count) expect(button().closest('[data-virtual-project="true"]')).not.toBeNull()
+})
+
+
+it('leaves focus on a different row when the starting row hands over', () => {
+  const older = summary({ id: 'older', title: 'Review checklist', updatedAt: 1 })
+  const view = treeWith([], [older])
+  const made = summary({ id: 'made', title: 'Fix the parser', updatedAt: 3 })
+  const key = sessionKey(made.runtime, made.id)
+  view.update({ draftsStarting: new Map([[0, { text: 'Fix the parser', runtime: made.runtime, project: '/repo', session: key }]]) })
+  const other = buttonsForHandoff(view).find(button => button.getAttribute('aria-label') === older.title)!
+  act(() => other.focus())
+  view.update({ history: [made, older], activeSessionKey: key, draftsStarting: new Map(),
+    startedDraftRows: new Map([[key, { draft: 0, pressedAt: 2, updatedAt: 3 }]]) })
+  expect(document.activeElement).toBe(other)
 })

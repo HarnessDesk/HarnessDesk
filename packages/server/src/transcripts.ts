@@ -16,7 +16,7 @@ import type {
   AgentItem,
   TurnInsightContext,
 } from '@harnessdesk/protocol'
-import { PendingTranscript, canonicalTranscriptBody, isNoticeTurn, namingOpeningOf, preserveDeskContext, preserveNoticeItems, reduceSession, stepWasStopped, typedUserText } from '@harnessdesk/protocol'
+import { isNoConnectionMessage, PendingTranscript, canonicalTranscriptBody, isNoticeTurn, namingOpeningOf, preserveDeskContext, preserveNoticeItems, reduceSession, stepWasStopped, typedUserText } from '@harnessdesk/protocol'
 
 import { DurableReadback, decodeBody, durableStateIdentity, InvalidTranscriptBodyError, NewerTranscriptFormatError, readTranscriptFacts, TranscriptDatabase, TOOL_INDEX_CAP } from './transcript-database.js'
 import { DailySessionSnapshots } from './session-snapshots.js'
@@ -105,6 +105,9 @@ export interface Stored {
 
 const FORMAT = 1
 
+/** What the person asked in a turn, to tell the same request by. */
+const requestsOf = (turn: Turn) => turn.items.flatMap(item => item.type === 'userMessage' ? [item.content] : [])
+
 /**
  * How the host remembers a turn ended, where a read says it completed. A cut
  * (recorded at the quit) keeps its words and time; a turn the host saw begin
@@ -116,13 +119,15 @@ export const cutOverlay = (kept: Turn, savedAt: number | null, running: boolean)
   if (isCutOff(kept)) {
     return { status: 'failed', ...(kept.error ? { error: kept.error } : {}), interruptedItems: kept.interruptedItems ?? [],
       ...(kept.unstartedItems?.length ? { unstartedItems: kept.unstartedItems } : {}),
-      ...(kept.completedAt != null ? { completedAt: kept.completedAt } : {}), ...(kept.durationMs != null ? { durationMs: kept.durationMs } : {}) }
+      ...(kept.completedAt != null ? { completedAt: kept.completedAt } : {}), ...(kept.durationMs != null ? { durationMs: kept.durationMs } : {}),
+      ...(kept.connectionGaps ? { connectionGaps: kept.connectionGaps } : {}) }
   }
   if (kept.status === 'inProgress') {
     if (running) return null
     const cut = cutTurn(kept, savedAt ?? Number.NaN, CLOSED_CUT_MESSAGE)
     return { status: cut.status, error: cut.error, interruptedItems: cut.interruptedItems,
-      ...(savedAt !== null ? { completedAt: cut.completedAt } : {}), ...(cut.durationMs != null ? { durationMs: cut.durationMs } : {}) }
+      ...(savedAt !== null ? { completedAt: cut.completedAt } : {}), ...(cut.durationMs != null ? { durationMs: cut.durationMs } : {}),
+      ...(cut.connectionGaps ? { connectionGaps: cut.connectionGaps } : {}) }
   }
   if (kept.status === 'interrupted') {
     // The steps the Stop cut (#2370): a replay cannot say which they were.
@@ -256,9 +261,17 @@ type HostTranscriptNotice = { readonly turn: Turn['id']; readonly event: Extract
 type TranscriptAuthority = { generation: string; base: DurableTranscriptBase; partialPrefix?: Stored; hostNotices?: readonly HostTranscriptNotice[] }
 type PendingWrite = { timer: ReturnType<typeof setTimeout>; session: Session; insight: readonly TurnInsightContext[]; generation?: string; revision?: number; authorityEpoch?: number }
 
-const sameStoredSessionFacts = (stored: Stored, session: Session): boolean =>
-  (['title', 'preview', 'cwd', 'createdAt', 'updatedAt', 'usage'] as const)
-    .every(field => isDeepStrictEqual(stored[field] ?? null, session[field] ?? null))
+/** The dates of a body, one written before bodies had them by its last save. */
+const datesOf = (stored: Stored): { createdAt: number; updatedAt: number } => {
+  const updatedAt = stored.updatedAt ?? stored.savedAt
+  return { createdAt: stored.createdAt ?? updatedAt, updatedAt }
+}
+
+const sameStoredSessionFacts = (stored: Stored, session: Session): boolean => {
+  const facts = { ...stored, ...datesOf(stored) }
+  return (['title', 'preview', 'cwd', 'createdAt', 'updatedAt', 'usage'] as const)
+    .every(field => isDeepStrictEqual(facts[field] ?? null, session[field] ?? null))
+}
 
 /** Exactly the session facts persisted by record(), shared with replay admission. */
 export const transcriptSessionFacts = (value: Session) => ({ runtime: value.runtime, id: value.id, turns: value.turns,
@@ -324,7 +337,8 @@ export class TranscriptStore {
     this.#protectedWrites.add(key)
     if (!this.#protectedNotified.has(key)) {
       this.#protectedNotified.add(key)
-      this.onProtected(session.runtime, session.id)
+      // A second try that fails too is no news.
+      if (!this.#tryingAgain.delete(key)) this.onProtected(session.runtime, session.id)
     }
   }
 
@@ -339,6 +353,7 @@ export class TranscriptStore {
       this.#saveTook.delete(key)
       this.#insight.delete(key)
       this.#failedWrites.delete(key)
+      this.#written.delete(key)
     }
   }
 
@@ -371,6 +386,7 @@ export class TranscriptStore {
       !!pending && pending.generation === generation && pending.authorityEpoch === epoch)
     if (!owned.length) return false
     for (const pending of owned) clearTimeout(pending.timer)
+    this.#refusedSaves.delete(key)
     this.#notifyProtected(owned[0]!.session)
     return true
   }
@@ -471,11 +487,11 @@ export class TranscriptStore {
   }
 
   /**
-   * The agent's complete replay became the held body of a quarantined
-   * conversation (decisions, 2026-12-12). Its person messages were checked to
-   * cover everything held, so the protected alternatives are released and the
-   * adopted body queued against the same CAS base, as `resumeAfterReplay` does
-   * for an agreeing replay. Refused while another write or generation owns it.
+   * The held body of a quarantined conversation, with what the agent's whole
+   * record goes on with behind it (decisions, 2026-12-30). It was checked to
+   * have every row that was protected, so the alternatives are released and
+   * the body queued against the same CAS base, as `resumeAfterReplay` does for
+   * an agreeing replay. Refused while another write or generation owns it.
    */
   adoptReplay(session: Session, generation: string, epoch: number): boolean {
     const key = keyOf(session.runtime, session.id)
@@ -586,7 +602,7 @@ export class TranscriptStore {
     const timer = setTimeout(() => {
       this.#saveBy.delete(key)
       this.#saving = this.#saving.then(async () => {
-        if (this.#protectedWrites.has(key)) return
+        if (this.#protectedWrites.has(key) && !this.#mayTryAgain(key)) return
         const began = Date.now()
         await this.#settle(session.runtime, session.id).catch(() => {})
         this.#saveTook.set(key, Date.now() - began)
@@ -727,6 +743,7 @@ export class TranscriptStore {
         const writtenIdentity = durableStateIdentity(stored, source)
         refresh?.prepared?.(writtenIdentity, stored.turns)
         this.#database.write(stored, session.runtime, session.id, { reconcile: reconcile || !!refresh, source, preserveExactBody: refresh?.preserveExactBody, expectedBase: refresh?.expectedBase })
+        this.#written.set(key, writtenIdentity)
         refresh?.committed?.(writtenIdentity)
         // Exact verification of the same semantic row is not a cache change.
         if (!refresh?.preserveStored || refresh.expectedBase?.kind !== 'body' || refresh.expectedBase.identity !== writtenIdentity) {
@@ -810,9 +827,11 @@ export class TranscriptStore {
     }
     // Guard ordinary settles throughout the asynchronous CAS and readback.
     this.#protectedWrites.add(key)
+    expectedBase = this.#goesOnFrom(session, expectedBase)
     let prepared: string | undefined
     const wrote = await this.#write(session, this.#insight.get(key) ?? [], { expectedBase, current, preserveSource, prepared: identity => { prepared = identity } })
     const verified = wrote && !!prepared && this.#matchesStoredRow(session, prepared)
+    if (!verified) this.#noteRefused(key, wrote ? { base: expectedBase, prepared } : undefined)
     if (!verified || this.#pending.has(key) || (current && !current())) {
       // A newer event may arrive before the queued write even starts. Its full body
       // may take over only with the same verified base (or the exact row just written).
@@ -825,6 +844,7 @@ export class TranscriptStore {
     this.#verifiedRows.set(key, prepared!)
     this.#protectedWrites.delete(key)
     this.#protectedNotified.delete(key)
+    this.#refusedSaves.delete(key); this.#unread.delete(key)
     if (!ownedHeld) this.onProtectionSettled(session.runtime, session.id)
     return true
   }
@@ -902,6 +922,47 @@ export class TranscriptStore {
     return saved
   }
 
+  /** Conversations whose last save the database did not take, not those held back because two bodies disagree. */
+  readonly #refusedSaves = new Set<string>()
+  readonly #tryingAgain = new Set<string>()
+
+  /**
+   * Whether a save that was refused can be made again: the conversation is held as it was then or has only gone on, and
+   * what is saved is still the copy that save went on from. So it left nothing behind (a full disk, a locked file), and
+   * without another try every later word would be held back with it.
+   */
+  #mayTryAgain(key: string): boolean {
+    const pending = this.#pending.get(key), authority = this.#authorities.get(key), refused = this.#retryHeld.get(key)
+    if (!this.#refusedSaves.has(key) || !pending?.generation || authority?.generation !== pending.generation || this.#generationConflicts.has(key) ||
+        (refused && (refused.generation !== pending.generation || refused.authorityEpoch !== pending.authorityEpoch)) ||
+        this.#unboundWrites.has(key) || this.#writes.has(key) || this.#settling.has(key)) return false
+    const { session } = pending
+    return this.generationCurrent(session.runtime, session.id, pending.generation, session, pending.revision, pending.authorityEpoch) &&
+      this.#baseStillMatches(session, this.#goesOnFrom(session, authority.base))
+  }
+
+  /**
+   * Saves that were made and could not be read back, each with the copies it went on from. When it can be read again,
+   * such a copy is no other writer's: what is saved next goes on from it.
+   */
+  readonly #unread = new Map<string, { readonly from: readonly DurableTranscriptBase[]; readonly identity: string }>()
+
+  /** A save the database did not take, or one it took (`made`) and did not give back. */
+  #noteRefused(key: string, made?: { readonly base: DurableTranscriptBase; readonly prepared: string | undefined }): void {
+    this.#refusedSaves.add(key)
+    if (!made?.prepared) return
+    const before = this.#unread.get(key), { base } = made
+    this.#unread.set(key, { from: [...(before && base.kind === 'body' && base.identity === before.identity ? before.from : []), base], identity: made.prepared })
+  }
+
+  /** The copy a save from `base` goes on from now. */
+  #goesOnFrom(session: Session, base: DurableTranscriptBase): DurableTranscriptBase {
+    const unread = this.#unread.get(keyOf(session.runtime, session.id))
+    if (!unread?.from.some(one => isDeepStrictEqual(one, base))) return base
+    const made: DurableTranscriptBase = { kind: 'body', identity: unread.identity }
+    return this.#baseStillMatches(session, made) ? made : base
+  }
+
   /** Flush a pending settle before reading, or await this conversation's in-flight write.
    * The writer reads rows directly and never calls this path, so it cannot wait on itself.
    */
@@ -909,6 +970,10 @@ export class TranscriptStore {
     const key = keyOf(runtime, id)
     const inProgress = this.#settling.get(key)
     if (inProgress) { await inProgress; return this.#settle(runtime, id) }
+    if (this.#protectedWrites.has(key) && this.#mayTryAgain(key)) {
+      this.#protectedWrites.delete(key); this.#retryHeld.delete(key)
+      if (this.#protectedNotified.delete(key)) this.#tryingAgain.add(key)
+    }
     if (this.#protectedWrites.has(key)) throw new TranscriptSaveRefusedError('Transcript has protected changes that could not be saved')
     const pending = this.#pending.get(key)
     if (pending) {
@@ -966,6 +1031,7 @@ export class TranscriptStore {
     const generation = pending.generation!, session = structuredClone(pending.session), authority = this.#authorities.get(key)
     if (!authority) { clearTimeout(pending.timer); this.#unboundWrites.add(key); return }
     const hostNotices = authority.hostNotices
+    authority.base = this.#goesOnFrom(session, authority.base)
     const partial = this.#partialAppend(session, authority, pending.insight)
     const allowPartial = !!partial
     if (authority.generation !== generation || !this.generationCurrent(session.runtime, session.id, generation, session, pending.revision, pending.authorityEpoch, allowPartial) || this.#retryHeld.has(key)) {
@@ -1019,11 +1085,13 @@ export class TranscriptStore {
         return
       }
       this.#retryHeld.delete(key); this.#protectedWrites.delete(key)
-      this.#protectedNotified.delete(key)
+      this.#protectedNotified.delete(key); this.#tryingAgain.delete(key); this.#refusedSaves.delete(key); this.#unread.delete(key)
       if (queued) this.record(queued.session, { insight: queued.insight, generation: queued.generation, revision: queued.revision, authorityEpoch: queued.authorityEpoch })
       this.onProtectionSettled(session.runtime, session.id)
       return
     }
+    // Not where another body was set against this one meanwhile: that is no fault of the save.
+    if (!saved || (!this.#protectedNotified.has(key) && !this.#generationConflicts.has(key))) this.#noteRefused(key, saved ? { base: authority.base, prepared } : undefined)
     this.#notifyProtected(session)
     if (!this.#pending.has(key)) { this.#pending.set(key, pending); this.#retryHeld.delete(key) }
   }
@@ -1056,6 +1124,30 @@ export class TranscriptStore {
     finally { verifier.close() }
   }
 
+  /** What a conversation's saved copy is known by, whatever form it was saved in. */
+  savedBase(runtime: RuntimeId, id: SessionId): DurableTranscriptBase | undefined {
+    const saved = this.readOtherBody(runtime, id, '')
+    return saved ? { kind: 'body', identity: saved.identity } : undefined
+  }
+
+  /**
+   * The body kept now, where it is another than the one with `identity`: a read brought the agent's record into it, or
+   * another writer did. Mostly it is a newer one; it can be older and shorter (a backup put back), and then it counts
+   * all the same, since it is what is kept. Null where it is still that one, where it cannot be read, and while a write
+   * of it is on its way.
+   */
+  readOtherBody(runtime: RuntimeId, id: SessionId, identity: string): { readonly stored: Stored; readonly identity: string } | null {
+    const key = keyOf(runtime, id)
+    if (this.#protectedWrites.has(key) || this.#unboundWrites.has(key) || this.#pending.has(key) || this.#writes.has(key)) return null
+    const reader = new TranscriptDatabase(this.#database.file)
+    try {
+      const observed = reader.observe(runtime, id)
+      return !observed.removed && observed.stored?.turns.length && observed.identity && observed.identity !== identity
+        ? { stored: observed.stored, identity: observed.identity } : null
+    } catch { return null }
+    finally { reader.close() }
+  }
+
   /**
    * Whether the conversation's latest kept turn was stopped. The registry forgets a conversation when the desk
    * restarts; this is how a stopped chat still reads Stopped afterwards. Unknown or unreadable storage reads not stopped.
@@ -1081,15 +1173,41 @@ export class TranscriptStore {
   async source(runtime: RuntimeId, id: SessionId): Promise<SessionSource | null> {
     await this.#settle(runtime, id)
     if (this.#protectedWrites.has(keyOf(runtime, id))) return null
-    return this.#storedSource(runtime, id)
+    return this.#database.notedSource(runtime, id) ?? this.#storedSource(runtime, id)
+  }
+
+  /**
+   * Saves what waits of a conversation, and notes which state of its agent's file is in the copy then. The copy itself
+   * is the conversation's own to write. Without a note, where it could not be saved or is not that body any more
+   * (`still`), the agent is asked again the next time.
+   */
+  async noteSource(runtime: RuntimeId, id: SessionId, source: SessionSource | null, still: () => boolean): Promise<void> {
+    try {
+      await this.#settle(runtime, id)
+      if (source && still()) this.#database.noteSource(runtime, id, source)
+    } catch (error) { this.log('the state of an agent\'s file was not noted', { session: id, error: String(error) }) }
   }
 
   #storedSource(runtime: RuntimeId, id: SessionId): SessionSource | null {
     return this.#database.source(runtime, id)
   }
 
-  /** Persist only after enrich; omitted work turns, items, search and context leave together. */
-  async refresh(session: Session, source: SessionSource | null, observedBase?: DurableTranscriptBase, check: () => void = () => {}): Promise<{ saved: true; base: DurableTranscriptBase } | { saved: false; base: DurableTranscriptBase }> {
+  /** The copy of each conversation this desk wrote last, by its identity. */
+  readonly #written = new Map<string, string>()
+
+  /** Whether this desk has itself saved a newer copy than `base` since: another read of the chat did, or what was said in it. */
+  #overtaken(runtime: RuntimeId, id: SessionId, base: DurableTranscriptBase): boolean {
+    const written = this.#written.get(keyOf(runtime, id))
+    if (!written || (base.kind === 'body' && base.identity === written)) return false
+    try { return this.#database.observe(runtime, id).identity === written } catch { return false }
+  }
+
+  /**
+   * Persist only after enrich; omitted work turns, items, search and context leave together. With `giveWay`, a read that
+   * this desk's own newer copy overtook leaves that copy alone and answers null: it holds nothing which a read made now
+   * would not.
+   */
+  async refresh(session: Session, source: SessionSource | null, observedBase?: DurableTranscriptBase, check: () => void = () => {}, giveWay = false): Promise<{ saved: true; base: DurableTranscriptBase } | { saved: false; base: DurableTranscriptBase } | null> {
     await this.#settle(session.runtime, session.id)
     check()
     const key = keyOf(session.runtime, session.id)
@@ -1097,10 +1215,21 @@ export class TranscriptStore {
     const retained = new Set(session.turns.map(turn => String(turn.id)))
     const contexts = (this.#insight.get(key) ?? []).filter(context => retained.has(context.turn))
     const base = observedBase ?? (session.partialHistory ? undefined : this.observeBase(session, true))
-    let prepared: string | undefined
-    const written = base ? await this.#write(session, [], { source, expectedBase: base, current: () => { check(); return true }, prepared: identity => { prepared = identity } }) : false
+    let prepared: string | undefined, gave = false
+    const written = base ? await this.#write(session, [], { source, expectedBase: base, current: () => {
+      check()
+      return !(gave = giveWay && this.#overtaken(session.runtime, session.id, base))
+    }, prepared: identity => { prepared = identity } }) : false
     check()
+    if (gave) return null
     if (!base || !written || !prepared || !this.#matchesStoredRow(session, prepared)) {
+      // A read that could not be saved holds nothing back. What the desk has goes on being saved from the copy that is
+      // there, and whoever keeps this read saves it from that copy as well.
+      if (written && base) this.#noteRefused(key, { base, prepared })
+      if (!this.#anothersCopy(session, base, written ? prepared : undefined)) {
+        if (base) return { saved: false, base }
+        throw new TranscriptSaveRefusedError('The saved conversation cannot be read now')
+      }
       this.#notifyProtected(session)
       const timer = setTimeout(() => {}, 0); timer.unref()
       const held = { timer, session, insight: this.#insight.get(key) ?? [] }
@@ -1110,9 +1239,22 @@ export class TranscriptStore {
       throw new TranscriptSaveRefusedError('Transcript refresh could not be verified; changes are protected')
     }
     check()
+    this.#unread.delete(key)
     if (contexts.length) this.#insight.set(key, contexts)
     else this.#insight.delete(key)
     return { saved: true, base: { kind: 'body', identity: prepared } }
+  }
+
+  /** Whether a copy is there that is neither `base` nor what was `made` from it. One that cannot be read now says nothing. */
+  #anothersCopy(session: Session, base: DurableTranscriptBase | undefined, made: string | undefined): boolean {
+    const reader = new TranscriptDatabase(this.#database.file)
+    try {
+      const { identity, removed, bodyPresent } = reader.observe(session.runtime, session.id)
+      if (removed || !base) return true
+      if (made !== undefined && identity === made) return false
+      return base.kind === 'missing' ? bodyPresent : identity !== base.identity
+    } catch (error) { return error instanceof InvalidTranscriptBodyError || error instanceof NewerTranscriptFormatError }
+    finally { reader.close() }
   }
 
   /** Compare the current durable base without settling or changing a live body. */
@@ -1145,14 +1287,12 @@ export class TranscriptStore {
   async recoverSaved(runtime: RuntimeId, id: SessionId): Promise<{ session: Session; savedAt: number } | null> {
     const stored = await this.#read(runtime, id)
     if (!stored || stored.turns.length === 0) return null
-    const at = stored.updatedAt ?? stored.savedAt
     return { savedAt: stored.savedAt, session: {
       id,
       runtime,
       cwd: stored.cwd ?? '',
       status: { type: 'idle' },
-      createdAt: stored.createdAt ?? at,
-      updatedAt: at,
+      ...datesOf(stored),
       itemsLoaded: true,
       turns: stored.turns,
       ...(stored.title !== undefined ? { title: stored.title } : {}),
@@ -1221,6 +1361,19 @@ export class TranscriptStore {
     // Restore it before turn pairing, without copying the old segmentation.
     const recordedTurns = withDeskContext(session.turns, stored.turns)
     if (recordedTurns !== session.turns) session = { ...session, turns: recordedTurns }
+    // A turn that gave up for want of a connection. The agent's record calls it completed, with the desk's sentence
+    // where its own error stood (the bridge puts it there, so that the turn stays a turn). The failure the desk saw
+    // is what stands, for the same request only.
+    if (stored.turns.some(turn => turn.status === 'failed' && turn.error?.code === 'network') && session.turns.length === stored.turns.length) {
+      const turns = session.turns.map((turn, index) => {
+        const kept = stored.turns[index]!
+        if (turn.status !== 'completed' || kept.status !== 'failed' || kept.error?.code !== 'network') return turn
+        const items = turn.items.filter(item => item.type !== 'assistantMessage' || !isNoConnectionMessage(item.text))
+        if (items.length === turn.items.length || !isDeepStrictEqual(requestsOf(kept), requestsOf(turn))) return turn
+        return { ...turn, items, status: kept.status, error: kept.error, ...(kept.model ? { model: kept.model } : {}) }
+      })
+      if (turns.some((turn, i) => turn !== session.turns[i])) session = { ...session, turns }
+    }
     // A replay may label a rejected request completed and return just the prompt.
     // Preserve the observed failure only for the same request, never a reply or a retry.
     if (stored.turns.some(turn => turn.status === 'failed') && session.turns.length === stored.turns.length) {
@@ -1228,8 +1381,7 @@ export class TranscriptStore {
         const kept = stored.turns[index]!
         if (turn.status !== 'completed' || kept.status !== 'failed' || isCutOff(kept) ||
           !turn.items.length || !turn.items.every(item => item.type === 'userMessage') || turn.plan || turn.diff) return turn
-        const requests = (source: Turn) => source.items.flatMap(item => item.type === 'userMessage' ? [item.content] : [])
-        if (!isDeepStrictEqual(requests(kept), requests(turn))) return turn
+        if (!isDeepStrictEqual(requestsOf(kept), requestsOf(turn))) return turn
         if (kept.id !== turn.id && session.turns.length > 1) return turn
         return { ...turn, status: kept.status, ...(kept.error ? { error: kept.error } : {}), ...(kept.model ? { model: kept.model } : {}) }
       })
@@ -1333,6 +1485,8 @@ export class TranscriptStore {
         ...(kept.startedAt != null ? { startedAt: kept.startedAt } : {}),
         ...(turn.completedAt == null && turn.status !== 'inProgress' && kept.completedAt != null ? { completedAt: kept.completedAt } : {}),
         ...(turn.durationMs == null && kept.durationMs != null ? { durationMs: kept.durationMs } : {}),
+        // Only the desk heard the connection go.
+        ...(turn.connectionGaps === undefined && kept.connectionGaps !== undefined ? { connectionGaps: kept.connectionGaps } : {}),
         ...(turn.plan === undefined && kept.plan !== undefined ? { plan: kept.plan } : {}),
         ...(turn.diff == null && kept.diff != null ? { diff: kept.diff } : {}),
       }
@@ -1669,6 +1823,10 @@ export class TranscriptStore {
     this.#insight.delete(key)
     this.#saveBy.delete(key)
     this.#saveTook.delete(key)
+    this.#written.delete(key)
+    this.#tryingAgain.delete(key)
+    this.#refusedSaves.delete(key)
+    this.#unread.delete(key)
     // Wait out a write already in flight, or the deletion races it.
     await this.#writes.get(key)?.catch(() => {})
     this.#writes.delete(key)
@@ -1724,7 +1882,7 @@ export class TranscriptStore {
 
   /** Writes whatever is still waiting. Call on shutdown. */
   async flush(): Promise<void> {
-    const waiting = [...this.#pending.values()].filter(entry => !this.#protectedWrites.has(keyOf(entry.session.runtime, entry.session.id)))
+    const waiting = [...this.#pending].filter(([key]) => !this.#protectedWrites.has(key) || this.#mayTryAgain(key)).map(([, entry]) => entry)
     await Promise.all(waiting.map(entry => this.#settle(entry.session.runtime, entry.session.id)))
     await Promise.all([...this.#settling.values()])
     await Promise.all([...this.#writes.values()])
@@ -1902,7 +2060,6 @@ const summaryOf = (stored: Stored): SessionSummary => {
     preview,
     cwd: stored.cwd ?? '',
     status: { type: 'notLoaded' },
-    createdAt: stored.createdAt ?? stored.updatedAt ?? stored.savedAt,
-    updatedAt: stored.updatedAt ?? stored.savedAt,
+    ...datesOf(stored),
   }
 }

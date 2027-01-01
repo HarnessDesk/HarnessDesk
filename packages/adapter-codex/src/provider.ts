@@ -2,6 +2,8 @@ import { constants } from 'node:fs'
 import { lstat, open, opendir, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { plainAddress, providerSettings } from '@harnessdesk/protocol'
+
 import { rootOf } from './profiles.js'
 
 /**
@@ -370,21 +372,12 @@ const layersOverride = (layers: readonly (Layer | 'unknown' | null)[]): boolean 
 }
 
 /** `'unknown'` when the file could not be read at all; `null` when it is simply absent; otherwise its parsed layer. */
-const layerFrom = async (path: string, under?: string): Promise<Layer | 'unknown' | null> => {
-  const read = await readBounded(path, under === undefined ? {} : { under })
-  if (read.kind === 'absent') return null
-  if (read.kind === 'unreadable') return 'unknown'
-  return parseLayer(read.text)
-}
+const layerOf = (read: Read): Layer | 'unknown' | null =>
+  read.kind === 'absent' ? null : read.kind === 'unreadable' ? 'unknown' : parseLayer(read.text)
 
-export const codexProvider = async (
-  home: string | null,
-  env: Readonly<Record<string, string | undefined>>,
-  cwd?: string,
-): Promise<string | null> => {
-  if (PROVIDER_ENV.some((name) => (env[name] ?? '').trim() !== '')) return null
+/** Every file a session's provider can come from, read: the home's own, each profile beside it, the project's. Null when the home cannot be listed whole. */
+const layerReads = async (home: string | null, cwd?: string): Promise<readonly Read[] | null> => {
   const root = rootOf(home)
-
   const profiles: string[] = []
   try {
     const folder = await opendir(root)
@@ -395,11 +388,35 @@ export const codexProvider = async (
   } catch (error) {
     if (!ABSENT.has((error as NodeJS.ErrnoException).code ?? '')) return null
   }
-
-  const layers = await Promise.all([
-    layerFrom(join(root, 'config.toml')),
-    ...profiles.map((name) => layerFrom(join(root, name))),
-    ...(cwd !== undefined ? [layerFrom(join(cwd, '.codex', 'config.toml'), cwd)] : []),
+  return Promise.all([
+    readBounded(join(root, 'config.toml')),
+    ...profiles.sort().map((name) => readBounded(join(root, name))),
+    ...(cwd !== undefined ? [readBounded(join(cwd, '.codex', 'config.toml'), { under: cwd })] : []),
   ])
-  return layersOverride(layers) ? null : 'openai'
 }
+
+export const codexProvider = async (
+  home: string | null,
+  env: Readonly<Record<string, string | undefined>>,
+  cwd?: string,
+): Promise<string | null> => {
+  if (PROVIDER_ENV.some((name) => (env[name] ?? '').trim() !== '')) return null
+  const reads = await layerReads(home, cwd)
+  return reads === null || layersOverride(reads.map(layerOf)) ? null : 'openai'
+}
+
+/**
+ * What the same files, variables and launch overrides say of the provider and its address, for telling one set-up of
+ * Codex from another (`AgentRuntime.setupAt`): never a key and never a model.
+ */
+export const codexSetup = async (
+  home: string | null,
+  env: Readonly<Record<string, string | undefined>>,
+  overrides: readonly string[],
+  cwd?: string,
+): Promise<string> => JSON.stringify([
+  ...PROVIDER_ENV.flatMap((name) => env[name]?.trim() ? [`${name}=${plainAddress(env[name]!)}`] : []),
+  ...overrides.flatMap(providerSettings),
+  ...(await layerReads(home, cwd) ?? [{ kind: 'unreadable' } as const])
+    .flatMap((read) => read.kind === 'text' ? providerSettings(read.text) : read.kind === 'unreadable' ? [read.kind] : []),
+])

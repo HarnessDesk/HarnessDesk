@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { ExtensionKernel, type HarnessContext } from '@harnessdesk/cordis-host'
-import { FLOW_BOARD_TOOL_NAMES, runtimeId, sessionId, type AgentSession, type ApprovalDecision, type FlowExecution, type GoalView, type Intent, type TriggerHistoryPage, type WireNotification } from '@harnessdesk/protocol'
+import { FLOW_BOARD_TOOL_NAMES, runtimeId, sessionId, type AgentSession, type ApprovalDecision, type PhoneQuestionCard, type FlowExecution, type GoalView, type Intent, type TriggerHistoryPage, type WireNotification } from '@harnessdesk/protocol'
 
 import { GatedRegistry } from '../src/ceilings/gate.js'
 import { QUESTION_STOP } from '../src/findings/rounds.js'
@@ -81,6 +81,19 @@ test('on a run a person started, a Seat’s question has no deadline: it waits f
   const now = await execution(d, run.id)
   assert.equal(now.state, 'running')
   assert.equal(now.operations.some((one) => one.key.includes(':answer:')), false, 'no answer is handed over in a turn of its own')
+})
+
+test('a Seat’s question on a run that sets no wait closes with its turn when a person presses Stop', E2E, async (t) => {
+  const d = await desk(t, undefined, { questionTimers: manualTimers() })
+  const run = await start(d, FLOW, TASK)
+  const [card] = await claimed(d, run.goal, 'fixer', 1)
+  const at = { runtime: card!.claim!.runtime as never, sessionId: card!.claim!.sessionId as never }
+  const session = d.runtimes.find((one) => one.info.id === card!.claim!.runtime)!.sessions.get(card!.claim!.sessionId)!
+  const answered = session.askQuestion('qu-stopped' as never, 'Which base branch?', OPTIONS)
+  await whenChanged(d, () => d.host.registry.hasApproval(at.runtime, at.sessionId, 'qu-stopped' as never) ? true : null, 'the question on the desk')
+  await d.host.call('turn/interrupt', at)
+  assert.equal(d.host.registry.hasApproval(at.runtime, at.sessionId, 'qu-stopped' as never), false, 'no run would hear an answer')
+  assert.deepEqual(await answered, { type: 'cancel' }, 'the agent is told nobody answered')
 })
 
 test('only a proven live flow board tool is answered automatically; spoofed and released requests reach the person', E2E, async (t) => {
@@ -209,7 +222,9 @@ const stoppedOnAQuestion = async (
     releaseStop(): void
     releaseAnswer(): void
   },
-): Promise<Asking & { readonly stoppingHold?: ReturnType<NonNullable<typeof holdStopping>> }> => {
+  declinable = false,
+  typed = false,
+): Promise<Asking & { readonly stoppingHold?: ReturnType<NonNullable<typeof holdStopping>>; readonly initialQuestion?: PhoneQuestionCard }> => {
   const timers = manualTimers()
   const repo = await makeRepo('hd-flow-question-')
   await commitTriggers(repo, TRIAGE)
@@ -238,9 +253,12 @@ const stoppedOnAQuestion = async (
   const history = await d.host.call('trigger/history', { root, id: 'triage' }) as TriggerHistoryPage
   const runId = history.items.find((one) => one.goal === goal && one.run)!.run!
   const session = d.runtime.sessions.get(card!.session)!
-  void session.askQuestion('qu-base' as never, 'Which base branch should the fix go on?', OPTIONS)
+  void session.askQuestion('qu-base' as never, 'Which base branch should the fix go on?', OPTIONS, declinable, typed)
   const [timer] = await until(() => (timers.live.size === 1 ? [...timers.live.values()] : null), 'the question’s wait set')
   assert.equal(timer!.ms, 5 * 60_000, 'this machine’s default wait: five minutes')
+  const initialQuestion = declinable ? (await d.host.call('workspace/thread/read', {
+    id: `${d.runtime.info.id}:${card!.session}`, questionOptions: true,
+  })).questions?.[0] : undefined
   const stoppingHold = holdStopping?.(d.host)
   timers.fireAll()
   const stalled = await until(async () => {
@@ -250,7 +268,7 @@ const stoppedOnAQuestion = async (
   assert.match(stalled.reason ?? '', /asked a question nobody can answer/)
   await stoppingHold?.stopped
   assert.equal(session.busy, Boolean(stoppingHold), 'the Seat’s turn stays live only while the test holds the stop')
-  return { d, timers, run: stalled, card: card!, session, sent, sendOptions, denials, ...(stoppingHold ? { stoppingHold } : {}) }
+  return { d, timers, run: stalled, card: card!, session, sent, sendOptions, denials, ...(initialQuestion ? { initialQuestion } : {}), ...(stoppingHold ? { stoppingHold } : {}) }
 }
 
 const hasQuestion = (a: Asking): boolean =>
@@ -816,4 +834,85 @@ test('a stopped question refused before settlement proves its answer was not del
   await assert.rejects(answerIt(a), (error: any) => error === refusal && error.approvalNotDelivered === true)
   assert.equal(a.sent.length, sent)
   assert.equal(hasQuestion(a), true)
+})
+
+test('two devices answering a stopped question agree on one delivered answer', E2E, async t => {
+  const a = await stoppedOnAQuestion(t)
+  const session = `${a.d.runtime.info.id}:${a.card.session}`
+  const card = (await a.d.host.call('workspace/thread/read', { id: session })).questions![0]!
+  const respond = (choice: string) => a.d.host.call('workspace/question/answer', {
+    session, id: card.id, answers: [{ choices: [choice] }],
+  })
+  const flows = a.d.host.flowsPlane, answer = flows.answerQuestion.bind(flows)
+  let entered!: () => void, deliver!: () => void
+  const inFlight = new Promise<void>(resolve => { entered = resolve })
+  const release = new Promise<void>(resolve => { deliver = resolve })
+  flows.answerQuestion = async (...args) => { entered(); await release; return answer(...args) }
+  const before = a.sent.length, first = respond('0')
+  await inFlight
+  const duplicate = respond('0')
+  try {
+    await assert.rejects(respond('1'), /That question is not waiting any more\./)
+    assert.deepEqual(await answerIt(a, { type: 'answers', answers: {} }), { outcome: 'expired', pending: true })
+  } finally { deliver() }
+  await first
+  await duplicate
+  await respond('0')
+  await assert.rejects(respond('1'), /That question is not waiting any more\./)
+  assert.equal(a.sent.length, before + 1)
+  assert.deepEqual(JSON.parse(JSON.stringify(resolutions(a.d.pushed))), [{ outcome: 'decided', decision: ANSWER }])
+})
+
+
+test('a stopped form keeps its card ID and no longer offers Decline', E2E, async t => {
+  const a = await stoppedOnAQuestion(t, undefined, true)
+  const session = `${a.d.runtime.info.id}:${a.card.session}`
+  const card = (await a.d.host.call('workspace/thread/read', { id: session, questionOptions: true })).questions![0]!
+  assert.equal(a.initialQuestion?.canDecline, true)
+  assert.equal(card.id, a.initialQuestion?.id)
+  assert.equal(card.canDecline, undefined)
+  await assert.rejects(a.d.host.call('workspace/question/answer', { session, id: card.id, decline: true, answers: [] }), /That question is not waiting any more/)
+})
+
+test('desktop Decline puts away a stopped form with a cancel', E2E, async t => {
+  const a = await stoppedOnAQuestion(t, undefined, true)
+  const before = a.sent.length
+  assert.equal(await answerIt(a, { type: 'answers', answers: {} }), null)
+  assert.equal(hasQuestion(a), false)
+  assert.deepEqual(a.session.decisions, [{ type: 'cancel' }])
+  assert.equal((await runOf(a)).state, 'stalled')
+  assert.equal(a.sent.length, before)
+})
+
+test('phone and desktop agree on the same typed-only answer to a stopped question', E2E, async t => {
+  const a = await stoppedOnAQuestion(t, undefined, false, true)
+  const session = `${a.d.runtime.info.id}:${a.card.session}`
+  const card = (await a.d.host.call('workspace/thread/read', { id: session, questionOptions: true })).questions![0]!
+  const text = 'Use the release branch.'
+  const before = a.sent.length
+  await a.d.host.call('workspace/question/answer', { session, id: card.id, answers: [{ choices: [], text }] })
+  assert.equal(await answerIt(a, { type: 'answers', answers: {}, text: { q: text } }), null)
+  assert.deepEqual(await answerIt(a, { type: 'answers', answers: {}, text: { q: 'Use main.' } }), { outcome: 'expired' })
+  assert.equal(a.sent.length, before + 1)
+})
+
+test('a decline reaches the form while its timed-out turn is still live', E2E, async t => {
+  const a = await stoppedOnAQuestion(t, host => {
+    const flows = host.flowsPlane, stop = flows.stopForQuestion.bind(flows)
+    let held!: () => void, releaseStop!: () => void
+    const stopped = new Promise<void>(resolve => { held = resolve })
+    const release = new Promise<void>(resolve => { releaseStop = resolve })
+    flows.stopForQuestion = async (...args) => {
+      const result = await stop(...args)
+      held()
+      await release
+      return result
+    }
+    return { stopped, releaseStop, answering: Promise.resolve(), releaseAnswer: () => {} }
+  }, true)
+  try {
+    const session = `${a.d.runtime.info.id}:${a.card.session}`
+    await a.d.host.call('workspace/question/answer', { session, id: a.initialQuestion!.id, decline: true, answers: [] })
+    assert.deepEqual(a.session.decisions, [{ type: 'answers', answers: {} }])
+  } finally { a.stoppingHold!.releaseStop() }
 })

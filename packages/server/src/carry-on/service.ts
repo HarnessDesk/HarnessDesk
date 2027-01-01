@@ -18,8 +18,10 @@ import {
   type CarryOnSide,
   type CarryOnTarget,
   type ModelInfo,
+  type SpentLimit,
   type Turn,
   type TurnError,
+  type UserContent,
 } from '@harnessdesk/protocol'
 
 import {
@@ -28,6 +30,7 @@ import {
   chooseModel,
   decide,
   limitCauseOf,
+  modelNameOf,
   targetStateOf,
   type CarryOnAction,
   type CarryOnCandidate,
@@ -142,6 +145,8 @@ export interface CarryOnPorts {
   /** A fresh meter read of one account, null when it has none. */
   readonly meter: (runtime: string) => Promise<CarryOnMeter | null>
   readonly models: (runtime: string) => Promise<readonly ModelInfo[]>
+  /** The models last read of it, for their names only; never a call. */
+  readonly knownModels?: (runtime: string) => readonly ModelInfo[]
   /** The model the conversation is on, when the host knows it. */
   readonly modelOf: (runtime: string, sessionId: string) => string | undefined
   readonly titleOf: (runtime: string, sessionId: string) => string
@@ -184,14 +189,20 @@ export interface CarryOnPorts {
     /** The queued packet was removed before its dispatch boundary. */
     removed?: () => void,
     /** Waited for right before the message leaves; what it throws refuses the send, with nothing sent. */
-    lastLook?: () => Promise<void>) => Promise<void>
+    lastLook?: () => Promise<void>,
+    /** The person's own last message, sent after a packet as theirs. */
+    message?: readonly UserContent[]) => Promise<void>
   /**
    * A new conversation on `runtime` in the stuck conversation's own folder, with carry-on's lease on the handle its
    * creation attached, taken at the attachment (null when the host could not say).
    */
   readonly create: (runtime: string, from: { readonly runtime: string; readonly sessionId: string }, model?: string) => Promise<{ readonly sessionId: string; readonly handle: string | null }>
-  /** The handoff packet, built on the host from the kept transcript. */
-  readonly packet: (from: { readonly runtime: string; readonly sessionId: string }, meta: { readonly fromName: string; readonly fromAccount?: string; readonly at: number; readonly blind?: boolean; readonly billing?: boolean }) => Promise<string>
+  /**
+   * The handoff packet, built on the host from the kept transcript. With `resend`, the runtime it
+   * goes to, the person's last message comes back apart when nothing has answered it: it is sent as theirs, after the
+   * packet. `lost` names what of it could not go along.
+   */
+  readonly packet: (from: { readonly runtime: string; readonly sessionId: string }, meta: { readonly fromName: string; readonly fromAccount?: string; readonly at: number; readonly blind?: boolean; readonly billing?: boolean; readonly limit?: SpentLimit; readonly resend?: string }) => Promise<{ readonly text: string; readonly message?: readonly UserContent[]; readonly lost?: readonly string[] }>
   readonly record: (runtime: string, sessionId: string, item: CarryOnItem, turnId: string) => boolean | Promise<boolean>
   readonly publish: (key: CarryOnKey, incident: CarryOnIncidentView | null, resolvedByReply?: true) => void
   readonly accountRecovered?: (runtime: string, sessionId: string, turnId: string) => void
@@ -440,7 +451,7 @@ export class CarryOnService {
     }
     return {
       incidentId: record.incidentId, ...(record.question ? { question: record.question } : {}), runtime: runtimeId(record.runtime), sessionId: makeSessionId(record.sessionId), owner: record.owner,
-      state: record.state, cause: record.cause, from: record.from,
+      state: record.state, cause: record.cause, ...(record.limit ? { limit: record.limit } : {}), turnId: record.turnId, from: record.from,
       ...(record.to ? { to: record.to } : {}), ...(record.mode ? { mode: record.mode } : {}),
       ...(record.link ? { link: { runtime: runtimeId(record.link.runtime), sessionId: makeSessionId(record.link.sessionId) } } : {}),
       ...(record.resetsAt !== null ? { resetsAt: record.resetsAt } : {}),
@@ -448,6 +459,11 @@ export class CarryOnService {
       openedAt: record.openedAt, choices: { ...(target ? { target } : {}), wait, ...(this.#back(record) && !this.#looks(record) ? { continue: true as const } : {}) }, others, alwaysScope: record.alwaysScope,
       ...(record.note ? { note: record.note } : {}),
     }
+  }
+
+  /** A model by the name its agent gives it, as everywhere else in the app. */
+  #called(runtime: string, model: string | undefined): string | undefined {
+    return modelNameOf(this.ports.knownModels?.(runtime) ?? [], model)
   }
 
   #publish(record: CarryOnRecord, resolvedByReply?: true): void {
@@ -463,7 +479,7 @@ export class CarryOnService {
     try {
       const { link, ...rest } = extra
       return await this.ports.record(at.runtime, at.sessionId, {
-        id: itemId(id), type: 'carryOn', phase, cause: snapshot.cause, from: snapshot.from,
+        id: itemId(id), type: 'carryOn', phase, cause: snapshot.cause, ...(snapshot.limit ? { limit: snapshot.limit } : {}), from: snapshot.from,
         ...(snapshot.resetsAt !== null && (phase === 'waiting' || phase === 'stopped' || phase === 'exhausted') ? { resetsAt: snapshot.resetsAt } : {}),
         ...rest, ...(link ? { link: { runtime: runtimeId(link.runtime), sessionId: makeSessionId(link.sessionId) } } : {}),
       }, anchor.turnId)
@@ -640,7 +656,7 @@ export class CarryOnService {
     const first = reservation.markerIds.length - reservation.slots
     const markers = entries.map((one, at): CarryOnUnwritten => {
       const marker: CarryOnUnwritten = { ...one, id: reservation.markerIds[first + at]!, prospective: true,
-        snapshot: { cause: record.cause, from: { name: record.from.name, ...(record.from.account ? { account: record.from.account } : {}), ...(record.from.model ? { model: record.from.model } : {}) }, resetsAt: record.resetsAt },
+        snapshot: { cause: record.cause, ...(record.limit ? { limit: record.limit } : {}), from: { name: record.from.name, ...(record.from.account ? { account: record.from.account } : {}), ...(record.from.model ? { model: record.from.model } : {}) }, resetsAt: record.resetsAt },
         ...(incarnation ? { receipt: { operationId: reservation.id, incidentId: record.incidentId, incarnation, ceilingBytes: 245_760 } } : {}) }
       if (!marker.receipt) return marker
       return { ...marker, receipt: { ...marker.receipt, ceilingBytes: markerReceiptCeiling(marker) } }
@@ -777,7 +793,7 @@ export class CarryOnService {
     const id = reservation.markerIds[reservation.markerIds.length - reservation.slots]!
     const anchor = { kind: 'turn' as const, turnId: record.turnId }
     const marker: CarryOnUnwritten = { id, runtime: record.runtime, sessionId: record.sessionId, phase, ...extra, anchor,
-      snapshot: { cause: record.cause, from: { name: record.from.name, ...(record.from.account ? { account: record.from.account } : {}), ...(record.from.model ? { model: record.from.model } : {}) }, resetsAt: record.resetsAt } }
+      snapshot: { cause: record.cause, ...(record.limit ? { limit: record.limit } : {}), from: { name: record.from.name, ...(record.from.account ? { account: record.from.account } : {}), ...(record.from.model ? { model: record.from.model } : {}) }, resetsAt: record.resetsAt } }
     const staged = await this.#put({ ...record, unwritten: [...(record.unwritten ?? []), marker],
       reservation: { ...reservation, slots: reservation.slots - 1, stage: 'effect' } })
     const written = await this.#mark(staged, marker, phase, extra, id, anchor, marker.snapshot)
@@ -829,7 +845,7 @@ export class CarryOnService {
     const meter = carryOnMayTake(turn)
       ? await this.ports.meter(runtime).catch(() => null) : null
     return this.#incidents.serial(async (): Promise<boolean> => {
-      const cause = failed ? limitCauseOf(turn.error ?? { code: 'unknown' }, meter) : null
+      const cause = failed ? limitCauseOf(turn.error ?? { code: 'unknown' }, meter, ending.at) : null
       if (failed && !fence()) return false
       // A turn already answered stays answered, even after its incident moved to another account.
       if (failed && this.#incidents.handled(runtime, sessionId, turn.id)) return this.live(runtime, sessionId)
@@ -862,7 +878,7 @@ export class CarryOnService {
         } else {
           if (prior.runtime === runtime && prior.sessionId === sessionId && prior.turnId === turn.id) return true
           // The continuation hit a limit too: the same incident goes on, in the conversation that now carries it.
-          await this.#reopen(prior, runtime, sessionId, turn.id, cause, meter, fence, ending, turn.error?.resetsAt)
+          await this.#reopen(prior, runtime, sessionId, turn.id, cause, meter, fence, ending, turn.error)
           return true
         }
       }
@@ -884,8 +900,8 @@ export class CarryOnService {
       if (owner === 'lead') return false
       if (owner === 'seat' && !(this.ports.seat && await this.ports.seat.of(runtime, sessionId).catch(() => null))) return false
       if (owner === 'chat' && this.#hasReplyAfter(runtime, sessionId, turn.id, ending.at)) return false
-      if (cause === 'throttle') { await this.#throttle(own, runtime, sessionId, turn.id, fence, owner, ending, meter, turn.error?.resetsAt); return true }
-      await this.#open(runtime, sessionId, turn.id, cause, meter, fence, owner, ending, own?.throttle ? own : undefined, turn.error?.resetsAt)
+      if (cause === 'throttle') { await this.#throttle(own, runtime, sessionId, turn.id, fence, owner, ending, meter, turn.error); return true }
+      await this.#open(runtime, sessionId, turn.id, cause, meter, fence, owner, ending, own?.throttle ? own : undefined, turn.error)
       return true
     }).catch(error => { if (!(error instanceof CarryOnCapacityError)) throw error; this.#capacity({ runtime, sessionId }); return true })
   }
@@ -1053,12 +1069,12 @@ export class CarryOnService {
 
   // ------------------------------------------------------------ the steps
 
-  async #throttle(own: CarryOnRecord | undefined, runtime: string, sessionId: string, turnId: string, fence: Fence, owner: CarryOnOwner, ending: AsItEnded, meter?: CarryOnMeter | null, stated?: number): Promise<void> {
+  async #throttle(own: CarryOnRecord | undefined, runtime: string, sessionId: string, turnId: string, fence: Fence, owner: CarryOnOwner, ending: AsItEnded, meter?: CarryOnMeter | null, error?: TurnError | null): Promise<void> {
     const spent = own?.throttle ? own.backoff ?? 0 : 0
     if (spent >= RETRY_ATTEMPTS) {
       // Backed off twice and still refused: a limit after all. The last refusal's stated reset goes with it, so
       // "Wait until reset" has a time to wait for (#2546).
-      await this.#open(runtime, sessionId, turnId, 'rateLimit', meter ?? null, fence, owner, ending, own, stated)
+      await this.#open(runtime, sessionId, turnId, 'rateLimit', meter ?? null, fence, owner, ending, own, error)
       return
     }
     const described = this.ports.describe(runtime)
@@ -1075,31 +1091,34 @@ export class CarryOnService {
   }
 
   /** When the account a turn ran out on is back, as far as anything says; it may have come while the meter was read. */
-  #backAt(runtime: string, cause: CarryOnCause, ended: number, meter: CarryOnMeter | null, stated: number | undefined): number | null {
+  #backAt(runtime: string, cause: CarryOnCause, ended: number, meter: CarryOnMeter | null, error: TurnError | null | undefined): number | null {
+    const stated = error?.resetsAt
     // A billing refusal has no window that comes back: a meter's reset would offer a wait that ends refused again.
     if (cause === 'billing') return null
     // Read after the reset the refusal names, a meter with room again gives the next one, which nothing waits for.
     if (stated !== undefined && stated > ended && stated <= this.#now() && meter && !meter.reached && !meter.blocked) return stated
+    // The meter answers for the account; for one model's window the refusal knows best.
+    if (error?.limit?.model && stated !== undefined && stated > ended) return stated
     return firstReset(ended, meter?.resetsAt, stated, this.ports.rank(runtime).resetsAt)
   }
 
-  async #open(runtime: string, sessionId: string, turnId: string, cause: CarryOnCause, meter: CarryOnMeter | null, fence: Fence, owner: CarryOnOwner, ending: AsItEnded, throttled?: CarryOnRecord, stated?: number): Promise<void> {
+  async #open(runtime: string, sessionId: string, turnId: string, cause: CarryOnCause, meter: CarryOnMeter | null, fence: Fence, owner: CarryOnOwner, ending: AsItEnded, throttled?: CarryOnRecord, error?: TurnError | null): Promise<void> {
     const described = this.ports.describe(runtime)
     const agent = described?.agent ?? runtime
     const model = this.ports.modelOf(runtime, sessionId)
     const rule = this.ports.policy(agent)
     const now = this.#now()
-    const resetsAt = this.#backAt(runtime, cause, ending.at, meter, stated)
+    const resetsAt = this.#backAt(runtime, cause, ending.at, meter, error)
     // Markers an earlier incident here still waits to write go on with this one.
     const previous = this.#incidents.get(runtime, sessionId)
     const waiting = previous?.unwritten
     // Preserve unknown accepted legacy fields; explicitly reset the previous incident's known transient fields.
     const claimed = await this.#put({
       ...previous, to: undefined, toRuntime: undefined, mode: undefined, link: undefined, watch: undefined,
-      turnStartedAt: undefined, note: undefined, uncertain: undefined, agreed: undefined, question: undefined, agents: undefined, throttle: undefined, backoff: undefined, model: undefined,
+      turnStartedAt: undefined, note: undefined, uncertain: undefined, agreed: undefined, question: undefined, agents: undefined, throttle: undefined, backoff: undefined, model: undefined, limit: undefined,
       ...(waiting?.length ? { unwritten: waiting } : {}),
-      incidentId: randomUUID(), runtime, sessionId, owner, state: 'deciding', cause, turnId, agent,
-      from: side(described, runtime, model), ...(model ? { model } : {}),
+      incidentId: randomUUID(), runtime, sessionId, owner, state: 'deciding', cause, ...(error?.limit ? { limit: error.limit } : {}), turnId, agent,
+      from: side(described, runtime, this.#called(runtime, model)), ...(model ? { model } : {}),
       resetsAt, nextAt: null, openedAt: now, lastAt: now,
       account: UNTOLD,
       tried: [], hops: 0, ...(throttled?.backoff ? { backoff: throttled.backoff } : {}), alwaysScope: rule.from,
@@ -1115,18 +1134,18 @@ export class CarryOnService {
   }
 
   /** A continuation hit a limit too: the rule decides again, with what was tried carried over. An answer was for one move. */
-  async #reopen(prior: CarryOnRecord, runtime: string, sessionId: string, turnId: string, cause: CarryOnCause, meter: CarryOnMeter | null, fence: Fence, ending: AsItEnded, stated?: number): Promise<void> {
+  async #reopen(prior: CarryOnRecord, runtime: string, sessionId: string, turnId: string, cause: CarryOnCause, meter: CarryOnMeter | null, fence: Fence, ending: AsItEnded, error?: TurnError | null): Promise<void> {
     const described = this.ports.describe(runtime)
     const agent = described?.agent ?? runtime
     const rule = this.ports.policy(agent)
     const now = this.#now()
     const model = this.ports.modelOf(runtime, sessionId)
-    const resetsAt = this.#backAt(runtime, cause, ending.at, meter, stated)
+    const resetsAt = this.#backAt(runtime, cause, ending.at, meter, error)
     const tried = [...new Set([...prior.tried, prior.runtime, runtime])].slice(-16)
-    const { watch: _w, to: _t, toRuntime: _r, mode: _m, link: _l, note: _n, turnStartedAt: _s, agreed: _a, account: _f, ...kept } = prior
+    const { watch: _w, to: _t, toRuntime: _r, mode: _m, link: _l, note: _n, turnStartedAt: _s, agreed: _a, account: _f, limit: _lim, ...kept } = prior
     const moved = runtime !== prior.runtime || sessionId !== prior.sessionId
     const claimed = await this.#put({
-      ...kept, runtime, sessionId, state: 'deciding', cause, turnId, agent, from: side(described, runtime, model), ...(model ? { model } : {}),
+      ...kept, runtime, sessionId, state: 'deciding', cause, ...(error?.limit ? { limit: error.limit } : {}), turnId, agent, from: side(described, runtime, this.#called(runtime, model)), ...(model ? { model } : {}),
       // A new question, about this agent: an answer to the last one does not fit it, nor does the place its rule was read from.
       question: (prior.question ?? 0) + 1, alwaysScope: rule.from, agents: [...new Set([...prior.agents ?? [], prior.agent])].slice(-16),
       resetsAt, nextAt: null, lastAt: now, tried, account: UNTOLD,
@@ -1233,8 +1252,8 @@ export class CarryOnService {
       this.#capacity(record)
       return this.#settleReserved(record, { state: 'asked', nextAt: null, note: 'The destination has protected carry-on history.' })
     }
-    const chosen = chooseModel(record.model, models, target.agent === record.agent)
-    const to = side(destination, target.name, chosen.model)
+    const chosen = chooseModel(record.model, models, target.agent === record.agent, record.from.model)
+    const to = side(destination, target.name, modelNameOf(models, chosen.model))
     // The account it leaves is tried too, so a continuation that hits a limit never bounces straight back.
     const tried = [...new Set([...record.tried, record.runtime, target.runtime])].slice(-16)
     // The send is guarded: on disk before it leaves, so a restart asks rather than resends.
@@ -1312,7 +1331,7 @@ export class CarryOnService {
     }
     let opened: Opened | undefined
     try {
-      const text = await this.ports.packet(from, { fromName: record.from.name, ...(record.from.account ? { fromAccount: record.from.account } : {}), at: record.openedAt, ...(record.cause === 'billing' ? { billing: true } : {}) })
+      const { text, message, lost } = await this.ports.packet(from, { fromName: record.from.name, ...(record.from.account ? { fromAccount: record.from.account } : {}), at: record.openedAt, resend: target.runtime, ...(record.limit ? { limit: record.limit } : {}), ...(record.cause === 'billing' ? { billing: true } : {}) })
       if (!fence()) return yieldTo()
       const made = await this.ports.create(target.runtime, from, chosen.model)
       const created = made.sessionId
@@ -1329,7 +1348,7 @@ export class CarryOnService {
       if (!incarnation || incarnation.length > 300) throw new Error('The continuation owner could not be identified.')
       const staged = await this.#stage(current, [
         { ...from, phase: 'left', ...leaving, anchor: { kind: 'turn', turnId: record.turnId } },
-        { ...link, phase: 'arrived', to, mode: 'handoff', link: from, anchor: { kind: 'continuation', operationId: reservation.id } },
+        { ...link, phase: 'arrived', to, mode: 'handoff', link: from, ...(lost?.length ? { note: `Not passed on: ${lost.join(', ')}`.slice(0, 300) } : {}), anchor: { kind: 'continuation', operationId: reservation.id } },
       ], incarnation)
       current = staged.record
       const [, arrival] = staged.markers as [CarryOnUnwritten, CarryOnUnwritten]
@@ -1337,7 +1356,7 @@ export class CarryOnService {
       const markLeft = (turns: readonly string[]) => { dispatched = true; known = turns }
       const watch = { ...link, pending: true as const }
       const receipt = this.#arrivalReceipt(current.incidentId, reservation.id, arrival.id!, link, incarnation, () => known, watch)
-      await this.ports.send(link.runtime, link.sessionId, text, 'packet', fence, markLeft, false, receipt, this.#unconfirmedReceipt(current.incidentId, reservation.id, arrival.id!, watch), this.#removedReceipt(current.incidentId, reservation.id, arrival.id!, link, incarnation, watch))
+      await this.ports.send(link.runtime, link.sessionId, text, 'packet', fence, markLeft, false, receipt, this.#unconfirmedReceipt(current.incidentId, reservation.id, arrival.id!, watch), this.#removedReceipt(current.incidentId, reservation.id, arrival.id!, link, incarnation, watch), undefined, message)
       // Queue admission may precede the actual send; leave both intents prospective until its receipt.
       return this.#settleReserved(current, { state: 'moved', watch })
 
@@ -1367,8 +1386,8 @@ export class CarryOnService {
       this.#capacity(record)
       return this.#settleReserved(record, { state: 'asked', nextAt: null, note: 'The destination has protected carry-on history.' })
     }
-    const chosen = chooseModel(record.model, models, target.agent === record.agent)
-    const to = side(destination, target.name, chosen.model)
+    const chosen = chooseModel(record.model, models, target.agent === record.agent, record.from.model)
+    const to = side(destination, target.name, modelNameOf(models, chosen.model))
     const tried = [...new Set([...record.tried, record.runtime, target.runtime])].slice(-16)
     let note = joinNotes(chosen.note, this.#skipped(record))
     const blind = (await seat.of(from.runtime, from.sessionId).catch(() => null))?.blind === true
@@ -1421,7 +1440,7 @@ export class CarryOnService {
         await this.ports.send(moved.runtime, moved.sessionId, CONTINUE_TEXT, 'continue', fence, mark, true, receipt, this.#unconfirmedReceipt(current.incidentId, reservation.id, marker.id!, watch))
         return this.#settleReserved(current, { state: 'moved', runtime: moved.runtime, sessionId: moved.sessionId, mode, watch, ...(note ? { note } : {}) }, from)
       }
-      const text = await this.ports.packet(from, { fromName: record.from.name, ...(record.from.account ? { fromAccount: record.from.account } : {}), at: record.openedAt, ...(blind ? { blind } : {}), ...(record.cause === 'billing' ? { billing: true } : {}) })
+      const { text } = await this.ports.packet(from, { fromName: record.from.name, ...(record.from.account ? { fromAccount: record.from.account } : {}), at: record.openedAt, ...(record.limit ? { limit: record.limit } : {}), ...(blind ? { blind } : {}), ...(record.cause === 'billing' ? { billing: true } : {}) })
       current = await this.#settle(current, { mode: 'handoff', link: moved, ...(note ? { note } : {}) })
       const leaving = { to, mode: 'handoff' as const, link: moved, ...(note ? { note } : {}) }
       const staged = await this.#stage(current, [

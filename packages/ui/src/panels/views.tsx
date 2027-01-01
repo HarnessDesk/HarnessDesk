@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useMemo,
+  useRef,
   type ComponentType,
   type ReactNode,
 } from 'react'
@@ -317,7 +318,15 @@ export const ShellProvider = ({
 }: {
   actions: ShellActions
   children: ReactNode
-}) => <ShellContext.Provider value={actions}>{children}</ShellContext.Provider>
+}) => {
+  // The shell writes these anew each time it draws. A view is handed the same ones, and each does what the newest does.
+  const latest = useRef(actions)
+  latest.current = actions
+  const names = Object.keys(actions).join()
+  const lasting = useMemo(() => Object.fromEntries(names.split(',').map(name => [name, (...given: unknown[]) =>
+    (latest.current as unknown as Record<string, (...given: unknown[]) => unknown>)[name]!(...given)])) as unknown as ShellActions, [names])
+  return <ShellContext.Provider value={lasting}>{children}</ShellContext.Provider>
+}
 
 export const useShell = (): ShellActions => useContext(ShellContext)
 

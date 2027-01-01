@@ -87,7 +87,7 @@ const render = async (store: AppStore): Promise<void> => {
 it('B6 permanently registers the waiting Findings verb and puts host filters in View', async () => {
   const { store } = rig(undefined)
   await render(store)
-  const decide = container.querySelector<HTMLButtonElement>('[data-slot="page-options"] > button')
+  const decide = container.querySelector<HTMLButtonElement>('[data-bar-act] > button')
   expect(decide?.textContent).toBe('Decide this run')
   expect(decide!.disabled).toBe(true)
   expect(decide!.title).toBe('This Run has no decision waiting')

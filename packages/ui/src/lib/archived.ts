@@ -5,9 +5,12 @@ export interface Archived { readonly runtime: RuntimeId; readonly id: SessionId;
 
 export const countOf = (count: number): string => `${count} ${count === 1 ? 'worktree' : 'worktrees'}`
 
-/** Packages are taken without a question, so whoever takes them says so. */
-export const wentWithPackages = (count: number): string =>
-  `${countOf(count)} ${count === 1 ? 'was removed with its' : 'were removed with their'} packages and build output.`
+export const reportsOf = (count: number): string => `${count} test ${count === 1 ? 'report' : 'reports'}`
+
+/** Packages are taken without a question, so whoever takes them says so. `reports`: the test reports that are in the Trash, those of a worktree that stayed too. Empty when there is neither. */
+export const wentWithPackages = (count: number, reports = 0): string => reports
+  ? `${count ? `${countOf(count)} ${count === 1 ? 'was' : 'were'} removed with what can be made again. ` : ''}${reportsOf(reports)} ${reports === 1 ? 'is' : 'are'} in the Trash.`
+  : !count ? '' : `${countOf(count)} ${count === 1 ? 'was removed with its' : 'were removed with their'} packages and build output.`
 
 /** What an agent answered, as a sentence that can follow another. */
 export const asSentence = (text: string): string => {

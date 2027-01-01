@@ -184,6 +184,8 @@ export const Menu = ({ close, onEscape, children }: { close: () => void; onEscap
       const panel = level.current
       if (!panel || panel.contains(document.activeElement)) return
       if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+      // A select beside the menu keeps its own arrows: they change its value.
+      if (event.target instanceof Element && event.target.closest('select')) return
       const rows = [...panel.querySelectorAll<HTMLElement>(ROW_SELECTOR)]
       const target = event.key === 'ArrowDown' ? rows[0] : rows[rows.length - 1]
       if (!target) return
@@ -330,7 +332,6 @@ export interface MenuItemProps {
   readonly meter?: ReactNode
   readonly hintId?: string
   readonly selected?: boolean
-  readonly teamPage?: string
   /** Marks the app's current account/session independently of checked semantics. */
   readonly current?: boolean
   /** Exposes a row-owned disclosure without surrendering menu keyboard behavior. */
@@ -369,7 +370,6 @@ export const MenuItem = ({
   meter,
   hintId,
   selected,
-  teamPage,
   current,
   expanded,
   danger,
@@ -389,7 +389,6 @@ export const MenuItem = ({
   const describedBy = group?.id ?? (reason ? reasonId : undefined)
   return (
     <DropdownMenuItem
-      data-team-page={teamPage}
       ref={ref}
       render={<button type="button" disabled={off} />}
       nativeButton

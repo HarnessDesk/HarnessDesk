@@ -96,7 +96,7 @@ export const StorageSection = () => {
   const candidates = preview?.candidates ?? [], clean = candidates.filter(row => row.clean), dirty = candidates.filter(row => !row.clean)
   const selected = candidates.filter(row => row.clean || includeDirty)
   const candidate = (row: StorageCandidate, inventory = false) => <Fragment key={row.path}>
-    <Row title={<span title={row.path}>{sessionLabel(row.title, null)}</span>} control={<>
+    <Row title={<span title={row.path}>{sessionLabel({ title: row.title })}</span>} control={<>
       <RowValue>{snapshot.runtimes.find(info => info.id === row.runtime)?.presentation.name ?? 'Unavailable runtime'}</RowValue>
       <RowValue>{bytes(row.bytes)}</RowValue>
     </>} />
@@ -112,7 +112,6 @@ export const StorageSection = () => {
   useEffect(() => { if (!destinationActive) { setReviewing(false); setClearing(false) } }, [destinationActive])
 
   return <>
-    <PageExplanation>See what takes up space and clean up cached previews or inactive worktrees.</PageExplanation>
     {problem && !reviewing && <Note tone="bad">{problem}</Note>}
     <Rows>
       <Row title="Conversation database" reading={readingValue(usage?.database)} />
@@ -157,7 +156,7 @@ export const StorageSection = () => {
         </>}
         {!!preview.kept?.length && <>
           <SectionHead level="label" name="Worktrees that stay" />
-          <Rows>{preview.kept.map(row => <Row key={row.path} title={<span title={row.path}>{sessionLabel(row.title, null)}</span>} desc={row.reason} />)}</Rows>
+          <Rows>{preview.kept.map(row => <Row key={row.path} title={<span title={row.path}>{sessionLabel({ title: row.title })}</span>} desc={row.reason} />)}</Rows>
         </>}
         <Row title="Space freed" control={<RowValue>{bytes(selected.reduce((sum, row) => sum + row.bytes, 0))}</RowValue>} />
       </>}

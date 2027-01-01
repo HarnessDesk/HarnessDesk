@@ -196,7 +196,7 @@ for (const theme of ['light', 'dark'] as const) for (const width of [1440, 720])
             { tone: 'quiet', text: 'Has not taken a job in this Run.' },
           ],
         } }));
-        for (const placement of ['overlay', 'docked']) {
+        for (const placement of ['conversation', 'docked']) {
           const approvalHost = document.createElement('section');
           approvalHost.style.cssText = 'position:relative;width:580px;max-width:100%;height:400px';
           document.body.append(approvalHost);
@@ -245,7 +245,7 @@ for (const theme of ['light', 'dark'] as const) for (const width of [1440, 720])
       expect(line.actual).toEqual(line.expected)
       expect(line.height).toBeGreaterThanOrEqual(line.floor)
     }
-    await expect(page.locator('[data-slot=approval-dialog-scope] [role=dialog]')).toBeVisible()
+    await expect(page.locator('[data-slot="approval-card"][data-chat-request]')).toBeVisible()
     await expect(page.locator('[data-slot="agent-card-band"]').filter({ hasText: 'The context budget is nearly full.' })).toBeVisible()
     const bareControl = page.locator('[data-slot="row"]').filter({ hasText: 'Choose a folder' })
     const bareGeometry = await bareControl.evaluate(element => ({
@@ -279,10 +279,10 @@ for (const theme of ['light', 'dark'] as const) for (const width of [1440, 720])
     }
     expect(faults).toEqual([])
     // The approval's hanging mark shares a text column with the body;
-    // its outer edge is modal in an overlay and card-sized when docked.
+    // the conversation and Team both use the card inset.
     for (const surface of await page.evaluate(readInsets, [
-      { selector: '[data-slot="approval-dialog-scope"] [role="dialog"]', tier: 'dialog' },
-      { selector: '[data-slot="approval-card"]', tier: 'card' },
+      { selector: '[data-slot="approval-card"][data-chat-request]', tier: 'card' },
+      { selector: '[data-slot="approval-card"]:not([data-chat-request])', tier: 'card' },
     ])) {
       expect(surface.boxes.length, surface.selector).toBeGreaterThan(0)
       for (const box of surface.boxes) expect(box.insets?.every(value => value >= surface.minimum - 2), `${surface.selector}: ${box.insets}`).toBe(true)
@@ -556,7 +556,9 @@ for (const theme of ['light', 'dark'] as const) for (const width of [2000, 720])
       }, token)
       const target = measure === 'canvas' ? geometry.available : Math.min(geometry.available, geometry.cap + geometry.padding)
       expect(Math.abs(geometry.width - target), `${name} measure`).toBeLessThanOrEqual(1)
-      expect(Math.abs(geometry.left - geometry.right), `${name} centred`).toBeLessThanOrEqual(1)
+      // One of a Team's views starts at the gutter in a very wide window too: the name over it stands still while the views change.
+      if (name === 'findings' || name === 'receipt') expect(Math.abs(geometry.left), `${name} starts under its name`).toBeLessThanOrEqual(1)
+      else expect(Math.abs(geometry.left - geometry.right), `${name} centred`).toBeLessThanOrEqual(1)
       expect(geometry.cap, `${name} foundation measure`).toBe({ reading: 736, settings: 784, wide: 1320, canvas: 1320 }[measure])
     }
   })

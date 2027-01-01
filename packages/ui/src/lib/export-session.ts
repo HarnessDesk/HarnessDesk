@@ -44,7 +44,7 @@ const code = (text: string): string => {
 }
 
 const heading = (session: Session): string => {
-  const lines = [`# ${sessionLabel(session.title, session.preview, 'Session')}`, '']
+  const lines = [`# ${sessionLabel(session, 'Session')}`, '']
   lines.push(`- **Workspace:** ${code(session.cwd)}`)
   if (session.git?.branch) lines.push(`- **Branch:** ${code(session.git.branch)}`)
   if (session.settings?.model) lines.push(`- **Model:** ${session.settings.model}`)
@@ -165,7 +165,7 @@ export const downloadMarkdown = (filename: string, body: string): void => {
 }
 
 export const exportFilename = (session: Session): string => {
-  const base = sessionLabel(session.title, session.preview, 'session')
+  const base = sessionLabel(session, 'session')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')

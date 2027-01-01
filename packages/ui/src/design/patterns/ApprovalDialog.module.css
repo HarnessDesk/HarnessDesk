@@ -1,112 +1,100 @@
-.scope,
-.portal,
-.backdrop,
-.viewport {
-  position: absolute;
-  inset: 0;
-}
-
-.scope {
-  --approval-edge-inset: var(--hd-inset-dialog);
-  /* Under the menus, so the Inbox and every other popover opened while a
-     request waits is drawn over it and takes a pointer, not behind it. */
-  z-index: var(--hd-z-window); /* desk: above the conversation's Details drawer and below menus. */
-  pointer-events: none;
-}
-
-/* The conversation behind a request stays readable and scrolls: the scrim
-   only tints it, takes no blur and no pointer, and the surface alone is
-   solid to the pointer. */
-.backdrop {
-  background: var(--hd-scrim);
-  pointer-events: none;
-}
-
-/* On the backdrop's layer, and after it in the tree. `DialogOverlay` carries
-   `z-(--hd-z-dialog)`, and a positioned box at that layer paints over a
-   positioned sibling at `auto` whatever their order — which laid the scrim
-   over the surface and every answer in it, so a pointer could not answer and
-   the dialog itself was drawn blurred. `DialogContent` gives its own overlay
-   and viewport this same layer for the same reason, and the one written
-   second wins the tie. */
-.viewport {
-  /* The dock sets the viewport's lower edge. Its remaining height supplies
-     the two gutters, which shrink before a full answer and its footer do. */
-  --answer-row-height: calc(var(--hd-btn-h) + 2 * var(--approval-edge-inset));
-  --approval-block-inset: clamp(0px, (100% - var(--answer-row-height)) / 2, var(--hd-space-6));
-  bottom: var(--shared-composer-h, 0px);
-  z-index: var(--hd-z-dialog);
-  display: grid;
-  grid-template-rows: var(--approval-block-inset) minmax(0, 1fr) var(--approval-block-inset);
-  place-items: end center; /* desk: center → end center, the request sits at the pane's bottom edge and leaves the transcript readable (#2358) */
-  padding-inline: var(--hd-space-6);
-  pointer-events: none;
-  container: hd-approval / inline-size;
-}
-
-.viewport[data-clear-composer] { place-items: start center; }
-
-.dialog {
-  grid-row: 2;
-  padding: var(--approval-edge-inset);
-  width: min(620px, 100%);
-  /* A bottom grid tile is shorter than the window: scroll the request body
-     within that pane and keep the footer above the shared composer. */
-  max-height: min(72vh, 720px, 100%); /* desk: cap the decision to its tile viewport above the shared dock */
-  display: flex;
-  flex-direction: column;
-  border-radius: var(--hd-surface-radius);
-  background: var(--hd-card-raised); /* desk: surface fill → raised card, the card sank into the page in dark */
-  border: var(--hd-border-width) solid var(--hd-border-strong);
-  box-shadow: var(--hd-surface-shadow);
-  /* The surface never scrolls as a whole: its evidence does (below), so a
-     long command cannot push the answers out of view (blind test S35). */
-  overflow: hidden;
-  outline: none;
-  pointer-events: auto;
-}
-
-/* The question and the answer rows stay in view while the evidence scrolls. */
-.dialog > [data-part='decision'] {
-  flex: 0 1 auto;
-  min-height: 0;
-  align-items: stretch;
-}
-
-.dialog [data-part='decision-body'] {
-  min-height: 0;
-}
-
-.dialog [data-part='decision-evidence'] {
-  flex: 0 1 auto;
-  min-height: 0;
-  /* Room for a focus ring on the edge of what scrolls. */
-  margin: calc(-1 * var(--hd-space-1));
-  padding: var(--hd-space-1);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-.dialog [data-part='decision-actions'] {
-  flex: none;
-}
-
-/* Use each label's natural width to decide when to start another row. A
-   label wider than a row can still wrap at spaces inside its button. */
-.dialog .action {
-  flex: 1 1 max-content; /* desk: 1 1 0 → 1 1 max-content, a long answer is not cut to an equal share */
-  min-width: 0;
-  justify-content: center;
-}
-
 .action { overflow-wrap: normal; }
 
-/* An inline request belongs to the chat's scrolling column. Its full footer
-   stays in normal flow rather than competing with the composer for height. */
 .docked {
   width: 100%;
   outline: none;
   container: hd-approval / inline-size;
+}
+
+.request {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  flex: 0 1 auto;
+}
+
+.conversation {
+  min-block-size: 0;
+}
+
+.conversation:focus-within {
+  box-shadow: inset 0 0 0 var(--hd-border-width) var(--hd-ring);
+}
+
+.summary {
+  display: none; /* desk: the one-line Review control appears only when the evidence cannot fit */
+  align-items: center;
+  gap: var(--hd-space-2);
+  min-inline-size: 0;
+  padding-inline: var(--hd-inset-card);
+}
+
+.summarySubject {
+  min-inline-size: 0;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--hd-space-1);
+  white-space: nowrap;
+  overflow: hidden;
+  font-size: var(--hd-text-sm);
+}
+
+.summaryTitle, .summaryStart {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.summaryTitle:has(+ .summaryExcerpt) { flex-shrink: 0; max-inline-size: 65%; }
+.summaryExcerpt { display: flex; min-inline-size: 0; }
+.summaryStart { flex: 0 1 auto; }
+.summaryEnd { flex-shrink: 0; }
+
+.request[data-approval-compact] .summary { display: flex; }
+.request[data-approval-compact] .conversation { display: none; }
+
+.conversation > [data-part='decision'] { align-items: stretch; }
+
+.conversation > [data-part='decision'],
+.conversation [data-part='decision-body'] {
+  min-block-size: 0;
+  flex: 1 1 auto; /* desk: the card contracts with the dock, leaving title and answers in view */
+}
+
+.conversation [data-part='decision-evidence'] {
+  min-block-size: 0;
+  margin: calc(-1 * var(--hd-space-1));
+  padding: var(--hd-space-1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: var(--hd-space-3); /* desk: what is brought into view stands clear of the soft edge */
+}
+
+.conversation[data-more-evidence] [data-part='decision-evidence'] {
+  mask-image: linear-gradient(to bottom, black calc(100% - var(--hd-space-2)), transparent);
+}
+
+.conversation [data-approval-evidence-content] > [data-slot='approval-reason']:last-child {
+  margin-block-end: 0;
+}
+
+.conversation header, .reviewHeader { align-items: center; }
+.reviewHeader { display: flex; gap: var(--hd-space-2); }
+
+.conversation header,
+.conversation [data-part='decision-actions'],
+.conversation [data-slot='approval-deny-reason'] {
+  flex: none;
+}
+
+.conversation .action {
+  font-size: var(--hd-text);
+  line-height: var(--hd-line-sm);
+  text-align: center;
+}
+
+.conversation [data-part='decision-evidence'] [data-slot='approval-code'] {
+  max-height: none;
 }
 
 .icon {
@@ -118,29 +106,9 @@
   color: var(--hd-warning);
 }
 
-.dialog .action { min-height: var(--hd-btn-h); }
-
 .docked [data-part='decision-evidence'] svg { display: inline-block; vertical-align: middle; }
-/* The number answers only while the card has focus, and focus arrives on
-   pointer down. It stands in a place of its own at the button's end, with the
-   same room before the words: they stay centred, and neither they nor the
-   button move when it comes and goes. */
-@container hd-approval (width > 560px) {
-  .docked .action:has(> .shortcut) {
-    position: relative;
-    padding-inline: calc(var(--hd-space-6) + var(--hd-space-1)); /* desk: --hd-btn-padding-sm → 28px, the number's room on both sides, so the words stay centred */
-  }
-
-  .docked .shortcut {
-    position: absolute;
-    inset-inline-end: var(--hd-space-1);
-    margin-inline-start: 0; /* desk: 4px → 0, the button's end places it */
-  }
-}
-
-/* The same over a pane: while a sentence is being finished elsewhere, no digit answers. */
-.docked:not(:focus-within) .shortcut,
-.dialog:not(:focus-within) .shortcut { visibility: hidden; }
+/* While a sentence is being finished elsewhere, or words stand in the message box, no digit is shown. */
+.docked:not(:focus-within) .shortcut, .docked[data-words] .shortcut { visibility: hidden; }
 
 .queue {
   flex: none;
@@ -192,6 +160,8 @@
   white-space: nowrap;
   font-family: var(--hd-font-code);
 }
+
+.conversation .meta[data-kind='folder'] { margin-block-end: var(--hd-space-1); }
 
 .meta[data-kind='folder'] .metaValue {
   font-family: inherit;
@@ -252,6 +222,72 @@
   margin-inline-start: var(--hd-space-1);
 }
 
+/* Refusals and grants reflow as whole groups before any individual answer wraps. */
+.evenGroup,
+.evenGroup .action {
+  flex: 1 1 max-content; /* desk: grant and refusal groups wrap together on narrow cards */
+}
+
+.evenGroup .action {
+  min-width: 0;
+  justify-content: center;
+}
+
+.fixedAnswers {
+  display: grid; /* desk: the plain answers stay at the ends as the other choices wrap */
+  width: 100%;
+  grid-template-columns: minmax(calc(var(--hd-space-16) + var(--hd-space-8)), max-content) minmax(0, max-content) minmax(0, 1fr) minmax(calc(var(--hd-space-16) + var(--hd-space-12)), max-content);
+  gap: var(--hd-space-2);
+  align-items: stretch; /* desk: one row has one top and one bottom, also where a label takes two lines */
+}
+
+/* Several other choices stand under one another, and the plain answers keep their height beside the last. */
+.fixedAnswers:has(> .fixedMiddle > :nth-child(2)) { align-items: end; }
+
+.fixedAnswers > .action {
+  position: relative;
+  height: auto;
+  min-height: var(--hd-btn-h-sm);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  justify-content: center;
+  text-align: center;
+}
+
+/* The number stands as far from the button's edge as from the words, and has its room on both sides. */
+.fixedAnswers > .action:has(> .shortcut) {
+  padding-inline: var(--hd-space-6);
+}
+
+.fixedAnswers > .action > .shortcut {
+  display: inline;
+  position: absolute;
+  inset-inline-end: var(--hd-space-2);
+  margin-inline-start: 0;
+  padding-inline: var(--hd-space-0-5);
+}
+
+.fixedReason { grid-column: 2; }
+.fixedMiddle { grid-column: 3; }
+.fixedAnswers > .fixedReason, .fixedAnswers > .fixedMiddle { align-items: stretch; }
+.fixedAnswers > .action:last-child { grid-column: 4; }
+.fixedReason .action, .fixedMiddle .action { flex: 1 1 100%; }
+.fixedAnswers .action svg { display: none; }
+
+/* Reserve the keycap space on both sides so a label stays centered as focus moves. */
+@container hd-approval (width > 560px) {
+  .docked .action:not(.fixedAnswers > .action):has(> .shortcut) {
+    position: relative;
+    padding-inline: calc(var(--hd-space-6) + var(--hd-space-1)); /* desk: --hd-btn-padding-sm → 28px, the number's room on both sides, so the words stay centred */
+  }
+
+  .docked .shortcut:not(.fixedAnswers > .action > .shortcut) {
+    position: absolute;
+    inset-inline-end: var(--hd-space-1);
+    margin-inline-start: 0; /* desk: 4px → 0, the button's end places it */
+  }
+}
+
 @container hd-approval (max-width: 560px) {
   .action {
     flex: 1 1 auto;
@@ -259,19 +295,54 @@
   }
 
   .shortcut {
-    display: none;
+    display: none; /* desk: narrow secondary answers use their full width for the label */
   }
+
+  .fixedAnswers {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas: 'reason other' 'no yes';
+    row-gap: 0;
+  }
+
+  /* One other answer has the row over the plain ones to itself, and several stand under one another. */
+  .fixedAnswers:has(> .fixedMiddle:empty) { grid-template-areas: 'reason reason' 'no yes'; }
+  .fixedAnswers:has(> .fixedReason:empty) { grid-template-areas: 'other other' 'no yes'; }
+  .fixedAnswers:has(> .fixedMiddle > :nth-child(2)) { grid-template-areas: 'other other' 'reason reason' 'no yes'; }
+
+  .fixedAnswers > .action:first-child { grid-area: no; }
+  .fixedAnswers > .action:last-child { grid-area: yes; }
+  .fixedReason { grid-area: reason; }
+  .fixedMiddle { grid-area: other; }
+  .fixedReason, .fixedMiddle { margin-block-end: var(--hd-space-2); }
+
+  /* A yes that says more than Allow once takes the room its words need, beside a Decline that needs little. */
+  .fixedAnswers[data-long-yes]:has(> .fixedMiddle:empty) { grid-template-columns: auto auto; }
+
+  /* Review opens where height is short, so its three answers share one row in the narrowest card too. */
+  .request[data-approval-reviewing] .fixedAnswers:not([data-long-yes]):has(> .fixedMiddle:empty):not(:has(> .fixedReason:empty)) {
+    grid-template-columns: minmax(calc(var(--hd-space-16) + var(--hd-space-2)), 1fr) minmax(0, max-content) minmax(calc(var(--hd-space-16) + var(--hd-space-8)), 1fr);
+    grid-template-areas: 'no reason yes';
+  }
+  .request[data-approval-reviewing] .fixedAnswers:not([data-long-yes]):has(> .fixedMiddle:empty) .fixedReason { margin-block-end: 0; }
+  .request[data-approval-reviewing] .fixedAnswers:not([data-long-yes]):has(> .fixedMiddle:empty) .action { padding-inline: var(--hd-space-2); }
+  .request[data-approval-reviewing] .fixedAnswers:not([data-long-yes]):has(> .fixedMiddle:empty):not(:has(> .fixedReason:empty)) .shortcut { display: none; }
 }
 
-/* Refusals and grants reflow as whole groups before any individual answer wraps. */
-.evenGroup,
-.evenGroup .action {
-  flex: 1 1 max-content;
+/* Three answers with short words stand in one row, which has no room for their numbers. */
+@container hd-approval (360px <= width <= 560px) {
+  .fixedAnswers:not([data-long-yes]):has(> .fixedMiddle:empty):not(:has(> .fixedReason:empty)) {
+    grid-template-columns: minmax(calc(var(--hd-space-16) + var(--hd-space-2)), 1fr) minmax(0, max-content) minmax(calc(var(--hd-space-16) + var(--hd-space-8)), 1fr);
+    grid-template-areas: 'no reason yes';
+  }
+  .fixedAnswers:not([data-long-yes]):has(> .fixedMiddle:empty) .fixedReason { margin-block-end: 0; }
+  .fixedAnswers:not([data-long-yes]):has(> .fixedMiddle:empty):not(:has(> .fixedReason:empty)) .action { padding-inline: var(--hd-space-2); }
+  .fixedAnswers:not([data-long-yes]):has(> .fixedMiddle:empty):not(:has(> .fixedReason:empty)) .shortcut { display: none; }
 }
 
-.evenGroup .action {
-  min-width: 0;
-  justify-content: center;
+/* Half of the narrowest card holds the words of an answer and not its number too. */
+@container hd-approval (max-width: 320px) {
+  .fixedAnswers > .action > .shortcut { display: none; }
+  .fixedAnswers > .action:has(> .shortcut) { padding-inline: var(--hd-space-2); }
 }
 
 .disclosure { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hd-space-2); }

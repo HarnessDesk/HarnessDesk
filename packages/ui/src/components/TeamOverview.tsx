@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { seatWorkedMs, turnOfflineMs, type GoalView, type TeamReviewStanding } from '@harnessdesk/protocol'
 
 import {
   AvatarStack, Button, Card, Chip, DisclosureChevron, EmptyState, Section, SectionBody,
@@ -6,7 +7,6 @@ import {
   TableHead, TableHeader, TableRow, Text, InlineParts,
 } from '../design'
 import { useNarrowLayout } from '../lib/use-narrow-layout'
-import { elapsedSince } from '../lib/clock'
 import { sanitizeHtml } from '../lib/sanitize'
 import type { NeedsYouAnswers } from '../lib/needs-you'
 import type { runTimeline } from '../lib/run-timeline'
@@ -47,7 +47,7 @@ const Cost = ({ row, metered }: { row: SeatRow; metered?: boolean }) => (
   </span>
 )
 
-export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, onBoardCard, onSeatAgent, model, timeline, faces, metered, unavailable, onOpen, answers, onRun, runName = 'Run', runReason, runRules, statusLine, defaultExpanded = false, onStop, onWrap, runNeedsYou = false, onFindings, onDecideFindings, runtimeNames, compact = false, pendingInChat = false, onChat, notices }: {
+export const TeamOverview = ({ attention, uncheckedDone = 0, reviewed, onBoard, onTask, onBoardCard, onSeatAgent, model, timeline, faces, metered, unavailable, onOpen, answers, onRun, runName = 'Run', runReason, runRules, statusLine, defaultExpanded = false, onStop, onWrap, review, onAskReview, onTellFix, runNeedsYou = false, onFindings, onDecideFindings, runtimeNames, compact = false, pendingInChat = false, onChat, notices }: {
   compact?: boolean
   /** Questions and news about the seats themselves (a stopped seat's move), first in the body. */
   notices?: ReactNode
@@ -55,6 +55,7 @@ export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, on
   onChat?: () => void
   attention?: readonly OverviewAttention[]
   uncheckedDone?: number | undefined
+  reviewed?: GoalView['reviewed']
   onBoard?: (() => void) | undefined
   onSeatAgent?: () => void
   onTask?: (card: number) => void
@@ -75,6 +76,12 @@ export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, on
   onRun?: () => void
   onStop?: (() => void) | undefined
   onWrap?: (() => void) | undefined
+  /** A Team without a Flow: where the review of its commits stands. While one is owed, it stands where Wrap would. */
+  review?: TeamReviewStanding | undefined
+  /** Asks for it. Absent where the page only reads. */
+  onAskReview?: (() => Promise<void>) | undefined
+  /** Tells those the row names of the card that fixes what it found. */
+  onTellFix?: ((card: number) => Promise<void>) | undefined
   runName?: string
   runReason?: string | null
   runRules?: readonly { readonly id: string }[] | undefined
@@ -123,10 +130,9 @@ export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, on
   const showNow = model.seats.some(row => (row.state === 'working' || row.reason !== null)
     && !cardState(row) && !unavailable?.has(row.seat) && !model.needsYou.some(item => item.seat === row.seat))
   const showCost = model.seats.some(row => row.cost !== null)
-  const elapsed = (row: SeatRow) => {
-    const stopped = cardState(row)
-    return stopped ? stopped.durationMs : row.done ? row.durationMs ?? null : elapsedSince(row.since, now)
-  }
+  // The time the member worked, as its record has it; a running turn counts, less the time it had no connection.
+  const elapsed = (row: SeatRow) => row.ran?.runningSince === undefined ? row.durationMs ?? null
+    : seatWorkedMs(row.ran, now, turnOfflineMs({ status: 'inProgress', completedAt: null, connectionGaps: row.connectionGaps }, now))
   const progress = comparisonProgress(timeline?.rows)
   const run = model.run
   const publication = runPublication(run?.findingRun, run?.publicationOn !== false)
@@ -137,7 +143,16 @@ export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, on
   const publicationWait = Boolean(publication?.needsYou)
   const reasonInWait = findingsWait || (publicationWait && reason === publicationReason)
   const attentionRows = attention ?? overviewAttention(model, {needsYou:runNeedsYou,runReason:reason})
-  const wrapAction = compact && timeline?.header.end ? undefined : onWrap
+  const owed = review && review.state !== 'sent-back' ? review : null
+  const wrapAction = owed || (compact && timeline?.header.end) ? undefined : onWrap
+  const [asking, setAsking] = useState(false)
+  const [askTrouble, setAskTrouble] = useState<string | null>(null)
+  const press = owed?.state === 'waiting' ? onAskReview : owed?.state === 'unheard' && onTellFix ? () => onTellFix(owed.card) : undefined
+  const askReview = async (): Promise<void> => {
+    setAsking(true)
+    setAskTrouble(null)
+    try { await press!() } catch (error) { setAskTrouble(words(error instanceof Error ? error.message : 'They could not be told.')) } finally { setAsking(false) }
+  }
   const pendingRequests = pendingInChat ? attentionRows.filter(row => row.kind === 'request' && row.item.kind !== 'card').length : 0
   const visibleAttention = attentionRows.filter(row =>
     !(pendingInChat && row.kind === 'request' && row.item.kind !== 'card')
@@ -166,16 +181,34 @@ export const TeamOverview = ({ attention, uncheckedDone = 0, onBoard, onTask, on
     return <Row kind="record" layout="record" key={`${row.kind}-${index}`} title={<StateMark state="needs" whole>{named || !why ? [words(row.title), why].filter(Boolean).join(' · ') : why}</StateMark>}
       control={action && <Button variant="outline" size="sm" title={row.kind === 'findings' && !onDecideFindings ? 'You or the reviewer can resolve this wait in Findings.' : undefined} onClick={action}>{actionWords(row)}</Button>} />
   }
-  const wrapRow = (uncheckedDone > 0 || wrapAction) && <ListRow endInset={compact ? 'none' : undefined}
-    data-unchecked-done={uncheckedDone > 0 ? '' : undefined}
-    title={uncheckedDone > 0 ? <Text role="meta">{uncheckedDone} {uncheckedDone === 1 ? 'card' : 'cards'} finished without a check</Text> : null}
+  // One line for what is left: a review still owed says so before anything about checks, and stands in for Wrap.
+  const counted = (n: number) => `${n} ${n === 1 ? 'card' : 'cards'}`
+  const approved = reviewed?.approved ? `${counted(reviewed.approved)} approved by ${words(reviewed.by.join(' and '))}` : null
+  // What no approval and no check answers for, each said as what it is.
+  const partly = reviewed?.since ? `${counted(reviewed.since)} not fully reviewed` : null
+  const loose = [
+    reviewed?.sentBack ? `${counted(reviewed.sentBack)} sent back, nobody on ${reviewed.sentBack === 1 ? 'it' : 'them'}` : null,
+    partly,
+    uncheckedDone > 0 ? `${counted(uncheckedDone)} finished without a check` : null,
+  ].filter(Boolean).join(' · ') || null
+  const left = owed ? owed.state === 'waiting' ? 'Not reviewed yet' : owed.state === 'unheard' ? `${words(owed.by)} hasn’t heard of the review yet` : `${words(owed.by)} has the review`
+    // The standing line says what was sent back, by name; what it does not say stays beside it.
+    : review ? [`${words(review.by)} still asks for changes`, partly].filter(Boolean).join(' · ')
+      : loose
+  // The line is a sentence, so it wraps whole.
+  const wrapRow = (left || approved || wrapAction) && <ListRow wrapTitle endInset={compact ? 'none' : undefined}
+    data-unchecked-done={!review && uncheckedDone > 0 ? '' : undefined}
+    data-review={review?.state}
+    title={left ?? approved ? <Text role="meta">{left ?? approved}</Text> : null}
+    subtitle={askTrouble} wrapSubtitle
     trail={<>
-      {uncheckedDone > 0 && onBoard && <Button variant="link" size="inline-link" onClick={onBoard}>Open Board</Button>}
+      {left && onBoard && <Button variant="link" size="inline-link" onClick={review && onBoardCard ? () => onBoardCard(review.card) : onBoard}>{review ? 'Open task' : 'Open Board'}</Button>}
+      {owed && press && <Button variant="outline" disabled={asking} onClick={() => void askReview()}>{owed.state === 'waiting' ? 'Ask for the review' : `Tell ${words(owed.by)}`}</Button>}
       {wrapAction && <Button variant="outline" onClick={wrapAction}>Wrap</Button>}
     </>} />
   return (
     <div data-slot="team-overview" data-layout={narrow === null ? 'unmeasured' : narrow ? 'narrow' : 'table'} className={compact ? undefined : "min-w-0 overflow-y-auto"}>
-      <Page width={compact ? "canvas" : "wide"} gutter={compact ? "none" : "page"}>
+      <Page width={compact ? "canvas" : "wide"} align="start" gutter={compact ? "none" : "page"}>
         {compact && pendingRequests === 0 && <section aria-label="Run">{statusLine?.(now, !reasonInWait && !timeline?.header.end)}</section>}
         {!compact && run && (
           <Card spacing="compact">

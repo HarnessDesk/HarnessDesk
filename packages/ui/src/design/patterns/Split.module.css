@@ -1,0 +1,99 @@
+.head {
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.letter {
+  justify-content: center;
+  aspect-ratio: 1;
+}
+
+/* Who it is yields to how it stands and to the controls. */
+.head > :nth-child(2):not(.end) {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.who {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: var(--hd-space-2);
+}
+
+.model {
+  min-width: 0;
+  flex: 0 1000 auto;
+}
+
+.facts {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--hd-space-3);
+}
+
+.facts:empty {
+  display: none;
+}
+
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--hd-space-1-5);
+  flex: none;
+  white-space: nowrap;
+}
+
+.end {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--hd-space-2);
+  margin-inline-start: auto;
+}
+
+.doors {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--hd-bar-tool-gap);
+  margin-inline-start: auto;
+}
+
+.names {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+/* One line, however many there are. */
+.names [role='tablist'][data-look] {
+  flex-wrap: nowrap;
+  max-width: none;
+}
+
+/* The transcript and the strips over a chat's own box keep the reading
+   measure and start at the head's edge; the end takes what is left over
+   (`PaneColumn`). A line that scrolls away fades before it reaches the names. */
+.body {
+  --thread-gutter: stable;
+  --thread-top: var(--hd-space-6);
+  --thread-end: max(calc(var(--hd-page-gutter) - var(--hd-scrollbar-width, 8px)), calc(100% - var(--hd-page-gutter) - var(--hd-column) - var(--hd-scrollbar-width, 8px)));
+  --thread-fade: linear-gradient(to bottom, transparent var(--hd-space-2), var(--hd-foreground) var(--hd-space-6));
+  --dock-start: var(--hd-page-gutter);
+  --dock-end: max(var(--hd-page-gutter), calc(100% - var(--hd-page-gutter) - var(--hd-column)));
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* The bottom tiles clear the measured shared composer beneath their own docks. */
+.body[data-clear-composer] {
+  --shared-composer-h: var(--composer-h, 0px);
+}

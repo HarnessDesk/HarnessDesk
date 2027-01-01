@@ -30,6 +30,7 @@ real keystrokes and mouse clicks.
 | Enter **while a turn runs** | Queued. The strip appears, the composer clears ✓ |
 | Enter while the queue is **held** | Joins the back of the queue. The composer says *"Adds to the 1 message already waiting"* (or *N messages*) — never a silent no-op ✓. With something typed, the send button says *Queue after 1 waiting*, and its hover that it waits until you press **Send now**: from the window, this press lets none of them go |
 | **⌘↵** / **Ctrl+↵** where the agent can steer | Steers into the running turn: no new turn, nothing queued ✓ (Codex) |
+| **⌘↵** / **Ctrl+↵** while the agent is busy and no turn is running: starting, or between two turns | Queues, like Enter. **Add to this turn** is not offered, by key or by button, until a turn is running |
 | **⌘↵** / **Ctrl+↵** where it cannot | Queues, exactly like Enter. The placeholder never offers what the runtime refuses ✓ |
 | Holding **⌘** / **Ctrl** for 150 ms where the agent can steer | The queue button becomes **Add to this turn**; releasing the key turns it back. ⌘-clicking it steers ✓ |
 | Text typed while a turn runs, where the agent can steer | An **Add to this turn** button sits beside the queue button, so the pointer can steer without queueing first; it steps aside while the stop is pending ✓ |
@@ -60,6 +61,8 @@ real keystrokes and mouse clicks.
 | Click **✎** (Edit) on a row | Opens that row for editing. Save replaces its text and chips in place; Cancel leaves it as it was. The composer is untouched. Remove a text-only message if you do not want any words sent. |
 | Click **✕** (Remove) on a row | That one is gone; the rest keep their order and the queue keeps its status ✓ |
 | Click **✕** on the last row | The strip disappears unless there is an unconfirmed send to review. The removed message is never sent. |
+| **Send now** while a message is still on its way to the agent: the first one of a new or reopened chat, or the next one between two turns | Not offered: the button is off, and hovering or focusing it says *A message is still on its way to the agent.* It stays off while the agent starts, however long that takes, and is back once that message's turn has begun, or the send is refused, or after ten minutes with no answer at all. A press that was already on its way is answered with the same words |
+| **Send now** during a review turn, where the agent can steer | Off, and it says *A review is running, and takes no message until it ends.* The agent is not asked. Where the agent cannot steer, **Send now** stops the turn as it does any other |
 | **Send now** on a held queue | The chosen reply goes out and the queue resumes, every held reply with it. One timed for later still waits for its time. An unconfirmed delivery keeps the queue held for review. |
 | **Continue** under a stopped turn, with messages held | The held messages go, in order, as **Send now** does, and nothing is added. With none held it asks the agent for the rest of its answer |
 | **Send now** is refused | The reply keeps its place and scheduled time. A held queue stays held. If delivery could not be confirmed, the reply stays held for review and cannot send at its scheduled time. |
@@ -88,6 +91,8 @@ strip does with the whole queue, at the Run tier (`workspace/session/queue`).
 | On the phone | What happens |
 | --- | --- |
 | **Continue** on a held queue | The head goes out; the queue resumes, as **Send now** on the desk ✓ |
+| **Send now** for one reply while a message is still on its way | The thread's queue says `delivering`. A desk asked anyway changes nothing, and answers `notRunning`, or `cannotSteer` for an agent that takes no words while it works |
+| **Send now** for one reply during a review turn | `cannotSteer`, with the desk's words. The reply keeps its place |
 | Take back one waiting reply | That one is gone; the rest keep their order and status. One already on its way to the agent is refused ✓ |
 | **Discard** | The whole queue is thrown away ✓ |
 | **Continue** or **Discard** on an unconfirmed send with no waiting replies | Clears the hold. The attempted message stays in the transcript. |
@@ -230,6 +235,7 @@ runtime's declared capability rather than its name:
 | Busy, agent can steer | *Type the next message — ↵ queues it, ⌘↵ adds it to this turn* |
 | Busy, agent cannot | *Type the next message — it is sent when this turn ends* |
 | Busy, Stop pressed and not yet answered | *Type the next message — it is sent once this turn has stopped* |
+| A merge asked for ahead waits | *A message now calls off the merge*, at rest too |
 | Messages waiting (queue held or idle) | *Adds to the 1 message already waiting* / *Adds to the N messages already waiting* |
 | A wrapped Team's conversation | *This Team is wrapped* |
 
@@ -273,7 +279,10 @@ paused. The order is the numbers; no word repeats it.
 Every waiting row has a **Send now** button, always visible: it is the one
 control a person reaches for mid-turn, and a hidden one is the reason
 interrupting felt like a keyboard trick. What it does depends on the turn and
-the agent, and its hover says which:
+the agent, and its hover says which. While a message is on its way and no turn
+has begun for it, there is nothing to add to or to stop, so the button is off
+(`SessionQueue.delivering`). It is off too during a review turn on an agent that
+can be steered, since a review takes no words:
 
 - **Nothing running, or the queue held:** that message goes first, and the rest
   follow it as usual.

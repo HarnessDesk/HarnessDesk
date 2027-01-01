@@ -411,7 +411,8 @@ test('a wrap that will proceed does stop flow dispatch, exactly once, before it 
 test('a wrap names each Seat once — an Agent’s name, or its bare seatLabel when blank or absent', async () => {
   const proof = await rig()
   proof.seats.push(
-    seat('seat-named', { agent: { id: 'a1', name: '  Reviewer  ', origin: 'project' }, seatLabel: 'Runtime A · Model One', seat: { runtime: 'fake', model: 'model-one' } }),
+    seat('seat-named', { agent: { id: 'a1', name: '  Reviewer  ', origin: 'project' }, seatLabel: 'Runtime A · Model One', seat: { runtime: 'fake', model: 'model-one' },
+      ran: { on: [{ model: 'Model Two', effort: null }], workedMs: 5, runningSince: 9 } }),
     seat('seat-blank', { agent: { id: 'a2', name: '   ', origin: 'project' }, seatLabel: 'Runtime B · Model Two' }),
     seat('seat-none', { agent: null, seatLabel: 'Fake · default' }),
   )
@@ -419,7 +420,7 @@ test('a wrap names each Seat once — an Agent’s name, or its bare seatLabel w
   const preview = await proof.plane.preview('g1', choices)
   assert.deepEqual([...preview.receipt.members ?? []].sort((left, right) => left.seat.localeCompare(right.seat)), [
     { seat: 'seat-blank', agent: null, seatLabel: 'Runtime B · Model Two', name: 'Runtime B · Model Two', model: null, session: {runtime:'fake',sessionId:'seat-blank'} },
-    { seat: 'seat-named', agent: 'Reviewer', seatLabel: 'Runtime A · Model One', name: 'Reviewer', model: 'model-one', session: {runtime:'fake',sessionId:'seat-named'} },
+    { seat: 'seat-named', agent: 'Reviewer', seatLabel: 'Runtime A · Model One', name: 'Reviewer', model: 'Model Two', ran: { on: [{ model: 'Model Two', effort: null }], workedMs: 5 }, session: {runtime:'fake',sessionId:'seat-named'} },
     { seat: 'seat-none', agent: null, seatLabel: 'Fake · default', name: 'Fake · default', model: null, session: {runtime:'fake',sessionId:'seat-none'} },
   ].sort((left, right) => left.seat.localeCompare(right.seat)))
 })
@@ -1033,4 +1034,20 @@ test('a card waiting on its person makes a still-busy Team wait on the person', 
   const view = await proof.plane.view('g1')
   assert.equal(view.activity, 'needs-you')
   assert.equal(view.stage, 'you-answer')
+})
+
+test('a page whose evidence could not be read does not say a commit is approved', async () => {
+  const proof = await rig()
+  const runtime = 'codex' as RuntimeId
+  const writer = { runtime, sessionId: 'w' }, reader = { runtime, sessionId: 'r' }
+  const document = proof.store.read('g1')
+  await proof.store.save({ ...document, goal: { ...document.goal, revision: 1 }, board: { ...document.board, nextIntent: 3, intents: [
+    intent(1, { state: 'done', committed: { commit: 'aaa', base: null, branch: 'topic', by: writer, at: 1 } }),
+    intent(2, { state: 'done', outcome: 'approve', ask: { kind: 'review', card: 1, commit: 'aaa', branch: 'topic', round: 1, for: [reader], writers: [writer], doneBy: reader } }),
+  ] } }, 0)
+  assert.equal((await proof.plane.view('g1')).reviewed?.approved, 1)
+  proof.failRead()
+  const view = await proof.plane.view('g1')
+  assert.deepEqual(view.reviewed, { approved: 0, by: [], since: 1 })
+  assert.equal(view.uncheckedDone, 0)
 })

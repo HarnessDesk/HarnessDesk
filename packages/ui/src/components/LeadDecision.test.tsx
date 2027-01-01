@@ -61,7 +61,7 @@ it('opens a pull request by its own button only, once that has been shown', () =
   nothingTyped()
   const box = document.createElement('div'), root = createRoot(box), openPr = vi.fn()
   document.body.append(box)
-  act(() => root.render(<LeadDecision type="result" id="result" title="Accept these changes?" pending={false} link={{ label: 'Open changes', run: vi.fn() }} onApprove={vi.fn()} onDecline={vi.fn()} onOpenPr={openPr} />))
+  act(() => root.render(<LeadDecision type="result" approveLabel="Accept" id="result" title="Accept these changes?" pending={false} link={{ label: 'Open changes', run: vi.fn() }} onApprove={vi.fn()} onDecline={vi.fn()} onOpenPr={openPr} />))
   clean.push(() => { act(() => root.unmount()); box.remove() })
   const named = () => box.querySelector<HTMLButtonElement>('button[aria-label="Accept and open PR"]')
   expect(named()).toBeNull()
@@ -76,18 +76,18 @@ it('takes no pointer press on an answer as it comes up, and opens what there is 
   nothingTyped()
   const box = document.createElement('div'), root = createRoot(box), approve = vi.fn(), open = vi.fn()
   document.body.append(box)
-  act(() => root.render(<LeadDecision type="result" id="result" title="Accept these changes?" pending={false} link={{ label: 'Open changes', run: open }} onApprove={approve} onDecline={vi.fn()} />))
+  act(() => root.render(<LeadDecision type="result" approveLabel="Accept" id="result" title="Accept these changes?" pending={false} link={{ label: 'Open changes', run: open }} onApprove={approve} onDecline={vi.fn()} />))
   clean.push(() => { act(() => root.unmount()); box.remove() })
   const point = (name: string) => {
     const target = [...box.querySelectorAll('button')].find(one => one.getAttribute('aria-label') === name)!
     for (const type of ['pointerdown', 'mousedown', 'click']) act(() => { target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, detail: 1 })) })
   }
-  point('Approve')
+  point('Accept')
   point('Open changes')
   expect(approve).not.toHaveBeenCalled()
   expect(open).toHaveBeenCalledOnce()
   act(() => vi.advanceTimersByTime(700))
-  point('Approve')
+  point('Accept')
   expect(approve).toHaveBeenCalledOnce()
 })
 
@@ -107,7 +107,7 @@ it.each([undefined, { label: 'Open changes', run: vi.fn() }])('has no on 1 and y
   nothingTyped()
   const box = document.createElement('div'), root = createRoot(box), said: string[] = []
   document.body.append(box)
-  act(() => root.render(<LeadDecision type="result" id="result" title="Accept these changes?" pending={false} {...(link ? { link: { ...link, run: () => said.push('open') } } : {})} onApprove={() => said.push('yes')} onDecline={() => said.push('no')} onOpenPr={() => said.push('pr')} />))
+  act(() => root.render(<LeadDecision type="result" approveLabel="Accept" id="result" title="Accept these changes?" pending={false} {...(link ? { link: { ...link, run: () => said.push('open') } } : {})} onApprove={() => said.push('yes')} onDecline={() => said.push('no')} onOpenPr={() => said.push('pr')} />))
   clean.push(() => { act(() => root.unmount()); box.remove() })
   const surface = box.querySelector<HTMLElement>('[data-slot="approval-card"]')!
   const show = surface.querySelector<HTMLButtonElement>('[aria-expanded="false"]')
@@ -118,4 +118,10 @@ it.each([undefined, { label: 'Open changes', run: vi.fn() }])('has no on 1 and y
     act(() => surface.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })))
   }
   expect(said).toEqual(['no', 'yes'])
+})
+
+it('keeps the plan’s decision verbs', () => {
+  const { surface } = mount()
+  const buttons = [...surface.querySelectorAll('button')]
+  expect(buttons.map(button => button.getAttribute('aria-label'))).toEqual(['Decline', 'Approve'])
 })

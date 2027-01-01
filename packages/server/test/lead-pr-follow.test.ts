@@ -9,6 +9,7 @@ import { GitGateway } from '../src/git-gateway/index.js'
 import { leadPublicationPorts as publicationPorts } from '../src/lead/pr-publication.js'
 import { createLeadJournal, leadCheckpoint, parseLeadCheckpoint } from '@harnessdesk/lead'
 import { parseLeadAcceptanceContract, parseLeadCard } from '@harnessdesk/protocol'
+import './fixtures/own-git.js'
 
 let lastSource: any
 const gateways = new Map<string, GitGateway>()

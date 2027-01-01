@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { parseClientMessage, ValidationError, contributionId, GLOBAL_SCOPE, NO_PERMISSIONS, pluginInstanceId, type JobContribution, type PluginInstance } from '@harnessdesk/protocol'
+import { agentPairKey, parseClientMessage, ValidationError, contributionId, GLOBAL_SCOPE, NO_PERMISSIONS, pluginInstanceId, type JobContribution, type PluginInstance } from '@harnessdesk/protocol'
 import type { AgentEntry, AttachmentDeclaration, CeilingLevel, FlowSeat, SeatPlan, SeatReason } from '@harnessdesk/protocol'
 
 import { checkFlowJobSchema } from '../src/flow-step-inputs.js'
@@ -988,47 +988,108 @@ test('a reviewer checked against a writer that cannot open a seat asks nothing a
   assert.equal(preview.token, null, 'nothing starts')
 })
 
-test('the independence question reads as a sentence for every step name, whichever agent is unreadable', () => {
-  // Round 17: "the agent doing fixer" — a step id is a noun or a verb, never a phrase.
-  for (const [role, writers] of [['reviewer', ['writer']], ['reviewer', ['fixer']], ['referee', ['writer']], ['judge', ['competitor']], ['verify', ['implement']]] as const) {
-    const known = independenceQuestion(role, writers, 'Runtime 2')
-    assert.equal(known, `Should the agent on the ${role} step be a different kind from the agent on the ${writers[0]} step? `
-      + 'A second opinion from the same company’s model catches less, and this app can’t see whose model Runtime 2 uses. '
-      + `If you know their models differ, say so; if not, choose another agent for the ${role} step.`)
-    const unknownWriter = independenceQuestion(role, writers, agentOnSteps(writers), true)
-    assert.match(unknownWriter, new RegExp(`^Should the agent on the ${role} step be a different kind from the agent on the ${writers[0]} step\\? `))
-    assert.match(unknownWriter, new RegExp(`can’t see whose model the agent on the ${writers[0]} step uses`))
-    for (const text of [known, unknownWriter]) assert.doesNotMatch(text, /doing|for \w+\. The Team|than \w+\?/, text)
+test('the independence question is one short sentence that names both agents', () => {
+  assert.equal(independenceQuestion('reviewer', ['fixer'], { checker: 'Claude', checked: 'Codex' }),
+    'Does Claude use a different company’s model from Codex here?')
+  // Two agents of one name, or one with none: the steps say which is which.
+  for (const names of [{ checker: 'Claude', checked: 'Claude' }, { checker: 'Claude', checked: null }]) {
+    assert.equal(independenceQuestion('reviewer', ['fixer'], names),
+      'Does the agent on the reviewer step use a different company’s model from the agent on the fixer step here?')
   }
+  // In a review loop the steps are named as the cards name them (round 23).
+  const named = stepNamesOf({ seed: { role: 'fixer' }, rules: [{ on: 'reviewer', then: { role: 'fixer' } }] })
+  assert.equal(independenceQuestion('reviewer', ['fixer'], { checker: 'Claude', checked: 'Claude' }, named),
+    'Does the agent that reviews use a different company’s model from the agent that writes here?')
+  assert.equal(stepNamesOf({ seed: { role: 'writer' }, rules: [] }).size, 0)
   assert.equal(stepsPhrase(['writer', 'fixer']), 'the writer and fixer steps')
   assert.equal(stepsPhrase(['a', 'b', 'c']), 'the a, b and c steps')
   assert.equal(agentOnSteps(['writer', 'fixer']), 'the agents on the writer and fixer steps')
-  assert.match(independenceQuestion('reviewer', ['writer', 'fixer'], 'Runtime 2'), /a different kind from the agents on the writer and fixer steps\? A second opinion from the same company’s model catches less/)
 })
 
-test('the independence question opens on what it decides and names both agents where the person answers (rounds 19 and 23)', () => {
-  // Round 23: "Is Claude’s model made by a different company than Codex’s?" read as a quiz, not a choice.
-  for (const text of [
-    independenceQuestion('reviewer', ['fixer'], 'Claude', false, { checker: 'Claude', checked: 'Codex' }),
-    independenceQuestion('reviewer', ['fixer'], 'Codex', true, { checker: 'Claude', checked: 'Codex' }),
-  ]) {
-    assert.match(text, /^Should the agent on the reviewer step be a different kind from the agent on the fixer step\? A second opinion from the same company’s model catches less/)
-    assert.match(text, /If Claude and Codex use different companies’ models, say so; if not, choose another agent for the reviewer step\./)
-    assert.doesNotMatch(text, /made by a different company than/)
+/** A desk that remembers what the person said of two agents, by the pair and never by its order. */
+type Dry = Awaited<ReturnType<FlowPreviews['preview']>>
+type DryOptions = NonNullable<Parameters<FlowPreviews['preview']>[5]>
+/** The questions and notes a dry run carries, without the ids an answer goes back under. */
+const asks = (preview: Dry) => preview.problems.flatMap(({ confirm }) => {
+  if (!confirm) return []
+  const { id: _id, setup: _setup, ...rest } = confirm
+  return [rest]
+})
+const openIds = (preview: Dry): string[] => preview.problems.flatMap(one => one.level === 'error' && one.confirm ? [one.confirm.id] : [])
+/** Says yes to one question after the other, for this start alone, until none is left. */
+const sayingYes = async (previews: FlowPreviews, source: string, options: DryOptions = {}): Promise<Dry> => {
+  const independent: string[] = []
+  for (;;) {
+    const preview = await previews.preview('/repo', source, {}, undefined, undefined, { ...options, independent })
+    const open = openIds(preview).filter(id => !independent.includes(id))
+    if (open.length === 0) return preview
+    independent.push(...open)
   }
-  // The same agent on both steps is not named as a pair.
-  assert.match(independenceQuestion('reviewer', ['fixer'], 'Claude', false, { checker: 'Claude', checked: 'Claude' }),
-    /If you know their models differ, say so/)
+}
+/** Which seats a Run holds a yes for, by their step and place. */
+const seatsSaid = (independent: readonly string[] | undefined) => (independent ?? []).map(id => id.slice(0, id.indexOf(':')))
+
+const remembering = (port: FlowPreviewPort) => {
+  const said = new Map<string, boolean>()
+  return { said, port: { ...port, saidIndependent: (a: string, b: string) => said.get(agentPairKey(a, b)) } satisfies FlowPreviewPort }
+}
+
+test('two agents whose makers the desk knows are never asked about, and one maker on both sides is refused whatever was said', async () => {
+  const base = unreadableWriterPort()
+  const known = new FlowPreviews({ ...base, providerOf: async runtime => runtime === 'beta' ? 'anthropic' : 'openai' })
+  const preview = await known.preview('/repo', UNREADABLE_WRITER, {}, undefined, undefined, { independent: [] })
+  assert.ok(preview.token)
+  assert.ok(!preview.problems.some(problem => problem.confirm))
+
+  const desk = remembering({ ...base, providerOf: async () => 'anthropic' })
+  desk.said.set(agentPairKey('alpha', 'beta'), true)
+  const same = await new FlowPreviews(desk.port).preview('/repo', UNREADABLE_WRITER, {}, undefined, undefined, { independent: [] })
+  assert.equal(same.token, null, 'what the desk knows is not outvoted')
+  assert.deepEqual(same.seats.find(seat => seat.role === 'reviewer')?.plan.candidates[0]?.reason, { kind: 'sameProvider' })
+  assert.ok(!same.problems.some(problem => problem.confirm))
 })
 
-test('in a review loop the question names the steps as the cards do, Writes and Reviews (round 23)', () => {
-  const named = stepNamesOf({ seed: { role: 'fixer' }, rules: [{ on: 'reviewer', then: { role: 'fixer' } }] })
-  const text = independenceQuestion('reviewer', ['fixer'], 'Claude', false, { checker: 'Claude', checked: 'Codex' }, named)
-  assert.match(text, /^Should the agent that reviews be a different kind from the agent that writes\? /)
-  assert.match(text, /; if not, choose another agent to review\.$/)
-  assert.doesNotMatch(text, /fixer|reviewer step/)
-  // A flow without the loop keeps the step ids its cards show.
-  assert.equal(stepNamesOf({ seed: { role: 'writer' }, rules: [] }).size, 0)
+test('an answer about two agents is remembered: Yes starts without asking, No refuses the reviewer, and both say so', async () => {
+  const desk = remembering(unreadableWriterPort())
+  const previews = new FlowPreviews(desk.port)
+  const ask = () => previews.preview('/repo', UNREADABLE_WRITER, {}, undefined, undefined, { independent: [] })
+  const asked = (await ask()).problems.filter(problem => problem.level === 'error')
+  assert.equal(asked.length, 1)
+  assert.equal(asked[0]!.text, 'Does reviewer use a different company’s model from writer here?')
+  assert.deepEqual(asks(await ask()), [{ kind: 'independent', role: 'reviewer', pair: ['beta', 'alpha'] }])
+
+  desk.said.set(agentPairKey('alpha', 'beta'), true)
+  const yes = await ask()
+  assert.ok(yes.token)
+  assert.deepEqual(yes.problems.filter(problem => problem.confirm).map(({ confirm: _confirm, ...note }) => note), [{ level: 'warning', at: 'roles.reviewer',
+    text: 'You said reviewer uses a different company’s model from writer here.' }])
+  assert.deepEqual(asks(yes), [{ kind: 'independent', role: 'reviewer', pair: ['beta', 'alpha'], said: true }])
+  const redeemed = await previews.redeem(yes.token!, '/repo', UNREADABLE_WRITER, {})
+  assert.deepEqual(seatsSaid(redeemed?.independent), ['reviewer[0]'], 'the run seats the reviewer on the same word')
+  assert.deepEqual({ ...redeemed?.independentRuntimes }, { writer: ['alpha'], reviewer: ['beta'] })
+
+  desk.said.set(agentPairKey('alpha', 'beta'), false)
+  const no = await ask()
+  assert.equal(no.token, null)
+  assert.deepEqual(no.seats.find(seat => seat.role === 'reviewer')?.plan.candidates[0]?.reason, { kind: 'sameProvider' })
+  assert.ok(no.problems.some(problem => problem.level === 'warning' && problem.confirm?.said === false && problem.text === 'You said reviewer doesn’t use a different company’s model from writer here.'))
+  assert.ok(!no.problems.some(problem => problem.level === 'error' && problem.confirm), 'it is not asked again')
+})
+
+test('a remembered answer is only for a dry run a person is at, and never for one agent on both steps', async () => {
+  const desk = remembering(unreadableWriterPort())
+  desk.said.set(agentPairKey('alpha', 'beta'), true)
+  const unasked = await new FlowPreviews(desk.port).preview('/repo', UNREADABLE_WRITER, {})
+  assert.ok(unasked.problems.some(problem => problem.level === 'warning' && /checked when this step is reached\. An answer given in the app doesn’t count here\.$/.test(problem.text)))
+
+  // One agent on both steps can run a different model on each, so no answer about it outlives the start.
+  const one = remembering({ ...unreadableWriterPort(), previewAgent: async (...args) => {
+    const plan = await unreadableWriterPort().previewAgent(...args)
+    return { ...plan, candidates: plan.candidates.map(candidate => ({ ...candidate, seat: { runtime: 'alpha' }, runtimeName: 'Alpha' })) }
+  } })
+  one.said.set(agentPairKey('alpha', 'alpha'), true)
+  const asked = await new FlowPreviews(one.port).preview('/repo', UNREADABLE_WRITER, {}, undefined, undefined, { independent: [] })
+  assert.deepEqual(asks(asked), [{ kind: 'independent', role: 'reviewer' }])
 })
 
 test('a person’s dry run asks once whether to treat an unreadable reviewer as independent, and nothing starts until they say so', async () => {
@@ -1037,21 +1098,16 @@ test('a person’s dry run asks once whether to treat an unreadable reviewer as 
   const question = asked.problems.filter((problem) => problem.confirm)
   assert.equal(question.length, 1, 'one question for the role, however many candidates read unknown')
   assert.equal(question[0]!.level, 'error')
-  assert.deepEqual(question[0]!.confirm, { kind: 'independent', role: 'reviewer' })
-  assert.match(question[0]!.text, /If reviewer and writer use different companies’ models, say so; if not, choose another agent for the reviewer step\./, 'the question says what the person can do')
-  // It says why the question matters before what cannot be read, and never opens on a fault.
-  assert.match(question[0]!.text, /^Should the agent on the reviewer step be a different kind from the agent on the writer step\? A second opinion from the same company’s model catches less/, 'it asks what the person decides, then what the choice is for')
-  assert.doesNotMatch(question[0]!.text, /^Can’t/, 'it does not open on what cannot be done')
-  // An unreadable provider is not a sign-in problem: the agent may be working.
-  assert.doesNotMatch(question[0]!.text, /sign/i, 'the question does not suggest signing in')
+  assert.deepEqual(asks(asked)[0], { kind: 'independent', role: 'reviewer', pair: ['beta', 'alpha'] })
+  assert.equal(question[0]!.text, 'Does reviewer use a different company’s model from writer here?')
   assert.equal(asked.token, null, 'without an answer nothing starts')
 
-  const confirmed = await previews.preview('/repo', UNREADABLE_WRITER, {}, undefined, undefined, { independent: ['reviewer'] })
+  const confirmed = await sayingYes(previews, UNREADABLE_WRITER)
   assert.ok(confirmed.token, 'the answer lets the start go ahead')
   assert.ok(!confirmed.problems.some((problem) => problem.level === 'error'))
-  assert.ok(confirmed.problems.some((problem) => problem.level === 'warning' && /You said reviewer’s model is made by a different company than writer’s\./.test(problem.text)), 'the choice stays visible')
+  assert.ok(confirmed.problems.some((problem) => problem.level === 'warning' && /^You said reviewer uses a different company’s model from writer here\.$/.test(problem.text)), 'the choice stays visible')
   const redeemed = await previews.redeem(confirmed.token!, '/repo', UNREADABLE_WRITER, {})
-  assert.deepEqual(redeemed?.independent, ['reviewer'], 'the token carries the answer to the run')
+  assert.deepEqual(seatsSaid(redeemed?.independent), ['reviewer[0]'], 'the token carries the answer to the run')
 })
 
 test('a dry run nobody is asked in still only warns, and its token carries no answer', async () => {
@@ -1071,7 +1127,7 @@ test('Run again carries the answer for the same agents and asks again when eithe
     storedRun: async () => saved,
   })
   const source = UNREADABLE_WRITER
-  const confirmed = await previews.preview('/repo', source, {}, undefined, undefined, { independent: ['reviewer'] })
+  const confirmed = await sayingYes(previews, source)
   const original = await previews.redeem(confirmed.token!, '/repo', source, {})
   assert.ok(original)
   saved = { ...original, source, vars: {} }
@@ -1079,7 +1135,7 @@ test('Run again carries the answer for the same agents and asks again when eithe
   const continues = { continues: 'earlier', independent: [] }
   const again = await previews.preview('/repo', source, {}, undefined, undefined, continues)
   assert.ok(again.token, JSON.stringify(again.problems))
-  assert.deepEqual((await previews.redeem(again.token, '/repo', source, {}, continues))?.independent, ['reviewer'])
+  assert.deepEqual((await previews.redeem(again.token, '/repo', source, {}, continues))?.independent, original.independent)
 
   const sameRuntime = await previews.preview('/repo', source, {}, undefined, undefined, {
     ...continues, seats: { reviewer: [{ runtime: 'alpha', model: 'a-different-model' }] },
@@ -1092,6 +1148,22 @@ test('Run again carries the answer for the same agents and asks again when eithe
     })
     assert.ok(changed.problems.some(problem => problem.confirm?.role === 'reviewer'), JSON.stringify(changed.problems))
   }
+})
+
+test('a No kept since outranks the Yes an earlier Run carries', async () => {
+  let saved: Awaited<ReturnType<NonNullable<FlowPreviewPort['storedRun']>>> = null
+  const desk = remembering({ ...unreadableWriterPort(), continuation: async () => ({ team: 'team', cwd: '/repo' }), storedRun: async () => saved })
+  const previews = new FlowPreviews(desk.port)
+  const confirmed = await sayingYes(previews, UNREADABLE_WRITER)
+  const original = await previews.redeem(confirmed.token!, '/repo', UNREADABLE_WRITER, {})
+  assert.ok(original)
+  saved = { ...original, source: UNREADABLE_WRITER, vars: {} }
+  const again = () => previews.preview('/repo', UNREADABLE_WRITER, {}, undefined, undefined, { continues: 'earlier', independent: [] })
+  const carried = await again()
+  assert.ok(carried.token)
+  assert.deepEqual(asks(carried), [{ kind: 'independent', role: 'reviewer', pair: ['beta', 'alpha'], said: true }], 'and can be changed')
+  desk.said.set(agentPairKey('alpha', 'beta'), false)
+  assert.equal((await again()).token, null)
 })
 
 test('Run again asks about independence when availability changes the effective Agent on either side', async () => {
@@ -1113,7 +1185,7 @@ test('Run again asks about independence when availability changes the effective 
     },
   })
   const source = UNREADABLE_WRITER
-  const confirmed = await previews.preview('/repo', source, {}, undefined, undefined, { independent: ['reviewer'] })
+  const confirmed = await sayingYes(previews, source)
   assert.ok(confirmed.token, JSON.stringify(confirmed.problems))
   const original = await previews.redeem(confirmed.token!, '/repo', source, {})
   assert.ok(original)
@@ -1123,8 +1195,139 @@ test('Run again asks about independence when availability changes the effective 
     unavailable = role
     const again = await previews.preview('/repo', source, {}, undefined, undefined, { continues: 'earlier', independent: [] })
     assert.equal(again.token, null)
-    assert.deepEqual(again.problems.flatMap(problem => problem.confirm ?? []), [{ kind: 'independent', role: 'reviewer' }])
+    assert.deepEqual(asks(again), role === 'writer' ? [{ kind: 'independent', role: 'reviewer', pair: ['beta', 'fallback'] }] : [{ kind: 'independent', role: 'reviewer', pair: ['fallback', 'alpha'] }])
   }
+})
+
+/** A desk that keeps answers with what each agent was set up as, and says how each is set up now. */
+const deskOf = (port: FlowPreviewPort) => {
+  const kept = new Map<string, { different: boolean; setup: string }>()
+  const setups = new Map<string, string>([['alpha', 'as it came'], ['beta', 'as it came']])
+  let saved: Awaited<ReturnType<NonNullable<FlowPreviewPort['storedRun']>>> = null
+  return { setups,
+    keep: (preview: Dry, different: boolean) => {
+      const confirm = preview.problems.find(one => one.confirm?.pair)?.confirm
+      assert.ok(confirm?.pair && confirm.setup)
+      kept.set(agentPairKey(...confirm.pair), { different, setup: confirm.setup })
+    },
+    /** Starts what a dry run said, as a Run that can be run again. */
+    start: async (previews: FlowPreviews, preview: Dry, source: string, options: DryOptions = {}) => {
+      const run = await previews.redeem(preview.token!, '/repo', source, {}, options)
+      assert.ok(run)
+      saved = { ...run, source, vars: {} }
+      return run
+    },
+    port: { ...port,
+      agentSetup: async (runtime: string) => setups.get(runtime) ?? '',
+      saidIndependent: (a: string, b: string, setup: string) => {
+        const one = kept.get(agentPairKey(a, b))
+        return one?.setup === setup ? one.different : undefined
+      },
+      continuation: async () => ({ team: 'team', cwd: '/repo' }),
+      storedRun: async () => saved,
+    } satisfies FlowPreviewPort }
+}
+
+test('a kept answer is asked for again once either agent is set up differently, and before a start already checked', async () => {
+  for (const agent of ['alpha', 'beta']) for (const different of [true, false]) {
+    const desk = deskOf(unreadableWriterPort())
+    const previews = new FlowPreviews(desk.port)
+    const ask = () => previews.preview('/repo', UNREADABLE_WRITER, {}, undefined, undefined, { independent: [] })
+    desk.keep(await ask(), different)
+    const said = await ask()
+    assert.equal(said.token !== null, different)
+    assert.deepEqual(openIds(said), [])
+
+    desk.setups.set(agent, 'another service address')
+    if (said.token) assert.equal(await previews.redeem(said.token, '/repo', UNREADABLE_WRITER, {}), null, 'a start checked before that is checked again')
+    const changed = await ask()
+    assert.equal(changed.token, null)
+    assert.deepEqual(asks(changed), [{ kind: 'independent', role: 'reviewer', pair: ['beta', 'alpha'] }], `${agent}, ${different}`)
+    desk.keep(changed, true)
+    assert.ok((await ask()).token, 'and the new answer is kept for how they are now')
+  }
+})
+
+test('Run again asks again when an agent was set up differently since, whatever the earlier Run was told', async () => {
+  const desk = deskOf(unreadableWriterPort())
+  const previews = new FlowPreviews(desk.port)
+  await desk.start(previews, await sayingYes(previews, UNREADABLE_WRITER), UNREADABLE_WRITER)
+  const again = () => previews.preview('/repo', UNREADABLE_WRITER, {}, undefined, undefined, { continues: 'earlier', independent: [] })
+  assert.ok((await again()).token)
+  desk.setups.set('alpha', 'added again under the same name')
+  assert.equal(openIds(await again()).length, 1)
+  assert.equal((await again()).token, null)
+})
+
+/** One agent on both steps, on the models each step's seats name. */
+const oneAgentPort = (): FlowPreviewPort => ({ ...unreadableWriterPort(), providerOf: async () => null,
+  previewAgent: async (agent, seats, grant) => ({
+    id: agent.id, from: 'prefer', winner: 0, blocked: null, ceiling: { level: grant, hold: 'asked' },
+    candidates: [{ seat: seats[0] ?? { runtime: 'alpha' }, label: 'Alpha', runtimeName: 'Alpha', state: 'taken', reason: null, fix: null }],
+  }) })
+
+test('one agent on both steps: Run again with another model on either asks again, and the same models do not', async () => {
+  const seats = { writer: [{ runtime: 'alpha', model: 'one' }], reviewer: [{ runtime: 'alpha', model: 'two' }] }
+  const desk = deskOf(oneAgentPort())
+  const previews = new FlowPreviews(desk.port)
+  await desk.start(previews, await sayingYes(previews, UNREADABLE_WRITER, { seats }), UNREADABLE_WRITER, { seats })
+  const again = (more: typeof seats) => previews.preview('/repo', UNREADABLE_WRITER, {}, undefined, undefined, { continues: 'earlier', independent: [], seats: more })
+  assert.ok((await again(seats)).token)
+  for (const role of ['writer', 'reviewer'] as const) {
+    const changed = { ...seats, [role]: [{ runtime: 'alpha', model: 'three' }] }
+    const asked = await again(changed)
+    assert.equal(asked.token, null, role)
+    assert.deepEqual(asks(asked), [{ kind: 'independent', role: 'reviewer' }])
+    assert.ok((await sayingYes(previews, UNREADABLE_WRITER, { continues: 'earlier', seats: changed })).token, 'and the answer there starts it')
+  }
+})
+
+test('one agent on both steps: a step that names no model is asked about again when the agent’s own default moves', async () => {
+  let usual = 'Alpha · One'
+  const desk = deskOf({ ...oneAgentPort(), seatDefaultLabel: async () => usual })
+  const previews = new FlowPreviews(desk.port)
+  await desk.start(previews, await sayingYes(previews, UNREADABLE_WRITER), UNREADABLE_WRITER)
+  const again = () => previews.preview('/repo', UNREADABLE_WRITER, {}, undefined, undefined, { continues: 'earlier', independent: [] })
+  assert.ok((await again()).token)
+  usual = 'Alpha · Two'
+  assert.equal((await again()).token, null)
+})
+
+test('a yes to one seat of a reviewing step does not count for the other', async () => {
+  const two = { reviewer: [{ runtime: 'beta' }, { runtime: 'gamma' }] }
+  const names: Record<string, string> = { alpha: 'Alpha', beta: 'Beta', gamma: 'Gamma' }
+  const seated = (runtime: (role: string, asked: string | undefined) => string): FlowPreviewPort => ({ ...unreadableWriterPort(), providerOf: async () => null,
+    previewAgent: async (agent, seats, grant) => {
+      const seat = { ...seats[0], runtime: runtime(agent.id, seats[0]?.runtime) }
+      return { id: agent.id, from: 'prefer', winner: 0, blocked: null, ceiling: { level: grant, hold: 'asked' },
+        candidates: [{ seat, label: names[seat.runtime]!, runtimeName: names[seat.runtime]!, state: 'taken', reason: null, fix: null }] }
+    } })
+  const desk = deskOf(seated((role, asked) => role === 'writer' ? 'alpha' : asked ?? 'beta'))
+  const previews = new FlowPreviews(desk.port)
+  const ask = (independent: readonly string[]) => previews.preview('/repo', UNREADABLE_WRITER, {}, undefined, undefined, { seats: two, independent })
+  const first = await ask([])
+  assert.deepEqual(first.problems.filter(one => one.confirm).map(one => one.text), ['Does Beta use a different company’s model from Alpha here?'])
+  desk.keep(first, true)
+  const second = await ask([])
+  assert.equal(second.token, null)
+  assert.deepEqual(second.problems.filter(one => one.level === 'error').map(one => one.text), ['Does Gamma use a different company’s model from Alpha here?'])
+  assert.equal((await ask(openIds(first))).token, null, 'nor for this start alone')
+  const both = await sayingYes(previews, UNREADABLE_WRITER, { seats: two })
+  assert.deepEqual(seatsSaid((await previews.redeem(both.token!, '/repo', UNREADABLE_WRITER, {}, { seats: two }))?.independent), ['reviewer[0]', 'reviewer[1]'])
+
+  // One agent everywhere: nothing but its place tells one seat from the other, so the question says which.
+  const same = { reviewer: [{ runtime: 'alpha', model: 'one' }, { runtime: 'alpha', model: 'two' }] }
+  const lone = new FlowPreviews(deskOf(seated(() => 'alpha')).port)
+  const asked: string[] = []
+  const independent: string[] = []
+  for (let turn = 0; turn < 2; turn += 1) {
+    const preview = await lone.preview('/repo', UNREADABLE_WRITER, {}, undefined, undefined, { seats: same, independent })
+    asked.push(...preview.problems.filter(one => one.level === 'error').map(one => one.text))
+    independent.push(...openIds(preview))
+  }
+  assert.deepEqual(asked, [
+    'Does the agent on seat 1 of the reviewer step use a different company’s model from the agent on the writer step here?',
+    'Does the agent on seat 2 of the reviewer step use a different company’s model from the agent on the writer step here?'])
 })
 
 test('a confirmation never lets a known shared provider through', () => {

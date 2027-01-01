@@ -1748,6 +1748,13 @@ test('a request to edit, delete or move that names no file says that it does not
   assert.equal(again!.unsaid, true)
 })
 
+test('a command longer than a card shows is said to be too long, not to be missing', async () => {
+  const run = (command: string) => ({ toolCallId: `run-${command.length}`, kind: 'execute', title: 'Run the generated script', rawInput: { command } })
+  const [whole, long] = await permissionsFor([run('x'.repeat(65_536)), run('x'.repeat(65_537))])
+  assert.deepEqual([whole!.asks, whole!.command?.length, whole!.commandTooLong, whole!.unsaid], ['command', 65_536, undefined, undefined])
+  assert.deepEqual([long!.asks, long!.command, long!.commandTooLong, long!.unsaid], ['command', undefined, true, undefined])
+})
+
 test('a request to run a command that does not carry it says that it does not', async () => {
   const [bare, quoted, again, server, wider, widerSaid, widerBare] = await permissionsFor([
     { toolCallId: 'tc-run', title: 'Run the deploy script', kind: 'execute' },
@@ -3622,6 +3629,8 @@ test('a form the agent sends is the question card, and the answers go back as th
     const approval = (requested as Extract<AgentEvent, { type: 'approval/requested' }>).approval
     assert.equal(approval.type, 'userInput')
     if (approval.type !== 'userInput') return
+    assert.equal(approval.canDecline, true)
+    assert.deepEqual(approval.questions.map(question => question.optional), [undefined, true, true, true])
     // One question per field with choices. q0 is required, so its "Other"
     // is not folded into it (a typed answer alone would leave q0 out of the
     // content): it is a question of its own, answered by typing.

@@ -1,4 +1,4 @@
-import { Alert, Button, ChangeStats, Chip, CodeText, FileState, InlineParts, PaneColumn, PanelRow, Popover, MenuNote, Spinner, Text, type Tone } from '../design'
+import { Button, ChangeStats, Chip, ChipLook, CodeText, ComposerStrip, FileState, StripRow, StripRows, Popover, MenuNote, Spinner, Text, type Tone } from '../design'
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 
 import { allItems, currentTurn, unwrapGitCommand, type FileChangeItem, type Session } from '@harnessdesk/protocol'
@@ -10,7 +10,7 @@ import { sanitizeText } from '../lib/sanitize'
 import { stripsCommand, totalsByFile, type FileTotal } from '../lib/turn-view'
 import { useActiveSession, useSessionKey, useSnapshot, useStore } from '../state/context'
 import { ServerAddress } from './ConversationServers'
-import { CrossIcon, DiffIcon, GoalIcon, TerminalIcon } from './Icons'
+import { CrossIcon, DiffIcon, GoalIcon } from './Icons'
 import styles from './SessionBars.module.css'
 
 /**
@@ -54,33 +54,23 @@ export const GoalBar = () => {
       ? `${Math.round((goal.tokensUsed / goal.tokenBudget) * 100)}% of budget`
       : `${goal.tokensUsed.toLocaleString()} tokens`
 
-  const state = <Chip tone={compactBudget && goal.status === 'active' ? 'neutral' : GOAL_TONE[goal.status] ?? 'neutral'}>
+  const state = <ChipLook.Provider value="quiet"><Chip tone={compactBudget && goal.status === 'active' ? 'neutral' : GOAL_TONE[goal.status] ?? 'neutral'}>
     {STATUS_LABEL[goal.status] ?? goal.status}
-  </Chip>
-  return (
-    <Alert tone="neutral" className={styles.goal}>
-      <InlineParts className="w-full">
-        <Text role="meta" tone="brand" className="flex">
-          <GoalIcon size={14} />
-        </Text>
-        <Text role="row" className={styles.goalText} title={goal.objective}>
-          {goal.objective}
-        </Text>
-        {compactBudget
-          ? <Popover title="Goal budget" drop="up" align="right" label={state}>{() => <MenuNote>{budget}</MenuNote>}</Popover>
-          : <><Text role="meta" numeric className={styles.goalBudget}>{budget}</Text>{state}</>}
-        <InlineParts className={styles.goalClear}><Button
-          type="button"
-          variant="muted" size="icon-xs" edge="end"
-          aria-label="Clear goal"
-          title="Clear this goal"
-          onClick={() => void store.setGoal(null)}
-        >
-          <CrossIcon />
-        </Button></InlineParts>
-      </InlineParts>
-    </Alert>
-  )
+  </Chip></ChipLook.Provider>
+  return <ComposerStrip data-slot="conversation-goal" mark={<Text role="meta" tone="brand" className="flex"><GoalIcon size={14} /></Text>} name={goal.objective}>
+    {compactBudget
+      ? <Popover title="Goal budget" drop="up" align="right" label={state}>{() => <MenuNote>{budget}</MenuNote>}</Popover>
+      : <><Text role="muted" ink="muted" numeric>{budget}</Text>{state}</>}
+    <Button
+      type="button"
+      variant="muted" size="icon-xs"
+      aria-label="Clear goal"
+      title="Clear this goal"
+      onClick={() => void store.setGoal(null)}
+    >
+      <CrossIcon />
+    </Button>
+  </ComposerStrip>
 }
 
 const elapsed = (since: number | undefined, now: number): string => {
@@ -101,11 +91,8 @@ const elapsed = (since: number | undefined, now: number): string => {
  * says so by pointing a task at its item — is left to that panel, which can
  * stop it and knows when it really ended.
  *
- * That distinction has to be visible, not just true. The two panels below it
- * are cards with a headline and controls, because their contents are yours to
- * act on and outlast the turn; this is bare text with neither, because it is
- * narration of the turn happening right now and will be gone without you
- * touching it. Its own headline says which of the three it is.
+ * One line over the box, like everything that stands there: how many run, the
+ * first of them and for how long. Several open under it on a press.
  */
 export const JobsBar = () => {
   const store = useStore()
@@ -113,6 +100,9 @@ export const JobsBar = () => {
   const key = useSessionKey()
   const snapshot = useSnapshot()
   const [now, setNow] = useState(() => Date.now())
+  /** The chat whose lines the person opened: another chat's rest. */
+  const [openIn, setOpenIn] = useState<string | null>(null)
+  const open = openIn !== null && openIn === key
 
   const turnLive = Boolean(session && currentTurn(session)?.status === 'inProgress')
   /* After the turn, what it left running. Stop in the composer still answers
@@ -132,6 +122,7 @@ export const JobsBar = () => {
     )
   }, [tasks, session])
 
+  // One that waits for the person does not run: its step in the chat and its request say so.
   // A command is held by whichever question names its item. An ACP agent asks
   // through a generic permission request that points at its tool call, so
   // only a command-shaped request can fall back to matching the command text.
@@ -147,61 +138,41 @@ export const JobsBar = () => {
     return () => window.clearInterval(timer)
   }, [executing.length, lingering.length])
 
+  const fold = (count: number, what: string) => count > 1
+    ? { open, show: `Show the ${count} ${what}`, hide: `Hide the ${what}`, onToggle: () => setOpenIn(open ? null : key) } : undefined
+
   if (running.length === 0 && lingering.length > 0 && key) {
-    return (
-      <PaneColumn inset="jobs" className={styles.jobs}>
-        <Text as="div" role="meta">Turn finished · {lingering.length === 1 ? 'this is' : 'these are'} still running</Text>
-        {lingering.map((task) => {
-          const label = sanitizeText(task.server?.name ?? task.command ?? task.label)
-          const stop = task.stoppable && <Button variant={task.server ? "destructive" : "ghost"} size="xs" aria-label={`Stop ${label}`} onClick={() => { void store.stopTask(task.id, key) }}>Stop</Button>
-          const duration = <Text role="meta" numeric className={styles.jobElapsed}>{taskElapsed(task, now)}</Text>
-          if (task.server) {
-            const url = namedServerUrl(task)
-            return <PanelRow
-              key={task.id}
-              mark={<TerminalIcon size={12} />}
-              title={<Text role="row" truncate>{label}</Text>}
-              tooltip={sanitizeText(task.command ?? label)}
-              ask={url && <ServerAddress owner={key} url={url} />}
-              askLines="all"
-              chip={duration}
-              trail={stop}
-            />
-          }
-          return (
-            <div key={task.id} className={styles.job}>
-              <Text role="meta" className={styles.jobIcon}><TerminalIcon size={12} /></Text>
-              <Text role="meta" className={styles.jobCommand} title={label}><CodeText>{label}</CodeText></Text>
-              {duration}
-              {stop}
-            </div>
-          )
-        })}
-      </PaneColumn>
-    )
+    const said = lingering.map((task) => {
+      const label = sanitizeText(task.server?.name ?? task.command ?? task.label), url = task.server && namedServerUrl(task)
+      return {
+        id: task.id, label, server: Boolean(task.server),
+        words: url ? <ServerAddress owner={key} url={url} short /> : undefined,
+        time: <Text role="muted" ink="muted" numeric>{taskElapsed(task, now)}</Text>,
+        stop: task.stoppable && <Button variant="ghost" size="xs" aria-label={`Stop ${label}`} onClick={() => { void store.stopTask(task.id, key) }}>Stop</Button>,
+      }
+    })
+    const [first] = said, several = said.length > 1
+    // The turn is over and this is not: one word says so, and the spinner beside it.
+    return <ComposerStrip data-slot="conversation-jobs" title={`The turn has finished. ${several ? 'These are' : 'This is'} still running.`} mark={<Spinner size="sm" aria-hidden />}
+      name={several ? `${said.length} still running` : first!.server ? first!.label : 'Still running'}
+      words={several ? said.map(one => one.label).join(', ') : first!.server ? first!.words ?? '' : first!.label}
+      fold={fold(said.length, 'running tasks')}
+      rows={<StripRows label="Still running">{said.map(one => <StripRow key={one.id} name={one.label} words={one.words}>{one.time}{one.stop}</StripRow>)}</StripRows>}>
+      {!several && <>{first!.time}{first!.stop}</>}
+    </ComposerStrip>
   }
 
-  if (running.length === 0) return null
+  if (executing.length === 0) return null
 
-  return (
-    // `PaneColumn`'s own inset, one of the four screens that shared this
-    // shape with no owner before it — this strip's own value nested inside
-    // the transcript's already-inset bars.
-    <PaneColumn inset="jobs" className={styles.jobs}>
-      {waiting.length > 0 && <Text as="div" role="meta">{waiting.length} {waiting.length === 1 ? 'command' : 'commands'} waiting for approval in this turn</Text>}
-      {executing.length > 0 && <Text as="div" role="meta">{executing.length} {executing.length === 1 ? 'command' : 'commands'} running in this turn</Text>}
-      {running.map((item) => (
-        <div key={item.id} className={styles.job}>
-          {!waiting.includes(item) && <Spinner size="sm" tone="brand" aria-hidden />}
-          <Text role="meta" className={styles.jobIcon}><TerminalIcon size={12} /></Text>
-          <Text role="meta" className={styles.jobCommand} title={unwrapGitCommand(item.command)}>
-            <CodeText>{unwrapGitCommand(item.command)}</CodeText>
-          </Text>
-          <Text role="meta" numeric className={styles.jobElapsed}>{waiting.includes(item) ? 'Waiting for approval' : elapsed(item.startedAt, now)}</Text>
-        </div>
-      ))}
-    </PaneColumn>
-  )
+  const [first] = executing
+  return <ComposerStrip data-slot="conversation-jobs" mark={<Spinner size="sm" aria-hidden />}
+    name={`${executing.length} running`} words={unwrapGitCommand(first!.command)}
+    fold={fold(executing.length, 'running commands')}
+    rows={<StripRows label="Running in this turn">{executing.map(item => <StripRow key={item.id} name={<CodeText>{unwrapGitCommand(item.command)}</CodeText>} title={unwrapGitCommand(item.command)}>
+      <Text role="muted" ink="muted" numeric>{elapsed(item.startedAt, now)}</Text>
+    </StripRow>)}</StripRows>}>
+    <Text role="muted" ink="muted" numeric>{elapsed(first!.startedAt, now)}</Text>
+  </ComposerStrip>
 }
 
 /**

@@ -10,7 +10,7 @@ const openDestination = async (page: Page, kind: string): Promise<void> => {
   const label = kind === 'library' || kind === 'plugins' ? 'Customize' : kind[0]!.toUpperCase() + kind.slice(1)
   await page.locator('[data-left-column]:visible').getByRole('button', { name: label, exact: true }).click()
   if (kind === 'library') await selectFrameTab(page, 'skill')
-  else if (kind === 'plugins') await page.getByRole('radiogroup', { name: 'Customize sections', exact: true }).getByRole('radio', { name: 'Plugins', exact: true }).click()
+  else if (kind === 'plugins') await selectFrameTab(page, 'plugins')
 }
 
 
@@ -94,9 +94,9 @@ test(`E9 every destination More either stays absent or opens rows, and returns f
 }
 
 // R10 nav4 owns these round-four navigation and Changes review contracts.
-test('R10 nav4 New Team keeps the Teams page behind the dialog from the body', async ({ page }) => {
+test('R10 nav4 New Team keeps the Teams page behind the dialog from the bar', async ({ page }) => {
   await openFrame(page, 'frame-wall=teams', 'light')
-  await page.locator('[data-slot="teams-board-toolbar"]').getByRole('button', { name: 'New Team', exact: true }).click()
+  await page.locator('[data-slot="top-bar"]:visible').getByRole('button', { name: 'New Team', exact: true }).click()
   await expect(page.getByRole('dialog')).toBeVisible()
   await expect(page.locator('[data-page-destination="teams"]:visible')).toHaveCount(1)
   await page.keyboard.press('Escape')
@@ -107,7 +107,7 @@ test('R10 nav4 New Team keeps the Teams page behind the dialog from the body', a
 test('R10 nav4 New Team keeps the empty Teams page behind the dialog', async ({ page }) => {
   await openFrame(page, 'frame-wall=teams&frame-empty=1', 'light')
   const teams = page.locator('[data-page-destination="teams"]:visible')
-  await teams.locator('[data-slot="teams-board-toolbar"]').getByRole('button', { name: 'New Team', exact: true }).click()
+  await page.locator('[data-slot="top-bar"]:visible').getByRole('button', { name: 'New Team', exact: true }).click()
   await expect(page.getByRole('dialog')).toBeVisible()
   await expect(teams).toHaveCount(1)
   await page.keyboard.press('Escape')

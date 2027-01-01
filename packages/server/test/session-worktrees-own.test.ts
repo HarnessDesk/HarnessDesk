@@ -157,6 +157,26 @@ describe('whose worktree a path leads to', { concurrency: 4 }, () => {
     })
   })
 
+  test('a worktree is unused since the last turn of its conversation, not since that was opened', async t => {
+    const { host, tree, repo, home } = await fixture(t)
+    await host.call('workspace/open', { path: repo })
+    await host.call('storage/kept', {}) // The conversation's worktree is recorded by now.
+    const day = 86_400_000, params = { olderThanDays: 30 as const, exclude: [] }
+    const cleanUp = async () => {
+      const index = new SessionIndex(join(home, 'sessions.sqlite'))
+      try {
+        const trees = new SessionWorktrees(index, home, () => []), { inventoryToken } = await trees.cleanupPreview(params)
+        return (await trees.cleanupInactive({ ...params, inventoryToken, includeDirty: false })).removed
+      } finally { index.close() }
+    }
+    saved(home, `UPDATE sessions SET updated_at=${Date.now() - 40 * day}, last_completed_at=${Date.now() - day}`)
+    assert.equal(await cleanUp(), 0, 'opened 40 days ago and gone on with yesterday')
+    assert.equal(await exists(tree.path), true)
+    saved(home, `UPDATE sessions SET last_completed_at=${Date.now() - 35 * day}`)
+    assert.equal(await cleanUp(), 1)
+    assert.equal(await exists(tree.path), false)
+  })
+
   test('a later worktree with the same name and path is never the earlier conversation’s', async t => {
     for (const how of ['removed in History', 'removed with git', 'both made before there were marks'] as const) await t.test(how, async t => {
       const { host, pointer, tree, repo, home, runtime } = await fixture(t)

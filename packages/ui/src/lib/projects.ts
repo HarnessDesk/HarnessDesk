@@ -231,6 +231,10 @@ const homeOf = (
   // so the project keeps one name however many checkouts are open — which is
   // the whole reason a worktree is not allowed to be a home below.
   if (lead !== null) return lead
+  // A surviving worktree still belongs to the project its record names. A
+  // missing main checkout changes the available actions, not the project's name.
+  const worktree = entry.sessions.find(row => row.repo?.worktree && gone.has(row.repo.root))
+  if (worktree?.repo) return worktree.repo.root
   const home = best(candidates.filter(([cwd]) => opened.has(cwd)))
   if (home !== undefined) return home
   const plain = candidates.filter(([cwd]) => !isWorktreePath(cwd))

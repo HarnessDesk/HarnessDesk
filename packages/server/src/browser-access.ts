@@ -265,9 +265,14 @@ const ASK_IN_CHAT = 'If the task needs it, ask them in chat; do not look for ano
 /** A page that reaches no site has nobody to answer for anything past using it. */
 const NO_SITE = 'Open a site first: developer access, uploads and downloads need a site the person can answer for.'
 
+/** The least a yes gives: what it is asked for, until the turn ends, so the turn's later calls of the kind go through on it. */
+const FOR_THE_TURN: ApprovalOption = { id: BROWSER_ALLOW_TURN, label: 'Allow for this turn', intent: 'approve', lasts: 'turn' }
+/** The same answer where one use takes it up: a sign-in, and what one plugin's call to another asks for. */
+const ONCE: ApprovalOption = { id: BROWSER_ALLOW_TURN, label: 'Allow once', intent: 'approve', once: true }
+
 /** The answers to a question a site can keep: "always" names what it keeps (blind test S22). */
 const siteOptions = (site: BrowserSite): readonly ApprovalOption[] => [
-  { id: BROWSER_ALLOW_TURN, label: 'Allow once', intent: 'approve', once: true },
+  FOR_THE_TURN,
   { id: BROWSER_ALLOW_CONVERSATION, label: 'Allow in this conversation', intent: 'approveAlways' },
   { id: BROWSER_ALLOW_ALWAYS, label: site.key === 'file:' ? 'Always allow files on this computer' : `Always allow ${site.label}`, intent: 'approveAlways', grant: 'permanent' },
   { id: BROWSER_REFUSE, label: "Don't allow", intent: 'deny' },
@@ -275,7 +280,7 @@ const siteOptions = (site: BrowserSite): readonly ApprovalOption[] => [
 
 /** No "always": the question has no site to keep the answer for. */
 const CONVERSATION_OPTIONS: readonly ApprovalOption[] = [
-  { id: BROWSER_ALLOW_TURN, label: 'Allow once', intent: 'approve', once: true },
+  FOR_THE_TURN,
   { id: BROWSER_ALLOW_CONVERSATION, label: 'Allow in this conversation', intent: 'approveAlways' },
   { id: BROWSER_REFUSE, label: "Don't allow", intent: 'deny' },
 ]
@@ -352,7 +357,7 @@ export const browserQuestionWords = (
   return {
     ...words,
     reason: `${askedByLine(behind.caller, behind.called)} ${words.reason}`,
-    options: words.options.filter((option) => option.intent !== 'approveAlways'),
+    options: words.options.filter((option) => option.intent !== 'approveAlways').map((option) => option.id === BROWSER_ALLOW_TURN ? ONCE : option),
   }
 }
 
@@ -369,7 +374,7 @@ const agentQuestionWords = (agent: string, question: BrowserQuestion, cwd: strin
     reason: 'The browser fills the saved sign-in and submits the form. The site can read what is typed.',
     facts: [],
     options: [
-      { id: BROWSER_ALLOW_TURN, label: 'Allow once', intent: 'approve', once: true },
+      ONCE,
       { id: BROWSER_ALLOW_CONVERSATION, label: 'Allow for this conversation', intent: 'approveAlways' },
       { id: BROWSER_REFUSE, label: 'Deny', intent: 'deny' },
     ],

@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { checkRetryRefusal } from '@harnessdesk/protocol'
 
 import { checkAttemptsOf } from '../src/evidence/check-attempts.js'
+import { TAIL_LIMIT } from '../src/evidence/records.js'
 import { CHECK_CWD_OUTSIDE, CHECK_IN_PROJECT_FROM_AWAY, SEAT_IN_PROJECT_FROM_AWAY, sourceDigest } from '../src/flow-execution.js'
 import { executionOf } from '../src/flow-recovery.js'
 import { agent, goalRig } from './fixtures/flow-goal-rig.js'
@@ -72,6 +73,30 @@ test('a failed check hands its bounded output to the writer it sends back', asyn
   assert.equal(retried[1]!.outcome, 'pass')
   assert.equal(retried[1]!.handoff, null, 'the passing check clears the old failure from its card')
   assert.deepEqual(retried[2], cards[2], 'the writer has already started the repair')
+})
+
+test('a failed check’s card says when only the end of its output was kept', async t => {
+  const rig = await goalRig(t)
+  rig.checkOutcomes.set('pnpm verify', { exit: 2, timedOut: false, tail: 'x'.repeat(TAIL_LIMIT - 6) + '\nboom\n' })
+  const run = await rig.start(CHECK_FLOW, [agent('writer', ['done'])])
+  await rig.flows.flush()
+  await rig.team.complete(1, { outcome: 'done' }, rig.sessionOf('seat-1'))
+  await rig.flows.flush()
+  const gate = rig.board(run.goal).intents.find((one) => one.role === 'gate')!
+  assert.match(gate.handoff ?? '', /^Check output, its end only:\n/)
+})
+
+test('a finished check records how its command ended, and a card says when the desk kept only the end', async t => {
+  const rig = await goalRig(t)
+  rig.checkOutcomes.set('pnpm verify', { exit: 2, timedOut: false, tail: 'short, though only the end\n', cut: true })
+  const run = await rig.start(CHECK_FLOW, [agent('writer', ['done'])])
+  await rig.flows.flush()
+  await rig.team.complete(1, { outcome: 'done' }, rig.sessionOf('seat-1'))
+  await rig.flows.flush()
+  const gate = rig.board(run.goal).intents.find((one) => one.role === 'gate')!
+  assert.match(gate.handoff ?? '', /^Check output, its end only:\n/)
+  const ran = rig.flows.executionOf(run.id)!.operations.find((one) => one.kind === 'check' && one.card === gate.id)!
+  assert.deepEqual([ran.state, ran.exit, ran.timedOut], ['finished', 2, false])
 })
 
 test('a check whose evidence cannot be saved stalls the run rather than completing on an unsaved fact', async (t) => {

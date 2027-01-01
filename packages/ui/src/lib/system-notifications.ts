@@ -19,7 +19,7 @@ export const SYSTEM_NOTIFICATION_KINDS: readonly SystemNotificationKind[] = [
   {
     kind: 'turns',
     title: 'Finished turns',
-    detail: 'A runtime finished while you were elsewhere.',
+    detail: 'A runtime finished, or a merge you asked for was made, while you were elsewhere.',
   },
   {
     kind: 'failures',
@@ -34,7 +34,7 @@ export const SYSTEM_NOTIFICATION_KINDS: readonly SystemNotificationKind[] = [
   {
     kind: 'needsYou',
     title: 'Needs you',
-    detail: 'A runtime asked you a question.',
+    detail: 'A runtime asked you a question, or a merge you asked for stopped.',
   },
   {
     kind: 'goalNeedsYou',

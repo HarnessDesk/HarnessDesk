@@ -630,6 +630,16 @@ test('a part of a permission request that is not read is on the card as it came'
   }
 })
 
+test('a yes to an edit that also opens a folder says that it holds for the conversation', () => {
+  const ask = (grantRoot: string | null) => {
+    const { approval } = mapFileChangeApproval('ask', { threadId: 'thread', turnId: 'turn', itemId: 'item', grantRoot } as unknown as CodexProtocol.v2.FileChangeRequestApprovalParams, [])
+    assert.ok(approval.type === 'fileChange')
+    return approval.options.map(option => [option.label, option.lasts])
+  }
+  assert.deepEqual(ask('/work/shared'), [['Apply', 'conversation'], ['Apply and allow for this session', undefined], ['Reject', undefined]])
+  assert.deepEqual(ask(null), [['Apply', undefined], ['Apply and allow for this session', undefined], ['Reject', undefined]])
+})
+
 test('a request that leaves out its command or a file’s text says that it does', () => {
   const params = { threadId: 't', turnId: 'u', itemId: 'i', startedAtMs: 1, cwd: '/w' }
   const command = (command: string | null) => mapCommandApproval('ask', { ...params, command } as unknown as CodexProtocol.v2.CommandExecutionRequestApprovalParams).approval

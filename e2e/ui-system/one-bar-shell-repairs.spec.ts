@@ -4,12 +4,12 @@ import { selectTeamPage } from './team-frame-actions'
 import { selectRunView } from './run-frame-actions'
 
 for (const theme of ['light', 'dark'] as const) {
-  for (const width of [1100, 1800]) test(`Teams shares the page heading inset at ${width} in ${theme}`, async ({ page }) => {
+  for (const width of [1100, 1800]) test(`Teams and Agents are named in one place at ${width} in ${theme}`, async ({ page }) => {
     await openFrame(page, 'frame-wall=agents', theme, width)
     const agents = (await page.getByRole('heading', { level: 1 }).boundingBox())!
     await openFrame(page, 'frame-wall=teams', theme, width)
     const teams = (await page.getByRole('heading', { level: 1 }).boundingBox())!
-    expect(teams.y).toBe(agents.y)
+    expect([teams.x, teams.y]).toEqual([agents.x, agents.y])
   })
 
   test(`the swapped pane keeps its resize seam on the shared boundary in ${theme}`, async ({ page }) => {

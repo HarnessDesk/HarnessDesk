@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 
 import { useStore } from '../state/context'
+import { personUsed } from './person-used'
 
 /** How often a window in use says so. The desk counts somebody as there for several times this long. */
 export const PERSON_HERE_EVERY_MS = 60_000
@@ -33,6 +34,7 @@ export const usePersonHere = (): void => {
     let said: number | null = null
     return watchPerson(() => {
       const now = Date.now()
+      personUsed(now)
       if (document.visibilityState === 'hidden' || said !== null && now >= said && now - said < PERSON_HERE_EVERY_MS) return
       said = now
       void store.personHere()

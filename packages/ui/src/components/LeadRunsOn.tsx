@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { isBlocked, runtimeId, type LeadAgentChoice, type LeadAgentChoose, type LeadAgentView } from '@harnessdesk/protocol'
-import { Button, LeadAgentPicker, LeadAwayAsk } from '../design'
+import { Button, ComposerFacts, LeadAgentPicker, LeadAwayAsk, Text } from '../design'
 import { leadAwayQuestion, leadBackAt, leadCurrentAgent } from '../lib/lead-agents'
 import { useShell } from '../panels/views'
 import { useSnapshot, useStore } from '../state/context'
@@ -50,6 +50,12 @@ export const LeadRunsOn = ({ view, label, onSettings, onError }: {
       refused: agent.manages === false ? "Can't be kept from reading your files" : undefined, title: agent.away === 'never' ? "Only while you're here" : undefined }))}
     apiKey={view.keyStored ? { label: 'API key', selected: view.runs === 'key', onSelect: () => choose({ use: { kind: 'key' } }) } : { label: 'Use an API key…', onSelect: onSettings }}
     onChoose={pick} />
+}
+
+/** What runs the Lead, on its resting box. */
+export const LeadRestFact = ({ view }: { readonly view: LeadAgentView | undefined }) => {
+  const name = !view ? undefined : view.runs === 'key' ? 'API key' : leadCurrentAgent(view)?.name
+  return name ? <ComposerFacts title="What runs it"><Text role="muted" ink="muted">{[name, view?.runs === 'agent' && view.model].filter(Boolean).join(' ')}</Text></ComposerFacts> : null
 }
 
 /** The sign-ins that would let the Lead answer; without one installed, where agents are set up. */

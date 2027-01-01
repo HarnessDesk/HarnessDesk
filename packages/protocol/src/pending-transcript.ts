@@ -3,12 +3,13 @@ import type { AgentItem, FileChange, ItemDelta } from './items.js'
 import type { Session, Turn } from './session.js'
 import type { TranscriptWatermark } from './wire.js'
 import { preserveDeskContext } from './reduce.js'
+import { fullerGaps } from './connection-gaps.js'
 
 type Fence = TranscriptWatermark
 type Coverage = Fence & { readonly full: boolean; readonly identityValid: boolean }
 type Delta = { assistantText?: string; commandOutput?: string; planText?: string; reasoningSummary?: Record<string, string>; reasoningSummaryParts?: number[]; reasoningText?: Record<string, string>; fileChanges?: FileChange[] }
 type Item = { readonly id: string; replacement?: AgentItem; delta: Delta; candidates: Map<string, AgentItem>; deltaCandidates: Map<string, ItemDelta> }
-type TurnState = { readonly id: string; metadata?: Omit<Turn, 'items'>; metadataCandidates: Map<string, Omit<Turn, 'items'>>; started?: boolean; diff?: string; plan?: Turn['plan']; diffCandidates: Map<string, string>; planCandidates: Map<string, NonNullable<Turn['plan']>>; items: Map<string, Item> }
+type TurnState = { readonly id: string; metadata?: Omit<Turn, 'items'>; metadataCandidates: Map<string, Omit<Turn, 'items'>>; started?: boolean; diff?: string; plan?: Turn['plan']; connectionGaps?: Turn['connectionGaps']; diffCandidates: Map<string, string>; planCandidates: Map<string, NonNullable<Turn['plan']>>; items: Map<string, Item> }
 type Notice = Omit<Extract<AgentEvent, { type: 'notice' }>, 'type' | 'sessionId'>
 type NoticeState = Notice & { readonly lastEventId?: string; readonly completedAt?: number }
 type ErrorData = Extract<AgentEvent, { type: 'error' }>['error']
@@ -134,6 +135,8 @@ class Material {
       }
       case 'turn/started': case 'turn/completed': this.#turnEvent(event.turn, event.type === 'turn/started' ? 'start' : 'complete', quarantine && !ordered); return
       case 'turn/diff': { const turn = this.#turn(event.turnId); if (quarantine && !ordered) turn.diffCandidates.set(event.diff, event.diff); else turn.diff = event.diff; return }
+      // The desk's own record, whole each time: the fuller telling stands, ordered or not.
+      case 'turn/connection': { const turn = this.#turn(event.turnId); turn.connectionGaps = fullerGaps(turn.connectionGaps, event.gaps); return }
       case 'turn/plan': { const turn = this.#turn(event.turnId); if (quarantine && !ordered) turn.planCandidates.set(canonical(event.steps), event.steps); else turn.plan = event.steps; return }
       case 'notice': {
         if (!event.sessionId || event.class === 'info' || event.class === 'result' || event.kind === 'runtime:config' || event.kind === 'runtime:deprecation') return
@@ -152,9 +155,10 @@ class Material {
         return
       }
       case 'error': {
-        if (!event.sessionId) return
-        // A local/conflicting callback may change retrying status without
-        // changing its message; retain distinct typed alternatives.
+        // The reducer leaves a retry out of the conversation, so there is nothing of one to retain.
+        if (!event.sessionId || event.error.retrying) return
+        // Conflicting callbacks may differ in more than the message; retain
+        // distinct typed alternatives.
         const key = quarantine ? canonical(event.error) : event.error.message
         if (!this.#errors.has(key)) this.#errors.set(key, event.error)
         return
@@ -180,7 +184,7 @@ class Material {
         return
       // These belong to their existing non-transcript owners.
       case 'session/queue': case 'session/tasks': case 'approval/requested': case 'approval/resolved':
-      case 'limits/updated': case 'runtime/options': case 'catalog/changed': case 'account/loginCompleted':
+      case 'limits/updated': case 'runtime/options': case 'catalog/changed': case 'account/loginCompleted': case 'turn/model':
       case 'account/loginAwaitsCode': case 'account/changed': return
       default: { const exhaustive: never = event; throw new Error(`Unexpected typed event ${String(exhaustive)}`) }
     }
@@ -212,7 +216,7 @@ class Material {
   }
   inspect() {
     return { session: this.#session, sessionCandidates: [...this.#sessions.values()], sessionFields: this.#sessionFields, sessionFieldCandidates: Object.fromEntries([...this.#sessionFieldCandidates].map(([name, values]) => [name, [...values.values()]])),
-      turns: [...this.#turns.values()].map(turn => ({ id: turn.id, metadata: turn.metadata, metadataCandidates: [...turn.metadataCandidates.values()], diff: turn.diff, plan: turn.plan, diffCandidates: [...turn.diffCandidates.values()], planCandidates: [...turn.planCandidates.values()],
+      turns: [...this.#turns.values()].map(turn => ({ id: turn.id, metadata: turn.metadata, metadataCandidates: [...turn.metadataCandidates.values()], diff: turn.diff, plan: turn.plan, connectionGaps: turn.connectionGaps, diffCandidates: [...turn.diffCandidates.values()], planCandidates: [...turn.planCandidates.values()],
         items: [...turn.items.values()].map(item => ({ id: item.id, replacement: item.replacement, delta: item.delta, candidates: [...item.candidates.values()], deltaCandidates: [...item.deltaCandidates.values()] })) })),
       notices: [...this.#notices.values()], errors: [...this.#errors.values()] }
   }

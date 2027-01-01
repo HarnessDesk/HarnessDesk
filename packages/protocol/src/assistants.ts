@@ -120,7 +120,10 @@ export interface AssistantHelloAsk {
   readonly waitMs: number
 }
 
-/** The longest a call waits for the person. Assistants cut a tool call off at about a minute. */
+/**
+ * The longest one greeting waits for the person. Assistants cut a tool call off at about a minute; one whose client lets
+ * a call run longer greets again while the page is up (`packages/cli/src/mcp.ts`).
+ */
 export const ASSISTANT_WAIT_MAX_MS = 40_000
 
 export const ASSISTANT_UNNAMED = 'an unnamed program'

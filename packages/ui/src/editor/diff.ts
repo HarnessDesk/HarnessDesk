@@ -1,4 +1,5 @@
-import { HUNK, HUNK_LINE, classifier, withoutCr, parseDiff, type DiffLine } from '@harnessdesk/protocol'
+import { HUNK, HUNK_LINE, classifier, withoutCr, parseDiff, type DiffLine, type LineKind } from '@harnessdesk/protocol'
+import { lineShown } from '../lib/escape-controls'
 export { parseDiff, isBinaryDiff, fileDiffState, splitByFile, type FileDiff, type DiffLine, type LineKind } from '@harnessdesk/protocol'
 
 /**
@@ -244,6 +245,8 @@ export const wholeTextDiff = (before: string, after: string): string => {
 export interface WordPart {
   readonly text: string
   readonly changed: boolean
+  /** The change is in its spaces, tabs or line end, so each of them is drawn. */
+  readonly spaces?: true
 }
 
 /** Word/punctuation LCS, bounded for generated or minified lines. No text is discarded. */
@@ -287,8 +290,29 @@ export const changedWords = (before: string, after: string): readonly [WordPart[
 
 export interface PresentedDiffLine extends DiffLine { readonly words?: readonly WordPart[] }
 
-/** Pair removal/addition blocks by position; a no-newline annotation belongs to its preceding line. */
-export const presentDiffLines = (lines: readonly DiffLine[], hideWhitespace: boolean, highlightWords = true): PresentedDiffLine[] => {
+/** Marks the parts whose change nobody would see drawn plainly, and drops a line end that did not change. */
+const spacesNamed = (parts: readonly WordPart[], onlySpaces: boolean): WordPart[] => parts.flatMap((part, at): WordPart[] => {
+  if (!part.changed) return [at === parts.length - 1 ? { ...part, text: withoutCr(part.text) } : part]
+  if (onlySpaces || /^\s+$/.test(part.text)) return [{ ...part, spaces: true }]
+  return part.text.endsWith('\r') ? [{ ...part, text: withoutCr(part.text) }, { text: '\r', changed: true, spaces: true }] : [part]
+})
+const nameSpaces = (line: PresentedDiffLine): PresentedDiffLine => line.words ? line
+  : (line.kind === 'add' || line.kind === 'remove') && /^\s*[^\S\r]\s*$/.test(line.text) ? { ...line, words: [{ text: withoutCr(line.text), changed: true, spaces: true }] }
+    : { ...line, text: withoutCr(line.text) }
+
+/** Whether drawing this change puts anything of it on the screen: a line that comes or goes, or what git says instead of one. */
+export const drawsChange = (diff: string, wholeFile: WholeFile): boolean => {
+  if (drawnWhole(diff, wholeFile !== false)) return linesIn(diff) > 0
+  const lines = parseDiff(diff)
+  return lines.some(line => line.kind === 'add' || line.kind === 'remove') || lines.length > 0 && lines.every(line => line.kind === 'meta')
+}
+
+/**
+ * Pair removal/addition blocks by position; a no-newline annotation belongs to its preceding line. `exact` is for a
+ * change a person allows by what is drawn: nothing of it is left out, and one of spaces, tabs or line ends is named.
+ * Its lines come with their line ends (`parseDiff`).
+ */
+export const presentDiffLines = (lines: readonly DiffLine[], hideWhitespace: boolean, highlightWords = true, exact = false): PresentedDiffLine[] => {
   const result: PresentedDiffLine[] = []
   for (let index = 0; index < lines.length;) {
     const first = index
@@ -308,13 +332,14 @@ export const presentDiffLines = (lines: readonly DiffLine[], hideWhitespace: boo
     for (let pair = 0; pair < Math.min(removed.length, added.length); pair++) {
       const oldIndex = removed[pair]!, newIndex = added[pair]!
       const before = lines[oldIndex]!.text, after = lines[newIndex]!.text
-      if (hideWhitespace && before.replace(/\s/g, '') === after.replace(/\s/g, '')) {
+      const onlySpaces = before.replace(/\s/g, '') === after.replace(/\s/g, '')
+      if (hideWhitespace && !exact && onlySpaces) {
         hidden.add(oldIndex); hidden.add(newIndex)
         if (annotation(oldIndex + 1)) hidden.add(oldIndex + 1)
         if (annotation(newIndex + 1)) hidden.add(newIndex + 1)
-      } else if (highlightWords) {
+      } else if (highlightWords || exact) {
         const [left, right] = changedWords(before, after)
-        words.set(oldIndex, left); words.set(newIndex, right)
+        words.set(oldIndex, exact ? spacesNamed(left, onlySpaces) : left); words.set(newIndex, exact ? spacesNamed(right, onlySpaces) : right)
       }
     }
     for (let row = first; row < index; row++) if (!hidden.has(row)) {
@@ -322,5 +347,54 @@ export const presentDiffLines = (lines: readonly DiffLine[], hideWhitespace: boo
       result.push(parts ? { ...lines[row]!, words: parts } : lines[row]!)
     }
   }
-  return result
+  if (!exact) return result
+  return result.map(nameSpaces).map(line => line.kind === 'hunk' || line.kind === 'meta' ? line
+    : { ...line, text: lineShown(line.text), ...(line.words ? { words: line.words.map(part => ({ ...part, text: lineShown(part.text) })) } : {}) })
+}
+
+/** Lines shown before "Show all"; the review page folds a whole file by the same count. */
+export const COLLAPSE_AFTER = 400
+export const moreLines = (count: number): string => `${count.toLocaleString()} more lines`
+export const diffSign = (kind: LineKind): string => kind === 'add' ? '+' : kind === 'remove' ? '−' : ''
+
+/** A payload's lines: a whole file's as its additions or removals, anything else as the diff it is. */
+export const diffLines = (diff: string, wholeFile: boolean | WholeFile, exact = false): readonly DiffLine[] => {
+  const whole: WholeFile = wholeFile === true ? 'added' : wholeFile || false
+  if (!drawnWhole(diff, whole !== false)) return parseDiff(diff, exact)
+  return whole === 'removed' ? asRemovals(diff) : asAdditions(diff)
+}
+
+const startsAtFirstNewLine = (text: string): boolean => /^@@+ .*\+1(?:,\d+)? @@+/.test(text)
+
+/** Drop file introductions only for the file section that has content to show instead. */
+const withoutIntroductions = (lines: readonly PresentedDiffLine[]): PresentedDiffLine[] => {
+  const shown: PresentedDiffLine[] = []
+  let section: PresentedDiffLine[] = []
+  const flush = () => {
+    const hasContent = section.some((line) => line.kind !== 'meta')
+    // The post-hunk "no newline" marker is a fact about the change, not part
+    // of git's file introduction, so it keeps the quiet metadata treatment.
+    shown.push(...(hasContent
+      ? section.filter((line) => line.kind !== 'meta' || line.text.startsWith('\\'))
+      : section))
+    section = []
+  }
+  for (const line of lines) {
+    if (section.length > 0 && line.kind === 'meta' && line.text.startsWith('diff ')) flush()
+    section.push(line)
+  }
+  flush()
+  return shown
+}
+
+/** The rows a view draws of a diff's lines, its fold aside: what `DiffView` shows, and what a find reads. */
+export const presentedLines = (
+  lines: readonly DiffLine[],
+  prefs: { readonly hideWhitespace: boolean; readonly highlightWords: boolean },
+  { hunkHeader = true, exact = false }: { readonly hunkHeader?: boolean; readonly exact?: boolean } = {},
+): readonly PresentedDiffLine[] => {
+  const shown = withoutIntroductions(presentDiffLines(lines, prefs.hideWhitespace, prefs.highlightWords, exact))
+  const hunks = shown.filter((line) => line.kind === 'hunk')
+  if (!hunkHeader) return shown.filter((line) => line.kind !== 'hunk')
+  return hunks.length === 1 && startsAtFirstNewLine(hunks[0]!.text) ? shown.filter((line) => line !== hunks[0]) : shown
 }

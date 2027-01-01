@@ -1,9 +1,9 @@
 import { readPluginFlow, providerChanged } from '../lib/plugin-flow'
 import { Fragment, useId, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
-import { runtimeId, ruleTitleWords, DEFAULT_FLOW_BUDGET, supportsWriteReviewCheck, writeReviewCheckOf, type AgentEntry, type CeilingLevel, type FlowAgentRole, type FlowEntry, type FlowPolicy, type FlowPreview, type FlowPreviewSeat, type FlowProblem, type FlowRunOptions, type FlowSeat, type ModelInfo, type SeatCandidate, type SeatStart, effortWord, leftToChoose } from '@harnessdesk/protocol'
+import { runtimeId, ruleTitleWords, DEFAULT_FLOW_BUDGET, supportsWriteReviewCheck, writeReviewCheckOf, type AgentEntry, type CeilingLevel, type FlowAgentRole, type FlowEntry, type FlowPolicy, type FlowPreview, type FlowPreviewSeat, type FlowProblem, type FlowRunOptions, type FlowSeat, type ModelInfo, type SeatCandidate, type SeatPlan, type SeatStart, effortWord, leftToChoose } from '@harnessdesk/protocol'
 
-import { FlowHostPreview, ActionError, Banner, Button, Chip, CodeText, DisclosureChevron, Field, Fieldset, FlowGraph, Input, NativeSelect, Menu, MenuItem, MenuNote, Popover, Note, NoteList, Rows, Row, SectionHead, Segmented, SubRows, Switch, Text, Textarea } from '../design'
+import { FlowHostPreview, ActionError, Banner, Button, Chip, CodeText, DisclosureChevron, Field, Fieldset, FlowGraph, Input, NativeSelect, Menu, MenuItem, MenuLabel, MenuNote, Popover, PopoverColumn, PopoverColumns, PopoverColumnsFoot, Note, NoteList, Rows, Row, SectionHead, Segmented, SubRows, Switch, Text, Textarea } from '../design'
 import { agentName, firstReason, fixWords, markFor, matchesAgentDefinition, passedOver, reasonWords, seatNeeds, seatTaken, unheldChoice, ceilingUnknown } from '../lib/agents'
 import { boundInputValues } from '../lib/shapes'
 import { addInstalledTitle, useInstalledAgents } from '../lib/first-run'
@@ -98,13 +98,23 @@ const FlowStartContents = ({ root, disabled, onChange, initial, continues, onSta
   const [seats, setSeats] = useState(initial?.seats)
   const defaultSeats = useRef(new Map<string, readonly (FlowSeat | undefined)[]>())
   const seatCandidates = useRef(new Map<string, readonly SeatCandidate[]>())
+  /* What each seat's last dry run with nothing picked here took: what Automatic goes back to. */
+  const automaticSeen = useRef(new Map<string, AutomaticSeat>())
   const [preview, setPreview] = useState<FlowPreview | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
-  /* The roles the person answered the dry run's one question for; every dry
-     run carries them and the token takes them to the run. Another flow or
-     another earlier Run asks again. */
+  /* The questions the person said yes to, by id; every dry run carries them
+     and the token takes them to the run. Another flow or another earlier Run
+     asks again. */
   const independent = useRef<readonly string[]>([])
   const independentScope = useRef<string | null>(null)
+  /** Checks what the form holds now, which an answer being saved may have been overtaken by. */
+  const recheck = useRef(() => {})
+  /** Set once this form is gone: an answer still being saved then is kept, and there is nothing left to check. */
+  const closed = useRef(false)
+  useEffect(() => {
+    closed.current = false
+    return () => { closed.current = true }
+  }, [])
   /* Bumped on every choice or edit, so a preview that lands after a newer one
      was already asked for is a stale reply rather than a late correction. */
   const sequence = useRef(0)
@@ -176,6 +186,7 @@ const FlowStartContents = ({ root, disabled, onChange, initial, continues, onSta
 
   const runPreview = useCallback(
     async (text: string, nextVars: Readonly<Record<string, string>>, nextSeats = seats): Promise<void> => {
+      if (closed.current) return
       // A retry needs another token, but consent still belongs to the same source and roles.
       const scope = JSON.stringify([root, continues, text, nextSeats ?? null])
       if (independentScope.current !== scope) {
@@ -213,6 +224,7 @@ const FlowStartContents = ({ root, disabled, onChange, initial, continues, onSta
             // An explicit preference narrows the next plan to that candidate.
             // Keep the choices this form offered so the person can edit again.
             seatCandidates.current.set(key, [...candidates, ...seat.plan.candidates.filter(one => !candidates.some(previous => JSON.stringify(previous.seat) === JSON.stringify(one.seat)))])
+            if (!nextSeats?.[seat.role]) automaticSeen.current.set(key, automaticOf(seat.plan))
             if (!defaultSeats.current.has(seat.role)) {
               const role = dry.compiled.document.format === 'agents' ? dry.compiled.document.flow.roles.find(one => one.id === seat.role) : undefined
               const slots = dry.seats.filter(one => one.role === seat.role).sort((a, b) => a.index - b.index)
@@ -243,6 +255,7 @@ const FlowStartContents = ({ root, disabled, onChange, initial, continues, onSta
     if (!initial) return
     defaultSeats.current.clear()
     seatCandidates.current.clear()
+    automaticSeen.current.clear()
     pin.current = undefined
     setSeats(initial.seats)
     setPreview(null)
@@ -333,12 +346,19 @@ const FlowStartContents = ({ root, disabled, onChange, initial, continues, onSta
   const errors = (preview?.problems ?? []).filter((one) => one.level === 'error')
   const warnings = (preview?.problems ?? []).filter((one) => one.level === 'warning')
   /** Each unreadable role gets its own confirmation. */
-  const asks = [...new Set(errors.flatMap(one => one.confirm?.kind === 'independent' ? [one.confirm.role] : []))]
+  const asks = errors.flatMap(one => one.confirm ? [one.confirm] : [])
   /** A question the person can answer here reads as one, not as a failure, even beside a refusal. */
   const questions = errors.filter(one => one.confirm), refusals = errors.filter(one => !one.confirm)
-  const confirmIndependent = (role: string): void => {
-    independent.current = [...new Set([...independent.current, role])]
-    void runPreview(source, vars)
+  // A Flow still being read is checked once it is in.
+  recheck.current = () => { if (source) void runPreview(source, vars) }
+  /** An answer about two agents is the desk's to keep; one about a single agent on both steps is this form's alone. */
+  const say = (ask: IndependentAsk, different: boolean): void => {
+    if (ask.pair) {
+      void store.sayIndependent(ask.pair, ask.setup ?? '', different).then(saved => { if (saved) recheck.current() })
+    } else if (different) {
+      independent.current = [...new Set([...independent.current, ask.id])]
+      recheck.current()
+    }
   }
   const document = preview?.compiled.document ?? null
   // An early host refusal carries an empty legacy document, not a parsed old-format Flow.
@@ -390,7 +410,7 @@ const FlowStartContents = ({ root, disabled, onChange, initial, continues, onSta
         </Banner>
       )}
       {questions.length > 0 && !legacy && (
-        <Banner tone="warning" title="One question before it starts" actions={asks.length > 0 ? <IndependentAnswers roles={asks} disabled={disabled} onAnswer={confirmIndependent} /> : undefined}>
+        <Banner tone="warning" title="One question before it starts" actions={asks.length > 0 ? <IndependentAnswers asks={asks} disabled={disabled} onAnswer={say} /> : undefined}>
           <NoteList>
             {/* A question already names its role in its own words. */}
             {questions.map((one) => <li key={`${one.at}-${one.text}`} className="whitespace-pre-line">{one.text}</li>)}
@@ -400,30 +420,49 @@ const FlowStartContents = ({ root, disabled, onChange, initial, continues, onSta
 
       <FlowInputFields flow={flow} scope={`${root}:${id}`} vars={vars} disabled={disabled} onChange={setVar} onReadingChange={readingBrief} />
 
-      {initial && preview?.seats.map(seat => {
-        const slots = preview.seats.filter(one => one.role === seat.role).sort((a, b) => a.index - b.index)
-        const defaults = defaultSeats.current.get(seat.role) ?? []
-        const candidates = seatCandidates.current.get(JSON.stringify([seat.role, seat.index])) ?? seat.plan.candidates
-        const selected = seats?.[seat.role]?.[seat.index] ?? seats?.[seat.role]?.[0]
-        return <Field key={`${seat.role}-${seat.index}`} label={`${seat.role}${slots.length > 1 ? ` ${seat.index + 1}` : ''} · Agent`}>
-        {control => <NativeSelect {...control} data-flow-role={seat.role} disabled={disabled} value={selected ? JSON.stringify(selected) : ''}
-          onChange={event => {
-            const candidate = candidates.find(one => JSON.stringify(one.seat) === event.target.value)
+      {initial && preview && preview.seats.length > 0 && <Fieldset legend="Who does what"><Rows>
+        {preview.seats.map(seat => {
+          const role = flow?.roles.find(one => one.id === seat.role)
+          const declared = role?.kind === 'agent' ? role.seats[seat.index] ?? role.seats[0] : undefined
+          const slots = preview.seats.filter(one => one.role === seat.role).sort((a, b) => a.index - b.index)
+          const defaults = defaultSeats.current.get(seat.role) ?? []
+          const key = JSON.stringify([seat.role, seat.index])
+          const candidates = seatCandidates.current.get(key) ?? seat.plan.candidates
+          const selected = seats?.[seat.role]?.[seat.index] ?? seats?.[seat.role]?.[0]
+          const same = (one: FlowSeat | undefined, other: FlowSeat | undefined) => JSON.stringify(one) === JSON.stringify(other)
+          const automatic: AutomaticSeat = automaticSeen.current.get(key)
+            ?? (declared ? { state: 'taken', seat: declared, runtimeName: candidates.find(one => same(one.seat, declared))?.runtimeName ?? 'Selected runtime' } : { state: 'unknown' })
+          const choose = (picked: FlowSeat | undefined) => {
             const next = { ...seats }
-            const choices = slots.map(one => seats?.[seat.role]?.[one.index] ?? seats?.[seat.role]?.[0] ?? defaults[one.index])
-            choices[seat.index] = candidate?.seat ?? defaults[seat.index]
-            if (!choices.every((one): one is FlowSeat => one !== undefined)) return
-            if (JSON.stringify(choices) === JSON.stringify(defaults)) delete next[seat.role]
-            else next[seat.role] = choices
+            const alone = !picked && slots.every(one => one.index === seat.index || !seats?.[seat.role] || same(seats[seat.role]![one.index], defaults[one.index]))
+            if (alone) delete next[seat.role]
+            else {
+              const choices = slots.map(one => seats?.[seat.role]?.[one.index] ?? seats?.[seat.role]?.[0] ?? defaults[one.index] ?? one.plan.candidates[0]?.seat)
+              choices[seat.index] = picked ?? defaults[seat.index]
+              if (!choices.every((one): one is FlowSeat => one !== undefined)) return
+              if (JSON.stringify(choices) === JSON.stringify(defaults)) delete next[seat.role]
+              else next[seat.role] = choices
+            }
             setSeats(next)
             void runPreview(source, vars, next)
-          }}>
-          <option value="">Flow’s seat choices</option>
-          {candidates.map((candidate, index) => <option key={index} value={JSON.stringify(candidate.seat)}>{candidate.label}</option>)}
-        </NativeSelect>}
-      </Field>})}
+          }
+          const why = !seatTaken(seat.plan) ? firstReason(seat.plan, snapshot.runtimes) : null
+          const unchecked = automatic.state === 'unknown' ? 'This Run was saved with its own choice here, so what Automatic takes has not been checked.' : null
+          const stepLabel = flow ? seatLabel(flow, seat.role, seat.index) : seat.role
+          // Two seats on one step keep their numbers; an attempt is already told apart by its letter.
+          const lettered = flow && slots.some(one => seatLabel(flow, seat.role, one.index) !== stepLabel)
+          const name = slots.length > 1 && !lettered ? `${stepLabel} ${seat.index + 1}` : stepLabel
+          return <Row key={key} mark={<AgentIcon size={16} />} title={name} desc={[why, unchecked].filter(Boolean).join(' ') || undefined}
+            control={<div className={styles.roleControls}>
+              <TeamSeatControls flowRole={seat.role} manual label={name} root={root} seat={selected} automatic={automatic} start={heldFor(selected, seatTaken(seat.plan))}
+                needs={seatNeeds(seat.plan) ?? (role?.kind === 'agent' ? roleCeiling(role, roster) : null)} passed={passedOver(seat.plan, preview.seats.map(one => one.plan))}
+                presets={candidates.filter(one => one.seat.model || one.seat.effort || one.seat.thinking !== undefined).map(one => ({ seat: one.seat, label: one.label }))}
+                disabled={disabled} onChange={choose} />
+            </div>} />
+        })}
+      </Rows></Fieldset>}
 
-      {preview && flow && !legacy && <FlowPreviewReport preview={preview} flow={flow} warnings={warnings} roster={roster} vars={vars} />}
+      {preview && flow && !legacy && <FlowPreviewReport preview={preview} flow={flow} warnings={warnings} roster={roster} vars={vars} onChangeAnswer={disabled ? undefined : say} />}
     </div>
   )
 }
@@ -581,55 +620,63 @@ const ProblemLine = ({ problem }: { readonly problem: FlowProblem }) => {
   const role = flowProblemRole(problem.at)
   const id = /^roles\.([^.[\]]+)/.exec(problem.at)?.[1]
   // A sentence that already names its role needs no label in front of it.
-  if (id && problem.text.toLowerCase().includes(id.toLowerCase())) return <span title={problem.at}>{problem.text}</span>
+  if (problem.confirm || id && problem.text.toLowerCase().includes(id.toLowerCase())) return <span title={problem.at}>{problem.text}</span>
   return <>{role ? <span title={problem.at}>{role}</span> : <code>{problem.at}</code>} — {problem.text}</>
 }
+
+/** The question a dry run asks of two agents, or an answer to it the desk keeps. */
+export type IndependentAsk = NonNullable<FlowProblem['confirm']>
 
 /**
  * The answers to the independence question (docs/decisions.md): an agent
  * whose provider can't be read never counts as independent on its own, so
- * the person vouches for it. Both answers are there and look alike (blind
- * test round 18, G10: a lone Yes read as the only way on). Yes answers the
- * question as asked — the two run models from different companies — with the
- * rule behind it in the title. No is the other way on the question offers:
- * it takes focus to that step's agent trigger (tagged `data-flow-role` by TeamSeatControls) so another can be
- * chosen. Nothing else is drawn: a note among a banner's actions squeezed the question into a column.
+ * the person says. Both answers are there and look alike (blind test round
+ * 18, G10: a lone Yes read as the only way on). No also takes focus to that
+ * step's agent trigger (tagged `data-flow-role` by TeamSeatControls), since
+ * another agent is what it needs next. Nothing else is drawn: a note among a
+ * banner's actions squeezed the question into a column.
  */
-export const IndependentAnswers = ({ roles, disabled, onAnswer }: {
-  readonly roles: readonly string[]
+export const IndependentAnswers = ({ asks, disabled, onAnswer }: {
+  readonly asks: readonly IndependentAsk[]
   readonly disabled?: boolean
-  readonly onAnswer: (role: string) => void
+  readonly onAnswer: (ask: IndependentAsk, different: boolean) => void
 }) => {
   const chooseAnother = (role: string): void => {
     const control = [...document.querySelectorAll<HTMLElement>('[data-flow-role]')].find(one => one.dataset.flowRole === role)
     control?.scrollIntoView?.({ block: 'nearest' })
     control?.focus()
   }
-  return <>{roles.map(role => <Fragment key={role}>
-    <Button variant="secondary" disabled={disabled}
-      title={`Vouch that the agent on the ${role} step uses a model from a different company than the agent whose work it checks. When the company can’t be told, they never count as independent unless you say so.`}
-      onClick={() => onAnswer(role)}>{roles.length === 1 ? 'Yes, a different kind' : `${stepName(role)} uses another company’s model`}</Button>
-    <Button variant="secondary" disabled={disabled} title={`Choose a different agent for the ${role} step, so its model comes from another company.`}
-      onClick={() => chooseAnother(role)}>{roles.length === 1 ? 'No, the same kind' : `${stepName(role)} uses the same company’s model`}</Button>
-  </Fragment>)}</>
+  return <>{asks.map(ask => {
+    const of = asks.length === 1 ? '' : `${stepName(ask.role)}: `
+    const kept = ask.pair ? ' Remembered for these two agents on this desk.' : ''
+    return <Fragment key={ask.id}>
+      <Button variant="secondary" disabled={disabled} title={`The review counts as a second opinion.${kept}`}
+        onClick={() => onAnswer(ask, true)}>{`${of}Yes`}</Button>
+      <Button variant="secondary" disabled={disabled} title={`Choose another agent for this step.${kept}`}
+        onClick={() => { onAnswer(ask, false); chooseAnother(ask.role) }}>{`${of}No`}</Button>
+    </Fragment>
+  })}</>
 }
 
 /** Facts that qualify starting a Run stay visible even when its technical report is folded. */
-const FlowPreviewNotices = ({ preview, warnings }: {
+const FlowPreviewNotices = ({ preview, warnings, onChangeAnswer }: {
   readonly preview: FlowPreview
   readonly warnings: readonly FlowProblem[]
+  /** Changes an answer the desk keeps about two agents. Absent where nothing can be answered. */
+  readonly onChangeAnswer?: (ask: IndependentAsk, different: boolean) => void
 }) => <>
   {preview.seats.length > 0 && <Note measure="container">
     On usage-based pricing, each agent is charged for all its work in this run, not only for starting.
   </Note>}
   {warnings.length > 0 && <Banner tone="warning" title="Worth reading first">
-    <NoteList>{warnings.map(one => <li key={`${one.at}-${one.text}`}><ProblemLine problem={one} /></li>)}</NoteList>
+    <NoteList>{warnings.map(one => <li key={`${one.at}-${one.text}`}><ProblemLine problem={one} />{one.confirm?.pair && onChangeAnswer && <>{' '}<Button variant="ghost" size="sm" onClick={() => onChangeAnswer(one.confirm!, !one.confirm!.said)}>{one.confirm.said ? 'Change to No' : 'Change to Yes'}</Button></>}</li>)}</NoteList>
   </Banner>}
 </>
 
 export const FlowPreviewReport = ({
-  preview, flow, warnings, roster, vars = {}, includeNotices = true, groupCandidates = false,
+  preview, flow, warnings, roster, vars = {}, includeNotices = true, groupCandidates = false, onChangeAnswer,
 }: {
+  readonly onChangeAnswer?: (ask: IndependentAsk, different: boolean) => void
   readonly preview: FlowPreview
   readonly flow: FlowPolicy | null
   readonly warnings: readonly FlowProblem[]
@@ -696,7 +743,7 @@ export const FlowPreviewReport = ({
       )
     })()}
 
-    {includeNotices && <FlowPreviewNotices preview={preview} warnings={warnings} />}
+    {includeNotices && <FlowPreviewNotices preview={preview} warnings={warnings} onChangeAnswer={onChangeAnswer} />}
   </>
 )
 
@@ -822,6 +869,7 @@ interface TeamFormProps {
   /** The steps may not be edited (a plugin ships them); who sits still can. */
   readonly editingDisabled?: boolean
   readonly validation?: ReactNode
+  readonly onChangeAnswer?: (ask: IndependentAsk, different: boolean) => void
   readonly done?: ReactNode
   readonly details?: ReactNode
   readonly onVar: (id: string, value: string) => void
@@ -830,7 +878,7 @@ interface TeamFormProps {
 }
 
 /** The compact start form composes the same input and dry-run contracts as a saved Run. */
-const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabled: formDisabled, editingDisabled, validation, done, details, memories, onVar, onReadingChange, onPolicy }: TeamFormProps) => {
+const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabled: formDisabled, editingDisabled, validation, onChangeAnswer, done, details, memories, onVar, onReadingChange, onPolicy }: TeamFormProps) => {
   const ownMemories = useRef<SeatMemories>(new Map())
   const memoryOf = (role: string, index: number, seat: FlowSeat | undefined): SeatMemory | undefined => {
     if (!seat) return undefined
@@ -926,9 +974,6 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
     const configured = role.seats[seat.index] ?? role.seats[0]
     const automatic = seatTaken(seat.plan)
     const picked = configured ?? automatic?.seat
-    const automaticName = automatic
-      ? snapshot.runtimes.find(one => one.id === automatic.seat.runtime)?.presentation.name ?? automatic.runtimeName
-      : null
     const label = seatLabel(flow, role.id, seat.index)
     const repeatsInReviewLoop = seat.reviews && flow.rules.some(rule => rule.on === seat.role && rule.then.role === flow.seed.role)
     const alternative = alternativeFor(seat)
@@ -940,7 +985,7 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
     if (memory && picked && leftToChoose(picked) && automatic && leftToChoose(automatic.seat) && automatic.seat.runtime === picked.runtime) {
       memory.held = automatic.starts
     }
-    const controls = { label, root, optional, memory, start: heldFor(configured, automatic), seat: configured, automaticSeat: automatic?.seat, automaticName, needs: seatNeeds(seat.plan) ?? roleCeiling(role, roster), passed: passedOver(seat.plan, preview.seats.map(one => one.plan)) }
+    const controls = { label, root, optional, memory, start: heldFor(configured, automatic), seat: configured, automatic: automaticOf(seat.plan), needs: seatNeeds(seat.plan) ?? roleCeiling(role, roster), passed: passedOver(seat.plan, preview.seats.map(one => one.plan)) }
     const mark = picked ? <RuntimeMark runtime={snapshot.runtimes.find(one => one.id === picked.runtime) ?? { id: picked.runtime, presentation: { name: 'Selected runtime' } }} size={16} /> : <AgentIcon size={16} />
     // Whose instructions the seat reads, beside the step's name as the Judge row says it.
     const instructions = previewAgentName(preview, seat, roster)
@@ -1000,7 +1045,7 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
       return content ? [content] : []
     }).concat(hasJudge && step.id === 'judge' && !judgePreview ? [{
       key: 'judge-pending', title: 'Judge', instructions: null, mark: <AgentIcon size={16} />, badge: undefined, problem: null,
-      picker: <TeamSeatControls label="Judge" root={root} memory={memoryOf('judge', 0, judgeSeat)} optional seat={judgeSeat} automaticName={null} needs={judgeNeeds} disabled={stepsLocked} onChange={chooseJudge} />,
+      picker: <TeamSeatControls label="Judge" root={root} memory={memoryOf('judge', 0, judgeSeat)} optional seat={judgeSeat} needs={judgeNeeds} disabled={stepsLocked} onChange={chooseJudge} />,
     }] : []))
   return <div className={styles.flow}>
     <FlowHostPreview preview={preview} />
@@ -1020,7 +1065,7 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
       </Rows></Fieldset>}
       {validation}
       <FlowGraph key={JSON.stringify(model.steps.map(step => step.id))} model={model} listPlacement="summary" tabStops={false} title="How it runs" />
-      <FlowPreviewNotices preview={preview} warnings={preview.problems.filter(one => one.level === 'warning')} />
+      <FlowPreviewNotices preview={preview} warnings={preview.problems.filter(one => one.level === 'warning')} onChangeAnswer={formDisabled ? undefined : onChangeAnswer} />
       {/* Below the drawing, so it comes and goes without moving it; the row's chip says it where the seats are chosen. */}
       {sameRaceNote}
     </section>
@@ -1039,7 +1084,7 @@ const TeamForm = ({ root, flow, template, preview, roster, vars, primary, disabl
     </div>}
     {hasJudge && !judgeOn && <Rows><Row title={<span className={styles.roleTitle}>Judge<Chip tone="neutral" size="sm">Optional</Chip>{judgePreview && <Text as="span" role="meta">{instructionName(judgePreview)}</Text>}</span>} desc={judgeOn && judgePreview && !judgeAutomatic ? firstReason(judgePreview.plan, snapshot.runtimes) ?? undefined : undefined} control={<div className={styles.roleControls}>
       <TeamSeatControls label="Judge" root={root} memory={memoryOf('judge', 0, judgeSeat)} start={heldFor(judgeSeat, judgeAutomatic)} optional seat={judgeSeat} needs={judgeNeeds}
-        automaticName={null} instructions={judgePreview ? instructionControl(judgePreview) : undefined}
+        instructions={judgePreview ? instructionControl(judgePreview) : undefined}
         disabled={stepsLocked} onChange={chooseJudge} />
       {judgeAlternative && <Button variant="secondary" size="sm" disabled={stepsLocked} onClick={() => chooseJudge({ runtime: judgeAlternative.id })}>Use {judgeAlternative.presentation.name}</Button>}
     </div>} /></Rows>}
@@ -1080,34 +1125,70 @@ const heldFor = (seat: FlowSeat | undefined, taken: SeatCandidate | null | undef
 
 const SAME_RACE = 'Both attempts run the same agent with the same model, so this compares two samples of one setup.'
 
-type TeamSeatChoice = { readonly value: string; readonly label: string; readonly title?: string; readonly hint?: string; readonly disabled?: string
-  /** Out of reach while another Add runs; the running row says so, so it shows no reason. */
-  readonly busy?: boolean
-  /** A sentence rather than a name: the closed picker wraps it, so what it ends on is not cut off. */
-  readonly sentence?: boolean }
+/**
+ * What a seat nobody picked an agent for would take, or which of three ways that cannot be said. Why it cannot is
+ * the row's to say, under its name.
+ */
+export type AutomaticSeat =
+  | { readonly state: 'taken'; readonly seat: FlowSeat; readonly runtimeName: string; readonly starts?: SeatStart | null }
+  | { readonly state: 'checking' | 'none' | 'unknown' }
 
-const TeamSeatPicker = ({ label, title, value, choices, addChoices, disabled, onChange, onOpenChange }: {
-  readonly label: string; readonly title?: string; readonly value: string; readonly choices: readonly TeamSeatChoice[]
-  readonly addChoices?: { readonly note: string; readonly items: readonly TeamSeatChoice[] }
-  readonly disabled?: boolean; readonly onChange: (value: string) => void; readonly onOpenChange?: (open: boolean) => void
-}) => {
-  const picked = choices.find(one => one.value === value)
-  return <Popover fullWidth aria-label={label} title={title ?? label} disabled={disabled} focusableWhenDisabled align="left" onOpenChange={onOpenChange}
-    triggerVariant={{ variant: 'outline', size: picked?.sentence ? 'wrap' : 'sm' }}
-    label={<><Text role="row" truncate={!picked?.sentence}>{picked?.label ?? value}</Text><CaretIcon size={13} /></>}>
-    {close => <Menu close={close}>
-      {choices.map(choice => <MenuItem key={choice.value} title={choice.title} disabled={choice.disabled}
-        label={choice.label} hint={choice.hint} selected={choice.value === value} onSelect={() => onChange(choice.value)} />)}
-      {!!addChoices?.items.length && <>
-        <MenuNote>{addChoices.note}</MenuNote>
-        {addChoices.items.map(choice => <MenuItem key={choice.value} title={choice.title} disabled={choice.disabled} busy={choice.busy}
-          label={choice.label} onSelect={() => onChange(choice.value)} />)}
-      </>}
-    </Menu>}
-  </Popover>
+/** What a dry run's plan says Automatic takes. */
+export const automaticOf = (plan: SeatPlan | undefined): AutomaticSeat => {
+  const taken = seatTaken(plan)
+  return taken ? { state: 'taken', seat: taken.seat, runtimeName: taken.runtimeName, starts: taken.starts } : { state: 'none' }
 }
 
-export const TeamSeatControls = ({ flowRole, label, root, start: offered, memory, seat, automaticSeat, automaticName, instructions, disabled, optional, display, needs, passed, manual, onChange }: {
+const UNTAKEN = { checking: 'checking…', none: 'nothing can run', unknown: 'not known' } as const
+/** Said where an agent, asked, names no model it would start with. */
+const MODEL_UNKNOWN = 'model not known'
+
+/** One row of a seat's lists. A pick leaves the panel open, so agent, model and effort are chosen from one press. */
+const SeatOption = ({ label, hint, refused, busy, selected, title, onSelect }: {
+  readonly label: string
+  readonly hint?: string
+  readonly refused?: string
+  readonly busy?: boolean
+  readonly selected?: boolean
+  readonly title?: string
+  readonly onSelect: () => void
+}) => <MenuItem label={label} hint={hint} title={title} disabled={refused} busy={busy} selected={selected} keepOpen onSelect={onSelect} />
+
+/**
+ * The Automatic row when another agent is picked: it still says what going back takes. Read only while the panel is
+ * open, and only for the agent Automatic would take.
+ */
+const OtherAutomatic = ({ automatic, root, busy, onSelect }: {
+  readonly automatic: Extract<AutomaticSeat, { state: 'taken' }>
+  readonly root?: string
+  readonly busy?: boolean
+  readonly onSelect: () => void
+}) => {
+  const store = useStore()
+  const snapshot = useSnapshot()
+  const runtime = automatic.seat.runtime
+  const named = automatic.seat.model ?? automatic.starts?.model
+  const [read, setRead] = useState<{ models: readonly ModelInfo[]; start: Awaited<ReturnType<typeof store.startModelFor>> } | null>(null)
+  useEffect(() => {
+    let live = true
+    void Promise.all([
+      store.modelsFor(runtimeId(runtime)).catch(() => []),
+      named ? null : store.startModelFor(runtimeId(runtime), root).catch(() => null),
+    ]).then(([models, start]) => { if (live) setRead({ models, start }) })
+    return () => { live = false }
+  }, [runtime, named, root, store])
+  const byDefault = read && !named ? agentDefault(read.start, read.models) : null
+  const id = named ?? byDefault?.model
+  const model = id ? read?.models.find(one => one.id === id)?.displayName ?? id : read ? MODEL_UNKNOWN : undefined
+  const level = automatic.seat.effort ?? automatic.starts?.effort
+  const effort = level && !leavesEffortToAgent(level)
+    ? read?.models.find(one => one.id === id)?.reasoningLevels.find(one => one.id === level)?.label ?? effortWord(level)
+    : byDefault?.effortLabel
+  const name = snapshot.runtimes.find(one => one.id === runtime)?.presentation.name ?? automatic.runtimeName
+  return <SeatOption label={`Automatic: ${[name, model, effort].filter(Boolean).join(' · ')}`} busy={busy} selected={false} onSelect={onSelect} />
+}
+
+export const TeamSeatControls = ({ flowRole, label, root, start: offered, memory, seat, automatic, presets, instructions, disabled, optional, display, needs, passed, manual, onChange }: {
   readonly flowRole?: string
   readonly label: string
   /** The access an unattended seat must hold before its runtime can be selected. */
@@ -1123,8 +1204,10 @@ export const TeamSeatControls = ({ flowRole, label, root, start: offered, memory
   /** Only in a dialog with a dry run. */
   readonly memory?: SeatMemory
   readonly seat?: FlowSeat
-  readonly automaticSeat?: FlowSeat
-  readonly automaticName: string | null
+  /** What picking no agent takes. Absent where a seat cannot be left to that. */
+  readonly automatic?: AutomaticSeat
+  /** Whole choices the step's own file offers, each an agent with its model and effort. */
+  readonly presets?: readonly { readonly seat: FlowSeat; readonly label: string }[]
   readonly instructions?: ReactNode
   readonly disabled?: boolean
   readonly optional?: boolean
@@ -1135,7 +1218,8 @@ export const TeamSeatControls = ({ flowRole, label, root, start: offered, memory
 }) => {
   const store = useStore()
   const snapshot = useSnapshot()
-  const effectiveSeat = seat ?? automaticSeat
+  const taken = automatic?.state === 'taken' ? automatic : null
+  const effectiveSeat = seat ?? taken?.seat
   const runtime = effectiveSeat?.runtime
   const [catalog, setCatalog] = useState<{ runtime?: string; models: readonly ModelInfo[] }>({ models: [] })
   useEffect(() => {
@@ -1188,9 +1272,10 @@ export const TeamSeatControls = ({ flowRole, label, root, start: offered, memory
   const installed = useInstalledAgents(store, snapshot.runtimes)
   const ADD = 'add:'
   const unverified = needs === 'read' ? 'Read-only access could not be verified.' : 'Access could not be verified.'
-  const defaultLabel = automaticName ? `Automatic · ${automaticName}` : manual ? 'Automatic' : 'Automatic · Nothing can run'
+  const automaticName = taken
+    ? snapshot.runtimes.find(one => one.id === taken.seat.runtime)?.presentation.name ?? taken.runtimeName
+    : null
   const agentChoices = [
-    ...(optional ? [{ value: '', label: 'You' }] : manual || !seat ? [{ value: '', label: defaultLabel }] : []),
     ...(seat && !snapshot.runtimes.some(one => one.id === seat.runtime) ? [{ value: seat.runtime, label: 'Selected runtime' }] : []),
     // A runtime the host would refuse for this seat says why on its own row, rather than being taken and then
     // refused above the roles, in the role and in the footer at once (UX round 12-15).
@@ -1202,24 +1287,25 @@ export const TeamSeatControls = ({ flowRole, label, root, start: offered, memory
       return { value: one.id, label: one.presentation.name, ...(refused ? { disabled: refused } : {}) }
     }),
   ]
-  const addChoices = {
-    note: needs ? 'Seat access is checked after adding.' : 'Add a runtime to make it available for this seat.',
-    items: installed.offers.map(offer => ({ value: `${ADD}${offer.key}`, label: installed.busy === offer.key ? `Adding ${offer.name}…` : `Add ${offer.name}`,
-      // Adding one here registers it and leaves the seat as it was: its own row then says whether it can hold
-      // this seat, rather than the seat taking it and then refusing it (UX round 12-16).
-      // While one is being added every Add row is only waiting: its own row says "Adding…", and no other row needs a reason.
-      title: addInstalledTitle(offer.name), ...(installed.busy !== null ? { busy: true } : {}) })),
-  }
+  const offers = installed.offers.map(offer => ({ value: `${ADD}${offer.key}`, label: installed.busy === offer.key ? `Adding ${offer.name}…` : `Add ${offer.name}`,
+    // Adding one here registers it and leaves the seat as it was: its own row then says whether it can hold
+    // this seat, rather than the seat taking it and then refusing it (UX round 12-16).
+    // While one is being added every Add row is only waiting: its own row says "Adding…", and no other row needs a reason.
+    title: addInstalledTitle(offer.name), busy: installed.busy !== null }))
   const chooseRuntime = (value: string) => {
-    const choice = [...agentChoices, ...addChoices.items].find(one => one.value === value)
-    if (!choice || ('disabled' in choice && choice.disabled) || ('busy' in choice && choice.busy)) return
+    if (disabled) return
     setEffortDropped(null)
     if (!value.startsWith(ADD)) { onChange(value ? { runtime: value } : undefined); return }
     void installed.add(value.slice(ADD.length))
   }
-  const runtimeName = selectedRuntime?.presentation.name ?? (seat ? 'Selected runtime' : automaticName ?? (optional ? 'You' : manual ? 'Automatic' : 'Nothing can run'))
+  const runtimeName = selectedRuntime?.presentation.name ?? (seat ? 'Selected runtime' : automaticName ?? (optional ? 'You' : 'Nothing can run'))
   const modelName = modelLabel(runs || byDefault?.model)
-  const summary = [runtimeName, modelName].filter(Boolean).join(' · ')
+  // A seat left to Automatic says so, and what that is; or, where that cannot be known, which way it cannot.
+  const left = Boolean(manual && !seat)
+  // Only once the agent has been asked and its list read: until then nothing is known either way.
+  const unnamed = !modelName && Boolean(started) && catalog.runtime === runtime
+  const named = [runtimeName, unnamed ? MODEL_UNKNOWN : modelName].filter(Boolean).join(' · ')
+  const summary = left ? `Automatic: ${taken ? named : UNTAKEN[automatic?.state === 'checking' || automatic?.state === 'none' ? automatic.state : 'unknown']}` : named
   // An effort is the default of the model the agent starts with, and of no other.
   const effortByDefault = !runs || isDefaultModel(byDefault, runs, models.map(one => ({ value: one.id, aliasOf: one.aliasOf })))
     ? byDefault?.effortLabel ?? null : null
@@ -1235,7 +1321,7 @@ export const TeamSeatControls = ({ flowRole, label, root, start: offered, memory
   // A Seat saved with the agent's own "Default" effort picks no level, which is this list's own first row.
   const pickedEffort = leavesEffortToAgent(effectiveSeat?.effort) ? undefined : effectiveSeat?.effort
   const effortName = effectiveSeat?.effort
-    ? model?.reasoningLevels.find(one => one.id === effectiveSeat.effort)?.label ?? effectiveSeat.effort
+    ? model?.reasoningLevels.find(one => one.id === effectiveSeat.effort)?.label ?? effortWord(effectiveSeat.effort)
     : held ? heldEffort : defaultEffort
   const chip = [summary, effortName].filter(Boolean).join(' · ')
   /* The row that picks nothing says what picking it gives. With a choice made the dry run holds nothing any more, so
@@ -1254,6 +1340,7 @@ export const TeamSeatControls = ({ flowRole, label, root, start: offered, memory
   // not offer is dropped, and the Effort row says so until the next change.
   const [effortDropped, setEffortDropped] = useState<string | null>(null)
   const changeModel = (value: string) => {
+    if (disabled) return
     // With no model named, the row that picks none is the one already selected: it changes nothing.
     if (memory && !value && !effectiveSeat!.model) return
     const effort = pickedEffort
@@ -1271,6 +1358,7 @@ export const TeamSeatControls = ({ flowRole, label, root, start: offered, memory
     onChange({ ...effectiveSeat!, model: value || undefined, effort: keeps ? effort : undefined })
   }
   const changeEffort = (value: string) => {
+    if (disabled) return
     setEffortDropped(null)
     // The agent's own "Default" effort is this first row already: picking it changes nothing.
     if (memory && !value && leavesEffortToAgent(effectiveSeat!.effort)) return
@@ -1282,28 +1370,66 @@ export const TeamSeatControls = ({ flowRole, label, root, start: offered, memory
   // The independence question's No finds this step's agent by its role (IndependentAnswers).
   const tagRole = useCallback((node: HTMLButtonElement | null) => { if (node && flowRole) node.dataset.flowRole = flowRole }, [flowRole])
   if (display) return <Text role="meta" truncate title={summary}>{summary}</Text>
-  return <Popover fullWidth aria-label={`Configure ${label}`} title={chip} disabled={disabled} focusableWhenDisabled align="right" drop="up" panelWidth="fixed" triggerRef={tagRole}
+  const automaticRow = optional
+    ? <SeatOption label="You" busy={disabled} selected={!seat} onSelect={() => chooseRuntime('')} />
+    : !manual && seat ? null
+    : !seat || !taken
+      ? <SeatOption label={taken ? `Automatic: ${[named, effortName].filter(Boolean).join(' · ')}` : `Automatic: ${UNTAKEN[automatic && automatic.state !== 'taken' ? automatic.state : 'none']}`}
+          busy={disabled} selected={!seat} onSelect={() => chooseRuntime('')} />
+      : <OtherAutomatic automatic={taken} root={root} busy={disabled} onSelect={() => chooseRuntime('')} />
+  const modelChoices = effectiveSeat ? [
+    { value: '', label: held || modelGoesBack ? asNewConversations(modelLabel(modelBack?.model)) : defaultNamed(modelLabel(byDefault?.model)) },
+    ...(effectiveSeat.model && !models.some(one => one.id === effectiveSeat.model) ? [{ value: effectiveSeat.model, label: effectiveSeat.model }] : []),
+    ...listedModels.map(one => ({ value: one.value, label: one.label, hint: (modelNames.get(one.label) ?? 0) > 1 ? one.value : undefined })),
+  ] : []
+  const effortShown = Boolean(effectiveSeat && (model?.reasoningLevels.length || effectiveSeat.effort || effortDropped))
+  const effortChoices = effortShown ? [
+    { value: '', label: held?.effort || effortGoesBack ? asNewConversations(effortBack ? effortOf(effortBack) : null) : defaultNamed(effortByDefault) },
+    ...(pickedEffort && !model?.reasoningLevels.some(one => one.id === pickedEffort) ? [{ value: pickedEffort, label: effortWord(pickedEffort) }] : []),
+    ...(model?.reasoningLevels.filter(one => !leavesEffortToAgent(one.label)).map(one => ({ value: one.id, label: one.label })) ?? []),
+  ] : []
+  const modelNote = held && held.model !== defaults?.model ? null : defaults?.note
+  return <Popover fullWidth aria-label={`Configure ${label}`} title={chip} disabled={disabled} focusableWhenDisabled align="right" drop="up" panelWidth="columns" triggerRef={tagRole} onOpenChange={checkUnknown}
     triggerVariant={{ variant: 'outline', size: 'sm' }}
     // One line: a long name gives way, and the effort after it stays whole.
     label={<><Text role="row" truncate>{summary}</Text>{effortName && <Text role="row" whole>{` · ${effortName}`}</Text>}<CaretIcon size={13} /></>}>
-    {() => <div role="group" aria-label={`${label} configuration`}>
-      <Rows>
-        <Row layout="aligned-control" title="Runtime" control={<TeamSeatPicker label={`Runtime for ${label}`} title={selectedRuntime?.presentation.name ?? automaticName ?? undefined} disabled={disabled} value={seat?.runtime ?? ''} choices={agentChoices} addChoices={addChoices}
-          onChange={chooseRuntime} onOpenChange={checkUnknown} />} />
-        {effectiveSeat && <>
-          <Row layout="aligned-control" title="Model" desc={held && held.model !== defaults?.model ? undefined : defaults?.note ?? undefined} control={<TeamSeatPicker label={`Model for ${label}`} disabled={disabled} value={effectiveSeat.model ?? ''}
-            choices={[{ value: '', ...(held || modelGoesBack ? { label: asNewConversations(modelLabel(modelBack?.model)), sentence: true } : { label: defaultNamed(modelLabel(byDefault?.model)) }) },
-              ...(effectiveSeat.model && !models.some(one => one.id === effectiveSeat.model) ? [{ value: effectiveSeat.model, label: effectiveSeat.model }] : []),
-              ...listedModels.map(one => ({ value: one.value, label: one.label, hint: (modelNames.get(one.label) ?? 0) > 1 ? one.value : undefined }))]}
-            onChange={changeModel} />} />
-          {(!!model?.reasoningLevels.length || effectiveSeat.effort || effortDropped) && <Row layout="aligned-control" title="Effort" desc={effortDropped ?? undefined} control={<TeamSeatPicker label={`Effort for ${label}`} disabled={disabled} value={pickedEffort ?? ''}
-            choices={[{ value: '', ...(held?.effort || effortGoesBack ? { label: asNewConversations(effortBack ? effortOf(effortBack) : null), sentence: true } : { label: defaultNamed(effortByDefault) }) },
-              ...(pickedEffort && !model?.reasoningLevels.some(one => one.id === pickedEffort) ? [{ value: pickedEffort, label: pickedEffort }] : []),
-              ...(model?.reasoningLevels.filter(one => !leavesEffortToAgent(one.label)).map(one => ({ value: one.id, label: one.label })) ?? [])]}
-            onChange={changeEffort} />} />}
-        </>}
-        {instructions && <Row layout="aligned-control" title="Instructions" control={instructions} />}
-      </Rows>
+    {close => <div role="group" aria-label={`${label} configuration`}>
+      {/* A pick keeps the panel: only Escape, a press outside, or Shift+Tab leaves it. */}
+      <Menu close={() => {}} onEscape={close}>
+        <PopoverColumns>
+          <PopoverColumn>
+            <div role="group" aria-label={`Runtime for ${label}`}>
+              <MenuLabel>Runtime</MenuLabel>
+              {automaticRow}
+              {agentChoices.map(choice => <SeatOption key={choice.value} label={choice.label} refused={'disabled' in choice ? choice.disabled : undefined}
+                busy={disabled} selected={choice.value === seat?.runtime} onSelect={() => chooseRuntime(choice.value)} />)}
+              {!!offers.length && <>
+                <MenuNote>{needs ? 'Seat access is checked after adding.' : 'Add a runtime to make it available for this seat.'}</MenuNote>
+                {offers.map(offer => <SeatOption key={offer.value} label={offer.label} title={offer.title} busy={offer.busy || disabled} onSelect={() => chooseRuntime(offer.value)} />)}
+              </>}
+            </div>
+            {!!presets?.length && <div role="group" aria-label={`This step’s own choices for ${label}`}>
+              <MenuLabel>This step’s own choices</MenuLabel>
+              {presets.map(preset => <SeatOption key={JSON.stringify(preset.seat)} label={preset.label} busy={disabled}
+                selected={JSON.stringify(preset.seat) === JSON.stringify(seat)} onSelect={() => { if (!disabled) { setEffortDropped(null); onChange(preset.seat) } }} />)}
+            </div>}
+          </PopoverColumn>
+          <PopoverColumn><div role="group" aria-label={`Model for ${label}`}>
+            <MenuLabel>Model</MenuLabel>
+            {modelChoices.map(choice => <SeatOption key={choice.value} label={choice.label} hint={'hint' in choice ? choice.hint : undefined}
+              busy={disabled} selected={choice.value === (effectiveSeat?.model ?? '')} onSelect={() => changeModel(choice.value)} />)}
+            {!effectiveSeat && <MenuNote>Choose a runtime to pick its model.</MenuNote>}
+            {effectiveSeat && modelNote && <MenuNote>{modelNote}</MenuNote>}
+          </div></PopoverColumn>
+          {effortShown && <PopoverColumn><div role="group" aria-label={`Effort for ${label}`}>
+            <MenuLabel>Effort</MenuLabel>
+            {effortChoices.map(choice => <SeatOption key={choice.value} label={choice.label}
+              busy={disabled} selected={choice.value === (pickedEffort ?? '')} onSelect={() => changeEffort(choice.value)} />)}
+            {effortDropped && <MenuNote>{effortDropped}</MenuNote>}
+          </div></PopoverColumn>}
+        </PopoverColumns>
+      </Menu>
+      {instructions && <PopoverColumnsFoot label="Instructions">{instructions}</PopoverColumnsFoot>}
     </div>}
   </Popover>
 }

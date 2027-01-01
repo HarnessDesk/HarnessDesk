@@ -393,6 +393,41 @@ it('keeps unchecked news and both actions in one row after Needs you', () => {
 })
 
 
+it('says a commit is not reviewed yet where Wrap would stand, and one press asks for the review', async () => {
+ const model=overviewModel('running'), wrap=vi.fn(), card=vi.fn(), ask=vi.fn(async()=>{}), tell=vi.fn(async()=>{})
+ const show=(state:'waiting'|'reading'|'sent-back'|'unheard')=>act(()=>root.render(<TeamOverview model={model} uncheckedDone={1} onBoard={()=>{}} onBoardCard={card} onWrap={wrap} review={{state,card:4,by:state==='unheard'?'Implementer':'Code reviewer'}} onAskReview={ask} onTellFix={tell} />))
+ const row=()=>box.querySelector('[data-review]')!
+ const buttons=()=>[...row().querySelectorAll('button')].map(one=>one.textContent)
+ show('waiting')
+ expect(row().textContent).toContain('Not reviewed yet')
+ expect(box.textContent).not.toContain('finished without a check')
+ expect(buttons()).toEqual(['Open task','Ask for the review'])
+ await act(async()=>row().querySelectorAll('button')[1]!.click())
+ expect(ask).toHaveBeenCalledOnce()
+ act(()=>row().querySelectorAll('button')[0]!.click())
+ expect(card).toHaveBeenCalledWith(4)
+ show('reading')
+ expect(row().textContent).toContain('Code reviewer has the review')
+ expect(buttons()).toEqual(['Open task'])
+ show('unheard')
+ expect(row().textContent).toContain('Implementer hasn’t heard of the review yet')
+ expect(buttons()).toEqual(['Open task','Tell Implementer'])
+ await act(async()=>row().querySelectorAll('button')[1]!.click())
+ expect(tell).toHaveBeenCalledExactlyOnceWith(4)
+ expect(ask).toHaveBeenCalledOnce()
+ // Its reviews are over: the person decides, and may wrap.
+ show('sent-back')
+ expect(row().textContent).toContain('Code reviewer still asks for changes')
+ expect(buttons()).toEqual(['Open task','Wrap'])
+})
+
+it('says on the row why the review could not be asked for', async () => {
+ const ask=vi.fn(async()=>{throw new Error('There is nothing waiting for a review on this Team.')})
+ act(()=>root.render(<TeamOverview model={overviewModel('running')} review={{state:'waiting',card:4,by:'Code reviewer'}} onAskReview={ask} />))
+ await act(async()=>box.querySelector<HTMLButtonElement>('[data-review] button')!.click())
+ expect(box.querySelector('[data-review]')!.textContent).toContain('There is nothing waiting for a review on this Team.')
+})
+
 it('lets the completed unified Run own the only Wrap while retaining unchecked card news', () => {
  const fixture=runFixture('complete'), timeline=runTimeline(fixture), wrap=vi.fn(), board=vi.fn()
  act(()=>root.render(<RunView unified number={1} stepsInput={fixture} execution={fixture.execution} model={timeline} selectedRow={null} onSelect={vi.fn()} onWrap={wrap}
@@ -431,4 +466,38 @@ it.each([true, false])('the decision line says that its review read an older ver
  show({ approved: 'a'.repeat(40), at: 'b'.repeat(40) })
  const said = [...box.querySelectorAll('[data-slot="chip"]')].find(one => one.textContent === 'Older version reviewed')!
  expect(said.getAttribute('data-tone')).toBe('warning')
+})
+
+it('counts a working Seat’s clock without the time it had no connection', () => {
+  const now = Date.UTC(2026, 11, 30, 12)
+  vi.useFakeTimers()
+  vi.setSystemTime(now)
+  render([row('Gamma', { state: 'working', since: now - 60_000, ran: { on: [], workedMs: 0, runningSince: now - 6 * 60_000 }, connectionGaps: [{ wentAt: now - 5 * 60_000, backAt: now - 60_000 }] })])
+  expect(box.querySelector('[data-seat="Gamma"]')!.textContent).toContain('2m')
+  expect(box.querySelector('[data-seat="Gamma"]')!.textContent).not.toContain('6m')
+})
+
+it('says whose review approved the finished cards, and that one has moved on since', () => {
+  const model = overviewModel('running')
+  act(() => root.render(<TeamOverview model={model} reviewed={{ approved: 2, by: ['Code reviewer'], since: 0 }} onBoard={() => {}} onWrap={() => {}} />))
+  expect(box.textContent).toContain('2 cards approved by Code reviewer')
+  expect(box.textContent).not.toContain('without a check')
+  expect([...box.querySelectorAll('button')].map((one) => one.textContent)).not.toContain('Open Board')
+  act(() => root.render(<TeamOverview model={model} reviewed={{ approved: 1, by: ['Code reviewer'], since: 1 }} uncheckedDone={1} onBoard={() => {}} />))
+  expect(box.textContent).toContain('1 card not fully reviewed · 1 card finished without a check')
+})
+
+it('says work sent back with nobody on it, once', () => {
+  const model = overviewModel('running')
+  const show = (sentBack: number, review?: { state: 'sent-back'; card: number; by: string }, since = 0) =>
+    act(() => root.render(<TeamOverview model={model} reviewed={{ approved: 0, by: [], since, sentBack }} review={review} onBoard={() => {}} onWrap={() => {}} />))
+  show(1)
+  expect(box.textContent).toContain('1 card sent back, nobody on it')
+  expect(box.textContent).not.toContain('not fully reviewed')
+  show(2)
+  expect(box.textContent).toContain('2 cards sent back, nobody on them')
+  // The standing line already says it, by name; what it does not say is kept.
+  show(1, { state: 'sent-back', card: 2, by: 'Code reviewer' }, 1)
+  expect(box.textContent).toContain('Code reviewer still asks for changes · 1 card not fully reviewed')
+  expect(box.textContent).not.toContain('sent back')
 })

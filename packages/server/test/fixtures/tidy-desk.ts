@@ -28,13 +28,13 @@ export const put = async (root: string, files: Readonly<Record<string, string>>)
 export const PACKAGES = { 'node_modules/some/index.js': 'one', 'dist/app.js': 'built', 'tsconfig.tsbuildinfo': '{}' }
 type T = { after(fn: () => Promise<void>): void }
 
-export const fixture = async (t: T, runtime = new FakeRuntime()) => {
+export const fixture = async (t: T, runtime = new FakeRuntime(), trashPath?: (path: string) => Promise<void>) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'hd-tidy-'))), repo = join(root, 'repo'), home = join(root, 'home')
   execFileSync(real, ['init', '-q', '-b', 'main', repo])
   await put(repo, { 'tracked.txt': 'original\n', 'package.json': '{}', '.gitignore': 'node_modules\ndist\n*.tsbuildinfo\n.env\n*.log\noutput/\n' })
   git(repo, 'add', '.'); git(repo, 'commit', '-qm', 'Start')
   const desk = (revealPath?: (path: string) => Promise<void>) => {
-    const host = new Host({ ...(revealPath ? { revealPath } : {}), state: new StateStore(join(home, 'state.json')), builtinAgents: join(home, 'agents'),
+    const host = new Host({ ...(revealPath ? { revealPath } : {}), ...(trashPath ? { trashPath } : {}), state: new StateStore(join(home, 'state.json')), builtinAgents: join(home, 'agents'),
       libraryHome: join(home, 'library'), logger: new Logger('test', { level: 'error', console: false }) })
     host.register(runtime)
     return host

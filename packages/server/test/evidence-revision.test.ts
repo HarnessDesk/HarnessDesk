@@ -5,10 +5,11 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 
-import { checkoutMarkOf, DIRTY_PATHS_CAP, diffOf, dirtyAtClaim, freshnessOf, projectOf, revisionOf, tipOf, upstreamTipOf } from '../src/evidence/revision.js'
+import { checkoutMarkOf, DIRTY_PATHS_CAP, diffOf, dirtyAtClaim, freshnessOf, mergedAsItStands, projectOf, revisionOf, tipOf, upstreamTipOf } from '../src/evidence/revision.js'
 import { RACY_MS } from '../src/evidence/tips.js'
 import { makeRepo } from './fixtures/evidence-desk.js'
 import { tempDir } from './scratch.js'
+import './fixtures/own-git.js'
 
 /*
  * What a fact is bound to, and how it stands later: the commit it was true
@@ -536,7 +537,7 @@ test('work committed on the default branch is measured from the commit its step 
   await git('add', '.')
   await git('commit', '-q', '-m', 'answer')
   const to = await git('rev-parse', 'HEAD')
-  assert.deepEqual(await diffOf(dir, began), { files: 1, added: 1, removed: 0, from: began, to })
+  assert.deepEqual(await diffOf(dir, began), { files: 1, added: 1, removed: 0, from: began, to, commits: [to] })
   // A starting point history does not lead from is never trusted: it measures nothing.
   await git('checkout', '-q', '--orphan', 'elsewhere')
   await git('commit', '-q', '-m', 'unrelated')
@@ -588,7 +589,7 @@ test('a diff from where a card began counts only the step’s own commits, never
   await git('add', '.')
   await git('commit', '-q', '-m', 'mine')
   const mine = await git('rev-parse', 'HEAD')
-  assert.deepEqual(await diffOf(dir, began), { files: 1, added: 2, removed: 0, from: began, to: mine })
+  assert.deepEqual(await diffOf(dir, began), { files: 1, added: 2, removed: 0, from: began, to: mine, commits: [mine] })
   // A pull that merges brings nothing of its own either.
   await writeFile(join(upstream.dir, 'MORE.md'), 'more\n')
   await upstream.git('add', '.')
@@ -736,4 +737,33 @@ test('a missing Team checkout uses its root project without changing ordinary pr
   assert.equal(await projectOf(plain, repo.dir), await realpath(plain), 'an existing non-repository keeps its own identity')
   const gone = join(plain, 'gone')
   assert.equal(await projectOf(cwd, gone), gone, 'a missing root retains its lexical identity')
+})
+
+test('whether a commit is what was merged is asked once while nothing moves', async (t) => {
+  const { dir, git } = await makeRepo('hd-merged-kept-')
+  const main = await git('rev-parse', '--abbrev-ref', 'HEAD')
+  await git('switch', '-q', '-c', 'topic')
+  await git('commit', '-q', '--allow-empty', '-m', 'work')
+  const work = await git('rev-parse', 'HEAD')
+  await git('switch', '-q', main)
+  await git('commit', '-q', '--allow-empty', '-m', 'meanwhile')
+  await git('merge', '-q', '--no-ff', '--no-edit', 'topic')
+  const bin = tempDir('hd-merged-bin-')
+  const calls = join(bin, 'calls')
+  const real = (await run('sh', ['-c', 'command -v git'])).stdout.trim()
+  await writeFile(join(bin, 'git'), `#!/bin/sh\necho "$*" >> '${calls}'\nexec '${real}' "$@"\n`, { mode: 0o755 })
+  const path = process.env.PATH
+  process.env.PATH = `${bin}:${path}`
+  t.after(() => { process.env.PATH = path })
+  const asked = async () => (await readFile(calls, 'utf8').catch(() => '')).split('\n').length - 1
+  await new Promise((resolve) => setTimeout(resolve, RACY_MS + 50))
+  assert.equal(await mergedAsItStands(dir, work), true)
+  const before = await asked()
+  assert.equal(await mergedAsItStands(dir, work), true)
+  assert.equal(await asked(), before, 'no Git while HEAD and the history stand')
+  await git('switch', '-q', 'topic')
+  await git('commit', '-q', '--allow-empty', '-m', 'more')
+  await git('switch', '-q', main)
+  await git('merge', '-q', '--no-ff', '--no-edit', 'topic')
+  assert.equal(await mergedAsItStands(dir, work), false, 'a HEAD that moved is asked again')
 })

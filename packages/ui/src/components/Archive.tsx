@@ -4,13 +4,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { sessionKey, type HostResult, type RuntimeId, type RuntimeInfo, type SessionId, type SessionSummary } from '@harnessdesk/protocol'
 
+import { goalName } from '../lib/goals'
+
 import { groupByProject, projectNamer, seatProjectsOf } from '../lib/projects'
 import { sessionLabel, sessionOpening } from '../lib/sessions'
 import { useSnapshot, useStore } from '../state/context'
 import type { KeptFor } from '../state/kept-worktrees'
 import { DeleteSession } from './DeleteSession'
 import { FolderIcon, SearchIcon, UndoIcon } from './Icons'
-import { BoardMenuButton, DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, Button, EmptyState, Note, Row, Rows, Search, Section, Chip } from '../design'
+import { BoardMenuButton, DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, Button, EmptyState, Note, Row, Rows, Search, Section, Chip, Text } from '../design'
 import { DiscardWorktree } from './DiscardWorktree'
 import { ArchiveWorktreeSection } from './SettingsArchiveWorktree'
 import { ArchiveKeptWorktrees } from './ArchiveKeptWorktrees'
@@ -79,7 +81,8 @@ export const ArchiveSection = ({ focus = null }: { readonly focus?: string | nul
       let cursor: string | undefined
       do {
         const page = await store.transport.request('session/index', {
-          runtimes: asked.current.map(runtime => runtime.id), archived: 'only', pageSize: 500,
+          // Says which Team each member was in: three archived "Implementer" rows are told apart by nothing else.
+          runtimes: asked.current.map(runtime => runtime.id), archived: 'only', includeTeamSeats: true, pageSize: 500,
           ...(cursor ? { cursor } : {}),
         })
         if (!current()) return
@@ -141,17 +144,22 @@ export const ArchiveSection = ({ focus = null }: { readonly focus?: string | nul
     }
     return projectNamer(sessions, snapshot.workspaces, snapshot.workspace, { ...options, identityHistory })
   }, [sessions, snapshot.foldersGone, snapshot.goals, snapshot.historyIdentity, snapshot.workspace, snapshot.workspaces])
+  const teamOf = useCallback((summary: SessionSummary): string | null => {
+    const goal = summary.teamId ? snapshot.goals.get(summary.teamId)?.goal : undefined
+    return goal ? goalName(goal) : null
+  }, [snapshot.goals])
   const needle = query.trim().toLowerCase()
   const shown = useMemo(() => {
     if (needle === '') return sessions
     return sessions.filter(
       (summary) =>
-        sessionLabel(summary.title, summary.preview).toLowerCase().includes(needle) ||
+        sessionLabel(summary).toLowerCase().includes(needle) ||
         (summary.preview ?? '').toLowerCase().includes(needle) ||
         summary.cwd.toLowerCase().includes(needle) ||
-        projectOf(summary).toLowerCase().includes(needle),
+        projectOf(summary).toLowerCase().includes(needle) ||
+        (teamOf(summary) ?? '').toLowerCase().includes(needle),
     )
-  }, [needle, projectOf, sessions])
+  }, [needle, projectOf, sessions, teamOf])
 
   // One card per agent that has something, in the order the agents are listed
   // everywhere else. An agent with an empty archive is simply absent: a
@@ -173,8 +181,7 @@ export const ArchiveSection = ({ focus = null }: { readonly focus?: string | nul
 
   return (
     <>
-      <PageExplanation>Conversations taken out of the list. Nothing here has been deleted; restore one and it goes back where it was.</PageExplanation>
-
+      <PageExplanation>Nothing here has been deleted. Restore one and it goes back where it was.</PageExplanation>
       <ArchiveWorktreeSection />
 
       {unreachable && (
@@ -199,12 +206,13 @@ export const ArchiveSection = ({ focus = null }: { readonly focus?: string | nul
             <Rows>
               {rows.map((summary) => {
                 const deletable = runtime.capabilities.deleteHistory === 'trash'
+                const team = teamOf(summary)
                 return (
                   <Row
                     key={`${summary.runtime}-${summary.id}`}
                     kind="record"
                     mark={<FolderIcon size={16} />}
-                    title={<span title={sessionOpening(summary.title, summary.preview) ?? undefined}>{sessionLabel(summary.title, summary.preview)}</span>}
+                    title={<span title={sessionOpening(summary) ?? undefined}>{sessionLabel(summary)}{team !== null && <Text ink="muted" title={team}>{` · ${team}`}</Text>}</span>}
                     titleChip={summary.worktree?.state === 'kept' ? <Chip size="sm" tone="warning">Worktree kept</Chip> : undefined}
                     desc={<><span title={`Folder: ${summary.cwd}`}>{projectOf(summary)}</span>{` · last active ${new Date(
                       summary.updatedAt,
@@ -221,7 +229,7 @@ export const ArchiveSection = ({ focus = null }: { readonly focus?: string | nul
                           Restore
                         </Button>
                         <DropdownMenu icons="none">
-                          <DropdownMenuTrigger render={<BoardMenuButton aria-label={`${sessionLabel(summary.title, summary.preview)} actions`} />} />
+                          <DropdownMenuTrigger render={<BoardMenuButton aria-label={`${sessionLabel(summary)} actions`} />} />
                           <DropdownMenuContent align="end">
                             {summary.worktree?.state === 'kept' && <DropdownMenuItem onClick={() => setDiscarding(summary)} label={"Discard worktree…"} />}
                             <DropdownMenuItem variant="destructive" disabled={!deletable} title={deletable ? undefined : runtime.capabilities.deleteHistory === 'erase' ? `${runtime.presentation.name} erases it for good, so delete it there` : `${runtime.presentation.name} doesn’t support deletion.`} closeOnClick={deletable} onClick={() => { if (deletable) setDeleting(summary) }} label={"Delete everywhere…"} />
@@ -271,7 +279,7 @@ const Empty = ({ query }: { query: string }) => {
           variant="row"
           icon={<SearchIcon size={15} />}
           title={`Nothing here matches “${query}”`}
-          description="Search covers the name, the opening message and the folder."
+          description="Search covers the name, the Team, the opening message and the folder."
         />
       </Rows>
     )

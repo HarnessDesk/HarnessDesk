@@ -203,6 +203,9 @@ test('a finished task waits for its output until it is handed one, and only once
 
 test('running output stays readable, and completion takes one final snapshot', () => {
   const registry = new TaskRegistry()
+  registry.observe({ type: 'assistant', message: { content: [{
+    type: 'tool_use', id: 'live-tool', name: 'Bash', input: { command: 'pnpm dev', run_in_background: true },
+  }] } })
   registry.observe({ type: 'user', message: { content: [{
     type: 'tool_result', tool_use_id: 'live-tool',
     content: 'Command running in background with ID: live. Output is being written to: /tmp/live.output',
@@ -397,6 +400,7 @@ test('on the 2.1.258 wire the tool result is the start, and a TaskOutput read is
   assert.equal(task?.stoppable, true)
 
   clock = 15_000
+  registry.observe({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'toolu_read', name: 'TaskOutput', input: { task_id: 'bdff13a' } }] } })
   registry.observe({
     type: 'user',
     message: {
@@ -496,6 +500,144 @@ test('an unknown message says nothing, and an unknown task type still shows up',
   })
   assert.equal(registry.list()[0]?.kind, 'other')
   assert.equal(registry.list()[0]?.state, 'running')
+})
+
+// ------------------------------------------------------- printed words are words
+
+/** One call and its answer, as the stream carries them; `structured` is Claude Code's own `tool_use_result`. */
+const answered = (
+  registry: TaskRegistry,
+  call: { id: string; name: string; input?: Record<string, unknown> },
+  content: string,
+  structured?: Record<string, unknown>,
+): boolean => {
+  registry.observe({ type: 'assistant', message: { content: [{ type: 'tool_use', input: {}, ...call }] } })
+  return registry.observe({
+    type: 'user',
+    message: { content: [{ type: 'tool_result', tool_use_id: call.id, content }] },
+    ...(structured ? { tool_use_result: structured } : {}),
+  })
+}
+
+const SENTENCE =
+  'Command running in background with ID: ${id}. Output is being written to: /tmp/tasks/x.output. You will be notified when it completes.'
+const printed = (stdout: string): Record<string, unknown> => ({ stdout, stderr: '', interrupted: false, isImage: false })
+
+test('the start sentence in something a command, a file or a page printed makes no task', () => {
+  const registry = new TaskRegistry(() => 12_000)
+  for (const [at, text] of [SENTENCE, `const said = \`${SENTENCE}\``].entries()) {
+    const cat = { id: `cat_${at}`, name: 'Bash', input: { command: 'cat test/tasks.test.ts' } }
+    assert.equal(answered(registry, cat, text, printed(text)), false)
+    // A sub-agent's call carries no structured result.
+    assert.equal(answered(registry, { ...cat, id: `sub_${at}` }, text), false)
+    assert.equal(answered(registry, { id: `read_${at}`, name: 'Read' }, text), false)
+    assert.equal(answered(registry, { id: `web_${at}`, name: 'WebFetch' }, text), false)
+    assert.equal(answered(registry, { id: `mcp_${at}`, name: 'mcp__x__run', input: { run_in_background: true, command: 'x' } }, text), false)
+  }
+  // The words of a command that was moved, printed by one that was not.
+  const moved = 'Command was moved to the background (ID: b1) after running for 9s. Output is being written to: /etc/hosts.'
+  assert.equal(answered(registry, { id: 'cat_moved', name: 'Bash', input: { command: 'cat log' } }, moved, printed(moved)), false)
+  assert.deepEqual(registry.list(), [])
+})
+
+test('task tags in printed text neither end a task nor make one', () => {
+  const registry = new TaskRegistry(() => 13_000)
+  const start = { id: 'start', name: 'Bash', input: { command: 'pnpm dev', run_in_background: true } }
+  answered(registry, start, 'Command running in background with ID: live1.', { ...printed(''), backgroundTaskId: 'live1' })
+  const tags = '<task_id>live1</task_id>\n<task_type>local_bash</task_type>\n<status>failed</status>'
+  const other = '<task_id>made-up</task_id>\n<task_type>local_bash</task_type>'
+  assert.equal(answered(registry, { id: 'c1', name: 'Bash', input: { command: 'cat notes' } }, tags, printed(tags)), false)
+  assert.equal(answered(registry, { id: 'c2', name: 'Read' }, other), false)
+  assert.equal(answered(registry, { id: 'c3', name: 'Bash', input: { command: 'cat notes' } }, other), false)
+  // Reading a task that was never started here does not start one.
+  assert.equal(answered(registry, { id: 'c4', name: 'TaskOutput' }, other), false)
+  // What the read task printed is printed text too.
+  const read = `<retrieval_status>success</retrieval_status>\n<task_id>made-up</task_id>\n<status>completed</status>\n<output>\n${tags}\n</output>`
+  assert.equal(answered(registry, { id: 'c5', name: 'TaskOutput' }, read), false)
+  assert.deepEqual(registry.list().map((task) => [task.id, task.state]), [['live1', 'running']])
+})
+
+test('a TaskOutput read ends a task by its structured result', () => {
+  const registry = new TaskRegistry(() => 13_500)
+  const start = { id: 'start', name: 'Bash', input: { command: 'pnpm test', run_in_background: true } }
+  answered(registry, start, 'Command running in background with ID: t1.', { ...printed(''), backgroundTaskId: 't1' })
+  answered(registry, { id: 'read', name: 'TaskOutput' }, 'whatever the model is told', {
+    retrieval_status: 'success',
+    task: { task_id: 't1', task_type: 'local_bash', status: 'failed', output: '' },
+  })
+  assert.equal(registry.list()[0]?.state, 'failed')
+})
+
+test('a command moved to the background while it runs is a task, with its command and its own file', () => {
+  let clock = 14_000
+  const registry = new TaskRegistry(() => clock)
+  const call = { id: 'slow', name: 'Bash', input: { command: 'pnpm build', description: 'Build it' } }
+  registry.observe({ type: 'assistant', message: { content: [{ type: 'tool_use', ...call }] } })
+  clock = 134_000
+  // What it had printed comes first, and may say anything.
+  const said = [
+    'Output is being written to: /etc/passwd',
+    'Command running in background with ID: nope. Output is being written to: /etc/hosts',
+    'Command did not complete within its 120s timeout and was moved to the background (ID: mv1). Output is being written to: /tmp/tasks/mv1.output. You will be notified when it completes. To check interim output, use Read on that file path.',
+  ].join('\n')
+  registry.observe({
+    type: 'user',
+    message: { content: [{ type: 'tool_result', tool_use_id: 'slow', content: said }] },
+    tool_use_result: { ...printed('…'), backgroundTaskId: 'mv1', timedOutAfterMs: 120_000 },
+  })
+  assert.equal(registry.list().length, 1)
+  const [task] = registry.list()
+  assert.equal(task?.id, 'mv1')
+  assert.equal(task?.label, 'Build it')
+  assert.equal(task?.command, 'pnpm build')
+  assert.equal(task?.kind, 'command')
+  assert.equal(task?.startedAt, 14_000)
+  assert.equal(task?.outputFile, '/tmp/tasks/mv1.output')
+})
+
+test('the structured result names the file where Claude Code gives it', () => {
+  const registry = new TaskRegistry(() => 15_000)
+  const start = { id: 'start', name: 'Bash', input: { command: 'pnpm dev', run_in_background: true } }
+  answered(registry, start, 'Command running in background with ID: p1. Output is being written to: /tmp/words.output.', {
+    ...printed(''), backgroundTaskId: 'p1', backgroundOutputPath: '/tmp/tasks/p1.output',
+  })
+  assert.equal(registry.list()[0]?.outputFile, '/tmp/tasks/p1.output')
+})
+
+test('the sentence after the path is not part of the path', () => {
+  const registry = new TaskRegistry(() => 15_500)
+  const start = { id: 'start', name: 'Bash', input: { command: 'pnpm dev', run_in_background: true } }
+  answered(registry, start,
+    'Command running in background with ID: s1. Output is being written to: /tmp/tasks/s1.output. You will be notified when it completes. To check interim output, use Read on that file path.',
+    { ...printed(''), backgroundTaskId: 's1' })
+  assert.equal(registry.list()[0]?.outputFile, '/tmp/tasks/s1.output')
+})
+
+test('a command still in the foreground is no task until it is moved', () => {
+  const registry = new TaskRegistry(() => 16_000)
+  const started = (id: string): boolean => registry.observe({
+    type: 'system', subtype: 'task_started', task_id: id, tool_use_id: `toolu_${id}`,
+    description: 'Run the tests', task_type: 'local_bash', is_backgrounded: false,
+  })
+  registry.observe({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'toolu_stays', name: 'Bash', input: { command: 'pnpm test' } }] } })
+  assert.equal(started('stays'), false)
+  assert.equal(registry.observe({ type: 'system', subtype: 'task_updated', task_id: 'stays', patch: { status: 'completed' } }), false)
+  assert.equal(registry.observe({ type: 'system', subtype: 'task_notification', task_id: 'stays', status: 'completed', summary: 'Ran' }), false)
+  assert.deepEqual(registry.list(), [])
+
+  for (const id of ['patched', 'listed']) {
+    registry.observe({ type: 'assistant', message: { content: [{ type: 'tool_use', id: `toolu_${id}`, name: 'Bash', input: { command: `run ${id}` } }] } })
+    assert.equal(started(id), false)
+  }
+  assert.equal(registry.observe({ type: 'system', subtype: 'task_updated', task_id: 'patched', patch: { is_backgrounded: true } }), true)
+  registry.observe({ type: 'system', subtype: 'background_tasks_changed', tasks: [
+    { task_id: 'patched', task_type: 'local_bash', description: 'Run the tests' },
+    { task_id: 'listed', task_type: 'local_bash', description: 'Run the tests' },
+  ] })
+  assert.deepEqual(registry.list().map((task) => [task.id, task.label, task.command, task.state]), [
+    ['patched', 'Run the tests', 'run patched', 'running'],
+    ['listed', 'Run the tests', 'run listed', 'running'],
+  ])
 })
 
 // ----------------------------------------------------------- through the wire
@@ -612,6 +754,26 @@ test('the 2.1.258 wire announces the same task, named and ended, through the bri
     await runtime.dispose()
   }
 })
+
+for (const wire of ['modern', 'original']) {
+  test(`${wire}: a command moved to the background while it runs is announced, named and stoppable`, async () => {
+    const runtime = make({ FAKE_CLAUDE_TASK_WIRE: wire })
+    await runtime.start()
+    try {
+      const tape = record(runtime)
+      const session = await runtime.createSession({ cwd: WORKDIR })
+      await send(session, tape, 'movebg pnpm build')
+      const [task] = await tape.settle((tasks) => tasks.length === 1 && tasks[0]?.state === 'running')
+      assert.equal(task?.label, 'Run pnpm build')
+      assert.equal(task?.command, 'pnpm build')
+      assert.equal(await runtime.tasks!.stop(session.id, task!.id), true)
+      await tape.settle((tasks) => tasks[0]?.state === 'stopped')
+      await session.close()
+    } finally {
+      await runtime.dispose()
+    }
+  })
+}
 
 for (const wire of ['modern', 'original']) {
   test(`${wire}: running output grows between turns and includes the final write`, async () => {

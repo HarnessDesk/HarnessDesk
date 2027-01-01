@@ -1,6 +1,6 @@
 import { useEffect, useMemo, type ReactNode } from 'react'
 
-import { carryOnMarker, typedUserText, type AgentItem, type Session, type Turn } from '@harnessdesk/protocol'
+import { carryOnMarker, offlineSpans, turnOfflineMs, typedUserText, type AgentItem, type Session, type Turn } from '@harnessdesk/protocol'
 
 import { ChartKey, ChartKeys, CodeText, inkTint, inkTone, ProgressStack, publicationVerb, Separator, Text, type Tint, type Tone } from '../design'
 import { formatSessionCost, formatTokensWithFloor } from '../lib/context-usage'
@@ -48,6 +48,7 @@ const KIND_COLOUR: Record<string, KindColour> = {
   fileChange: { tone: 'success' },
   plan: { tint: 'amber' },
   error: { tone: 'danger' },
+  noConnection: { tone: 'warning' },
 }
 
 const NEUTRAL: KindColour = { tone: 'neutral' }
@@ -73,7 +74,11 @@ const KIND_LABEL: Record<string, string> = {
   carryOn: 'Carry on',
   modelWaiting: 'Model and waiting',
   notMeasured: 'Not measured',
+  noConnection: 'No connection',
 }
+
+/** Parts of the time that no step stands for: said on the bar itself, with no key beside the steps'. */
+const BETWEEN_STEPS: ReadonlySet<string> = new Set(['modelWaiting', 'notMeasured', 'noConnection'])
 
 /*
  * A compact label for names and paths. User, assistant and thought prose keep
@@ -190,6 +195,15 @@ const TURN_STATE: Record<string, string> = { inProgress: 'running', interrupted:
 const durationOf = (item: AgentItem): number | null =>
   'durationMs' in item && typeof item.durationMs === 'number' ? item.durationMs : null
 
+type Span = ReturnType<typeof offlineSpans>[number]
+
+/** A step's time less any of it spent with no connection, which is a part of its own. Its row and its key say this. */
+const connectedMs = (item: AgentItem, spans: readonly Span[]): number | null => {
+  const open = durationOf(item), from = item.startedAt
+  if (open === null || from === undefined) return open
+  return Math.max(0, open - spans.reduce((sum, span) => sum + Math.max(0, Math.min(from + open, span.to) - Math.max(from, span.from)), 0))
+}
+
 const formatMs = (ms: number): string =>
   ms < 1000 ? `${Math.round(ms)}ms` : ms < 60_000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms / 60_000)}m`
 
@@ -228,19 +242,24 @@ const summarise = (turns: readonly Turn[]) => {
     const turnTotals = new Map<string, number>()
     let turnMeasured = 0
     let hasUntimedStep = false
+    // Time without a connection is its own part: neither the model's, nor waiting, nor a step's that was open across it.
+    const spans = offlineSpans(turn, 0)
+    const offline = Math.min(turnOfflineMs(turn, 0), turnWall)
+    const connected = turnWall - offline
+    if (offline > 0) remainders.set('noConnection', (remainders.get('noConnection') ?? 0) + offline)
     for (const item of turn.items) {
       if (measuredWords[item.type] && durationOf(item) === null) hasUntimedStep = true
-      const duration = durationOf(item)
+      const duration = connectedMs(item, spans)
       if (duration === null || duration <= 0) continue
       turnTotals.set(item.type, (turnTotals.get(item.type) ?? 0) + duration)
       turnMeasured += duration
     }
-    const turnCapped = Math.min(turnMeasured, turnWall)
-    if (turnMeasured > turnWall) overlap = true
+    const turnCapped = Math.min(turnMeasured, connected)
+    if (turnMeasured > connected) overlap = true
     const scale = turnMeasured > 0 ? turnCapped / turnMeasured : 0
     for (const [kind, ms] of turnTotals) totals.set(kind, (totals.get(kind) ?? 0) + ms * scale)
     measured += turnCapped
-    const remainder = Math.max(0, turnWall - turnCapped)
+    const remainder = Math.max(0, connected - turnCapped)
     if (remainder > 0) {
       const kind = hasUntimedStep ? 'notMeasured' : 'modelWaiting'
       remainders.set(kind, (remainders.get(kind) ?? 0) + remainder)
@@ -315,7 +334,7 @@ type DisplayRow = {
 }
 
 /** Fold only adjacent reasoning entries that have no reader-facing summary. */
-const displayRows = (items: readonly AgentItem[]): DisplayRow[] => {
+const displayRows = (items: readonly AgentItem[], spans: readonly Span[]): DisplayRow[] => {
   const result: DisplayRow[] = []
   for (let index = 0; index < items.length;) {
     const item = items[index]!
@@ -326,7 +345,7 @@ const displayRows = (items: readonly AgentItem[]): DisplayRow[] => {
       while (index < items.length) {
         const next = items[index]!
         if (next.type !== 'reasoning' || reasoningSummary(next) !== undefined) break
-        const nextDuration = durationOf(next)
+        const nextDuration = connectedMs(next, spans)
         if (nextDuration !== null && nextDuration > 0) {
           duration += nextDuration
           hasDuration = true
@@ -342,7 +361,7 @@ const displayRows = (items: readonly AgentItem[]): DisplayRow[] => {
       })
       continue
     }
-    result.push({ item, items: [item], label: labelOf(item), duration: durationOf(item) })
+    result.push({ item, items: [item], label: labelOf(item), duration: connectedMs(item, spans) })
     index += 1
   }
   return result
@@ -371,7 +390,7 @@ export const Trajectory = ({
     return turns
       .map((turn) => ({
         turn,
-        rows: displayRows(turn.items).filter((row) => {
+        rows: displayRows(turn.items, offlineSpans(turn, Date.now())).filter((row) => {
           if (timedOnly && !row.duration) return false
           if (needle.length === 0) return true
           return (
@@ -406,7 +425,7 @@ export const Trajectory = ({
 
   return (
     <>
-      {/* The bar is drawn only when some step was measured: a bar that is all
+      {/* The bar is drawn when some step was measured or the connection was lost: a bar that is all
           "not measured" or all waiting says nothing the turn line does not. */}
       {overview.segments.some((segment) => segment.kind !== 'modelWaiting' && segment.kind !== 'notMeasured') && (
         <section aria-label="Where the time went" className={styles.overview}>
@@ -418,13 +437,13 @@ export const Trajectory = ({
             parts={overview.segments.map((segment) => ({
               id: segment.kind,
               value: segment.share * 100,
-              label: segment.kind === 'modelWaiting' || segment.kind === 'notMeasured' ? KIND_LABEL[segment.kind] : undefined,
-              reading: segment.kind === 'modelWaiting' || segment.kind === 'notMeasured' ? formatMs(segment.ms) : undefined,
+              label: BETWEEN_STEPS.has(segment.kind) ? KIND_LABEL[segment.kind] : undefined,
+              reading: BETWEEN_STEPS.has(segment.kind) ? formatMs(segment.ms) : undefined,
               ...colourOfKind(segment.kind),
             }))}
           />
           <ChartKeys className={styles.keys}>
-            {overview.segments.filter((segment) => segment.kind !== 'modelWaiting' && segment.kind !== 'notMeasured').map((segment) => (
+            {overview.segments.filter((segment) => !BETWEEN_STEPS.has(segment.kind)).map((segment) => (
               <ChartKey key={segment.kind} {...colourOfKind(segment.kind)} label={<>{KIND_LABEL[segment.kind] ?? 'Other'}<Text role="meta" numeric>{formatMs(segment.ms)}</Text></>} />
             ))}
           </ChartKeys>

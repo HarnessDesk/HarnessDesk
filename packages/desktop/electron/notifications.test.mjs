@@ -51,6 +51,23 @@ test('a finished turn names the agent and the conversation', () => {
   assert.equal(plan.sessionId, 's1', 'a click knows which conversation to open')
 })
 
+const mergeAsked = (merge) => ({ method: 'worktree/mergeAsked', params: { runtime: 'codex', sessionId: 's1', merge } })
+
+test('a merge asked for is told once it is made or has stopped, as finished work and as something that needs the person', () => {
+  const made = mergeAsked({ phase: 'merged', base: 'main' }), stopped = mergeAsked({ phase: 'stopped', base: 'main', reason: 'Not merged into main: 1 file still conflicts.' })
+  assert.deepEqual(decide(made, context()), { kind: 'turns', runtime: 'codex', sessionId: 's1', title: 'Merged into main', body: 'Fix the flaky test' })
+  assert.deepEqual(decide(stopped, context()), { kind: 'needsYou', runtime: 'codex', sessionId: 's1', title: 'A merge needs you', body: 'Not merged into main: 1 file still conflicts.' })
+  for (const one of [made, stopped]) {
+    assert.equal(relevant(one), true)
+    assert.equal(decide(one, context({ focused: true })), null)
+    assert.equal(decide(one, context({ prefs: { turns: false, needsYou: false } })), null)
+  }
+  for (const quiet of [null, { phase: 'waiting', base: 'main' }, { phase: 'merging', base: 'main' }]) {
+    assert.equal(relevant(mergeAsked(quiet)), false)
+    assert.equal(decide(mergeAsked(quiet), context()), null)
+  }
+})
+
 test('a failed turn carries the error, not a shrug', () => {
   const plan = decide(turnCompleted('failed', 'rate limit reached'), context())
   assert.ok(plan)

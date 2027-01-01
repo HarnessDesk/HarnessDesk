@@ -1,5 +1,5 @@
 import type { DashboardView } from '../components/Usage'
-import { Tabs, TabsList, TabsTrigger, Text } from '../design'
+import { BarViews, Text } from '../design'
 import { DestinationBar } from './destination-page'
 
 const labels: Record<DashboardView, string> = {
@@ -11,12 +11,9 @@ export const DashboardBar = ({ view, attention, changeView }: {
   readonly changeView: (view: DashboardView) => void
 }) => <>
   <DestinationBar place="Dashboard" />
-  <Tabs scrollable value={view} onValueChange={value => changeView(value as DashboardView)}
+  <BarViews label="Dashboard views" value={view} onChange={value => changeView(value as DashboardView)}
+    items={(Object.keys(labels) as DashboardView[]).map(value => ({ value, label: labels[value] }))}
     trailing={attention > 0 ? <output aria-label="Plans with little or no room">
       <Text role="meta" tone="warning">{attention} low</Text>
-    </output> : undefined}>
-    <TabsList aria-label="Dashboard views" data-look="quiet">
-      {(Object.keys(labels) as DashboardView[]).map(value => <TabsTrigger key={value} value={value}>{labels[value]}</TabsTrigger>)}
-    </TabsList>
-  </Tabs>
+    </output> : undefined} />
 </>

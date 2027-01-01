@@ -356,7 +356,7 @@ const SummaryList = ({ className, children, surface = 'card', keys = 'label', st
   <div data-slot="summary-list" className={cn('@container/summary min-w-0', className)}>
     <dl data-slot="summary-card" data-surface={surface} data-keys={keys}
       style={{ ...style, ...(surface === 'panel' ? { '--summary-key': keys === 'icon' ? 'var(--hd-space-4)' : `${FRAME.summaryKey.panel}px` } : {}) } as CSSProperties}
-      className={cn('group/summary m-0 grid min-w-0 overflow-hidden text-(length:--hd-text-sm) leading-(--hd-line-sm)',
+      className={cn('m-0 grid min-w-0 overflow-hidden text-(length:--hd-text-sm) leading-(--hd-line-sm)', ACTION_LINE_PAD,
         surface === 'panel'
           ? cn('grid-cols-[var(--summary-key)_minmax(0,1fr)_auto] px-(--hd-inset-row) border-0 bg-transparent', keys === 'icon' ? 'gap-x-(--hd-space-2)' : 'gap-x-(--hd-bar-gap)')
           : 'grid-cols-[auto_minmax(0,1fr)_auto] rounded-[var(--hd-card-radius,var(--hd-plate-radius))] border-0 shadow-[inset_0_0_0_var(--hd-border-width)_var(--hd-card-border,var(--hd-border))] bg-[var(--hd-card-fill,var(--hd-card))] @max-md/summary:grid-cols-[minmax(0,1fr)_auto]')}
@@ -364,9 +364,13 @@ const SummaryList = ({ className, children, surface = 'card', keys = 'label', st
   </div>
 </SummaryKeys.Provider></SummarySurface.Provider>
 /* The text's padding when the card holds an action: half of what a small
-   button stands above a line of text, so the line sits on the button's centre. */
+   button stands above a line of text, so the line sits on the button's centre.
+   The card works it out and its lines inherit it: a `:has()` that reaches down
+   to every line makes the browser restyle whatever a row is added to. */
+const ACTION_LINE_PAD =
+  '[--summary-line-pad:0px] has-[[data-slot=summary-action]]:[--summary-line-pad:calc((var(--hd-btn-h-sm)_-_var(--hd-line-sm))_/_2)]'
 const ON_ACTION_LINE =
-  'group-has-[[data-slot=summary-action]]/summary:py-[calc((var(--hd-btn-h-sm)_-_var(--hd-line-sm))_/_2)]'
+  'py-(--summary-line-pad)'
 /* A panel row with an action pads its own key and value the same way, and
    gives that padding back from the row's, so the row keeps its height, the
    line keeps its place, and the action's box holds the whole button. A fixed

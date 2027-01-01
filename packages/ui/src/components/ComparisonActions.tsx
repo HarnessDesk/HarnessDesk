@@ -21,12 +21,14 @@ export const ComparisonActions = ({ room, root, execution, cards, verdict, choic
   const store = useStore()
   const [refs, setRefs] = useState<GitRefsSummary | null>(null)
   const [readError, setReadError] = useState<string | null>(null)
-  const [dialog, setDialog] = useState<'merge' | 'compare' | null>(null)
+  const [dialog, setDialog] = useState<'merge' | { readonly compare: RunAttempt } | null>(null)
   const [readVersion, setReadVersion] = useState(0)
   const refresh = () => setReadVersion(value => value + 1)
   const attempts = verdict.judge.pick?.attempts ?? []
-  const other = attempts.find(one => one.card !== choice.card)
-  const label = choice.label.replace(/^Attempt /, '')
+  // Every attempt but the one chosen: a race can have three or four.
+  const others = attempts.filter(one => one.card !== choice.card)
+  const letter = (attempt: RunAttempt) => attempt.label.replace(/^Attempt /, '')
+  const label = letter(choice)
   const card = cards.find(one => one.id === verdict.next?.card)
   const step = card ? flowStepOf(card, undefined, [execution]) : null
   const canComplete = card?.state === 'open' && step?.kind === 'person' && step.outcomes.includes('merged') && execution.state === 'running'
@@ -38,8 +40,9 @@ export const ComparisonActions = ({ room, root, execution, cards, verdict, choic
   const candidate = candidateFor(choice)
   const accept = canComplete && unchanged && candidate?.outcomes?.includes(unchanged)
   const canMerge = canComplete && (!unchanged || candidate?.outcomes?.includes('merged'))
-  const canKeep = canComplete && !saving && other?.revision && (!unchanged || candidateFor(other)?.outcomes?.length)
-  const compare = !verdict.accepted && (!unchanged || (candidates !== null && candidates.some(one => one.outcomes?.includes('merged'))))
+  const canKeep = (attempt: RunAttempt) => Boolean(attempt.revision && (!unchanged || candidateFor(attempt)?.outcomes?.length))
+  const uncommitted = (attempt: RunAttempt) => attempt.revision ? undefined : `${letter(attempt)} has no recorded commit.`
+  const comparable = !verdict.accepted && (!unchanged || (candidates !== null && candidates.some(one => one.outcomes?.includes('merged'))))
   const refusal = answerError ?? (saving ? 'Saving the answer…' : accept ? undefined
     : canMerge ? !choice.revision ? 'This attempt has no recorded commit.' : readError ?? (!refs ? 'Reading the merge destination…' : undefined)
       : unchanged && canComplete ? candidates === null ? 'Checking which answer is available…' : 'This attempt is no longer available. Refresh the decision.' : undefined)
@@ -104,6 +107,8 @@ export const ComparisonActions = ({ room, root, execution, cards, verdict, choic
     await store.decideFlowReview(execution.id, card.id, fresh.id, 'merged', refs.branch, true)
   }
   const reason = verdict.reason ? <>{choice.card !== verdict.attempt.card && `${verdict.judge.kind === 'person' ? 'You' : 'Judge'} picked ${verdict.attempt.label.replace(/^Attempt /, '')}: `}“{sanitizeText(verdict.reason)}”</> : undefined
+  // The two that are compared, in the order the race has them.
+  const pair = dialog && dialog !== 'merge' ? attempts.filter(one => one.card === choice.card || one.card === dialog.compare.card) : []
   return <>
     <ComparisonDecision
       title={verdict.accepted ? 'Answer accepted' : accept ? 'Accept the picked answer' : verdict.judge.kind === 'person' || choice.card !== verdict.attempt.card ? `You picked ${label}` : `The judge picked ${label}`}
@@ -114,14 +119,12 @@ export const ComparisonActions = ({ room, root, execution, cards, verdict, choic
       onPrimary={accept ? () => void acceptAnswer() : canMerge ? () => setDialog('merge') : undefined}
       onRefresh={canComplete ? refresh : undefined}
       refreshLabel={unchanged && !canMerge ? 'Refresh decision' : undefined}
-      onCompare={compare ? () => setDialog('compare') : undefined}
-      compareRefusal={attempts.length !== 2 || attempts.some(one => !one.revision) ? 'Both attempts need a recorded commit to compare changes.' : undefined}
-      keepLabel={other ? `Keep ${other.label.replace(/^Attempt /, '')} instead` : undefined}
-      onKeep={canKeep && other ? () => { setAnswerError(null); onKeep(other.card) } : undefined}
+      compare={comparable ? others.map(one => ({ label: `${label} with ${letter(one)}`, refusal: uncommitted(choice) ?? uncommitted(one), run: () => setDialog({ compare: one }) })) : []}
+      keep={canComplete && !saving ? others.filter(canKeep).map(one => ({ label: `Keep ${letter(one)}`, run: () => { setAnswerError(null); onKeep(one.card) } })) : []}
     />
     {dialog === 'merge' && refs && choice.revision && <MergeDialog key={choice.revision} root={root} refs={refs} fixedRef={choice.revision} expectedBranch={refs.branch ?? undefined}
       {...(unchanged ? { performMerge: mergeAttempt } : { beforeMerge, onMerged: merged })}
       onDone={() => {setDialog(null); refresh()}} />}
-    {dialog === 'compare' && attempts[0]?.revision && attempts[1]?.revision && <DiffRangeDialog root={root} from={attempts[0].revision} to={attempts[1].revision} onDone={() => setDialog(null)} />}
+    {pair[0]?.revision && pair[1]?.revision && <DiffRangeDialog root={root} from={pair[0].revision} to={pair[1].revision} onDone={() => setDialog(null)} />}
   </>
 }

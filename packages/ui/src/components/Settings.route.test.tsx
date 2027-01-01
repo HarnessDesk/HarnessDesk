@@ -136,7 +136,7 @@ const makeStore = (runtimes: readonly RuntimeInfo[], profile: Profile = {}): App
 
 /** The title of the page on show — the nav rail's labels live outside it. */
 const page = (): string =>
-  document.body.querySelector('[data-slot="page"] h1')?.textContent?.trim() ?? ''
+  document.body.querySelector('[data-page-head] h1')?.textContent?.trim() ?? ''
 
 /** The nav rail's own row, found by its label rather than its position. */
 const navRow = (label: string): HTMLElement | undefined =>
@@ -287,7 +287,6 @@ it('Extensions says so when the agent has none, rather than giving way to Runtim
   await act(async () => route('extensions'))
   expect(page()).toBe('Extensions')
   expect(document.body.textContent).toContain('offers no extensions here')
-  expect(document.body.textContent).toContain('Extensions are plugins, apps and MCP servers')
   expect([...document.querySelectorAll('button')].some(button => button.textContent === 'Customize › Plugins')).toBe(true)
   expect([...document.querySelectorAll('button')].some(button => button.textContent === 'Open MCP servers in Customize')).toBe(true)
   expect(held()).toBe('extensions')

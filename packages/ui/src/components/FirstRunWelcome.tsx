@@ -10,6 +10,7 @@ import { canBeFixedInATerminal, isBlocking, readinessOfRuntime, type Readiness }
 import { useTreeRefresh } from '../lib/tree-refresh'
 import { useShell } from '../panels/views'
 import { useRuntime, useSnapshot, useStore } from '../state/context'
+import { draftIdOf } from '../state/snapshot'
 import {
   Button, Chip, ConversationEmptySection, ConversationEmptyState, IconTile, InlineParts, Menu, MenuItem, MenuNote, Popover, Row, Rows, Text,
 } from '../design'
@@ -83,7 +84,9 @@ export const FirstRunWelcome = ({
   const snapshot = useSnapshot()
   const shell = useShell()
   const draftRuntime = useRuntime()
+  const personPicked = snapshot.draftRuntimeChoices.get(draftIdOf(snapshot)) === 'person'
   const installed = useInstalledAgents(store, snapshot.runtimes, { readAgain: true })
+  const add = (offer: string) => { void installed.add(offer, { selectForDraft: 'welcome' }) }
   // A person who installs one in the desk's own terminal never leaves the window, so there is no
   // return to notice. This page also looks every few seconds, while it is in front and one is missing.
   const { tick } = useTreeRefresh(snapshot.runtimes.some(info => canBeFixedInATerminal(snapshot.healthByRuntime[info.id])))
@@ -98,12 +101,9 @@ export const FirstRunWelcome = ({
   const states = new Map<RuntimeId, Readiness>(
     snapshot.runtimes.map(info => [info.id, readinessOfRuntime(info, snapshot)]),
   )
-  // The draft can take a task unless its runtime is signed out, spent or
-  // broken: one still starting or not yet asked about its account answers on
-  // the first send, as it does from the plain pane. A desk with no runtime at
-  // all has only the fallback the draft reads, which can take nothing.
-  const draftState = states.get(draftRuntime.id)
-  const ready = draftState !== undefined && !isBlocking(draftState)
+  // Keep the folder, examples and list in place when Add selects an agent
+  // that needs attention and another runtime can already take the task.
+  const ready = [...states.values()].some(state => !isBlocking(state))
   const outOfQuota = snapshot.runtimes.filter(info => states.get(info.id) === 'limit')
 
   // The draft's runtime is a state, said on its name's line: a sentence under
@@ -139,9 +139,13 @@ export const FirstRunWelcome = ({
   // each goes above the runtimes that are not installed, whose only move is a
   // command in a terminal, and below everything else.
   const slots = useRef<string[]>([])
+  const offered = useRef(new Set<string>())
   const rows: Map<string, { readonly key: string; readonly kind: 'runtime'; readonly info: RuntimeInfo } | { readonly key: string; readonly kind: 'offer'; readonly offer: InstalledOffer; readonly included?: boolean }> = new Map()
   for (const info of snapshot.runtimes) rows.set(info.id, { key: info.id, kind: 'runtime', info })
-  for (const offer of installed.offers) if (!rows.has(offer.key)) rows.set(offer.key, { key: offer.key, kind: 'offer', offer })
+  for (const offer of installed.offers) {
+    offered.current.add(offer.key)
+    if (!rows.has(offer.key)) rows.set(offer.key, { key: offer.key, kind: 'offer', offer })
+  }
   // Only while nothing can take the task: a ready desk has no use for one more.
   if (!ready) for (const offer of installed.included) if (!rows.has(offer.key)) rows.set(offer.key, { key: offer.key, kind: 'offer', offer, included: true })
   const isMissing = (key: string): boolean => states.get(runtimeId(key)) === 'missing'
@@ -151,9 +155,11 @@ export const FirstRunWelcome = ({
     slots.current.splice(firstMissing === -1 ? slots.current.length : firstMissing, 0, key)
   }
   const orderedRows = slots.current.flatMap(key => rows.get(key) ?? [])
-  // A desk that cannot take the task yet needs every offer in view, since one
-  // of them is how it gets ready. A ready one shows a few and folds the rest.
-  const foldedOffers = ready ? orderedRows.flatMap(row => row.kind === 'offer' ? [row.offer] : []).slice(WELCOME_OFFERS_SHOWN) : []
+  // A registered offer keeps its slot. Making it a runtime does not pull another
+  // offer out of the menu into the list under it.
+  const filled = orderedRows.filter(row => row.kind === 'runtime' && offered.current.has(row.key)).length
+  const offerRoom = Math.max(0, WELCOME_OFFERS_SHOWN - filled)
+  const foldedOffers = ready ? orderedRows.flatMap(row => row.kind === 'offer' ? [row.offer] : []).slice(offerRoom) : []
   const foldedKeys = new Set(foldedOffers.map(offer => offer.key))
   const shownRows = orderedRows.filter(row => !foldedKeys.has(row.key))
 
@@ -180,6 +186,17 @@ export const FirstRunWelcome = ({
         ) : (
           <Button type="button" variant="default" onClick={chooseFolder}><FolderIcon />Choose folder…</Button>
         ))}
+        {ready && (
+          <ConversationEmptySection>
+            <Text as="span" role="meta">Or start from an example</Text>
+            <InlineParts role="group" aria-label="Examples">
+              {WELCOME_EXAMPLES.map(text => (
+                <Button key={text} type="button" size="sm" variant="secondary"
+                  onClick={() => void handOverToComposer({ text, replace: true })}>{text}</Button>
+              ))}
+            </InlineParts>
+          </ConversationEmptySection>
+        )}
         <ConversationEmptySection align="start">
           <Rows aria-label="Runtimes">
             {shownRows.map(row => row.kind === 'runtime' ? (() => {
@@ -188,17 +205,17 @@ export const FirstRunWelcome = ({
               // Just added or picked and still being asked: say so, rather than "Not checked yet".
               const checking = installed.checking === info.id && (state === 'unknown' || state === 'starting')
               return (
-                <Row key={`runtime:${row.key}`} face={<RuntimeFace runtime={info} />} title={info.presentation.name}
+                <Row key={row.key} face={<RuntimeFace runtime={info} />} title={info.presentation.name}
                   titleChip={<>
                     {info.presentation.alias && <Chip tone="neutral" size="sm" title={`Also known as ${info.presentation.alias}`}>{info.presentation.alias}</Chip>}
-                    {checking ? <Chip state="starting" size="sm">Checking…</Chip> : <Chip state={state} size="sm" />}
-                    {info.id === draftRuntime.id && !isBlocking(state) && <Chip tone="brand" emphasis size="sm" title={selectedTitle(info)}>Selected</Chip>}
+                    {checking ? <Chip state="starting" size="sm">Checking…</Chip> : state === 'unknown' ? null : <Chip state={state} size="sm" />}
+                    {info.id === draftRuntime.id && <Chip tone="brand" emphasis size="sm" title={isBlocking(state) ? undefined : selectedTitle(info)}>Selected</Chip>}
                   </>} desc={descOf(info)} control={controlOf(info, state)} />
               )
             })() : (() => {
               const { offer, included } = row
               return (
-                <Row key={`offer:${row.key}`} face={<OfferFace offer={offer} />} title={<InlineParts>
+                <Row key={row.key} face={<OfferFace offer={offer} />} title={<InlineParts>
                   <span>{offer.name}</span>
                   {offer.alias && <Chip tone="neutral" variant="quiet" size="sm" title={`Also known as ${offer.alias}`}>{offer.alias}</Chip>}
                   {included
@@ -207,8 +224,8 @@ export const FirstRunWelcome = ({
                 </InlineParts>}
                   control={(
                     <Button type="button" size="sm" variant={ready ? 'secondary' : 'default'} aria-label={`Add ${offer.name}`} title={included ? addIncludedTitle(offer.name) : addInstalledTitle(offer.name)}
-                      disabled={installed.busy !== null} onClick={() => void installed.add(offer.key)}>
-                      {installed.busy === offer.key ? 'Adding…' : ready ? 'Add' : 'Add and use'}
+                      disabled={installed.busy !== null} onClick={() => add(offer.key)}>
+                      {installed.busy === offer.key ? 'Adding…' : ready || personPicked ? 'Add' : 'Add and use'}
                     </Button>
                   )} />
               )
@@ -221,26 +238,14 @@ export const FirstRunWelcome = ({
                     <MenuNote>Add to check whether a runtime is ready.</MenuNote>
                     {foldedOffers.map(offer => <MenuItem key={offer.key} label={`Add ${offer.name}`}
                       title={addInstalledTitle(offer.name)} busy={installed.busy !== null}
-                      onSelect={() => void installed.add(offer.key)} />)}
+                      onSelect={() => add(offer.key)} />)}
                   </Menu>}
                 </Popover>} />
             )}
           </Rows>
         </ConversationEmptySection>
         {ready ? (
-          <>
-            <ConversationEmptySection>
-              <Text as="span" role="meta">Or start from an example</Text>
-              <InlineParts role="group" aria-label="Examples">
-                {WELCOME_EXAMPLES.map(text => (
-                  <Button key={text} type="button" size="sm" variant="secondary"
-                    onClick={() => void handOverToComposer({ text, replace: true })}>{text}</Button>
-                ))}
-              </InlineParts>
-            </ConversationEmptySection>
-            {/* Last, so that choosing a folder or Local moves nothing the person was looking at. */}
-            {isAutomaticWorktreeDraft(snapshot) && <Text as="p" role="meta" align="center">{WELCOME_SEPARATE_COPY}</Text>}
-          </>
+          isAutomaticWorktreeDraft(snapshot) && <Text as="p" role="meta" align="center">{WELCOME_SEPARATE_COPY}</Text>
         ) : moves.length > 0 ? (
           <Text as="p" role="meta" align="center">{sentence(moves)}, and the desk is ready.</Text>
         ) : (

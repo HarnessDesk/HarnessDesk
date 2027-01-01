@@ -9,7 +9,7 @@ import { AppStore, emptySnapshot, type AppSnapshot } from '../state/store'
 import { settled } from '../test/press-layout'
 import { Approvals } from './Approvals'
 
-/** Deny with a reason: the refusal goes exactly as Deny does, then the reason follows as the person's next message. */
+/** Decline with a reason: the refusal goes exactly as Deny does, then the reason follows as the person's next message. */
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -87,7 +87,7 @@ const mount = (asking: Approval, respond: (...args: unknown[]) => Promise<{ ok: 
 }
 
 const reasonButton = (): HTMLButtonElement | undefined =>
-  [...container.querySelectorAll('button')].find(button => button.textContent?.includes('Deny with a reason'))
+  [...container.querySelectorAll('button')].find(button => button.textContent?.includes('Decline with a reason'))
 const field = (): HTMLInputElement | null => container.querySelector<HTMLInputElement>('[data-slot="approval-deny-reason"]')
 const reveal = () => act(() => { reasonButton()!.click() })
 const type = (value: string) => {
@@ -143,7 +143,7 @@ it('sends the reason with the deny in one request', async () => {
 })
 
 it('the deny button sends the words in the open field, as Enter does, and an empty field stays a plain deny', async () => {
-  const deny = () => [...container.querySelectorAll('button')].find(button => button.textContent?.includes("Don't run it"))!
+  const deny = () => [...container.querySelectorAll('button')].find(button => button.getAttribute('aria-label') === 'Decline')!
   const store = mount(command)
   reveal()
   type('use the port that is already open')
@@ -157,6 +157,19 @@ it('the deny button sends the words in the open field, as Enter does, and an emp
   reveal()
   await act(async () => { deny().click() })
   expect(plain.respondToApproval).toHaveBeenCalledTimes(1)
+})
+
+it.each([['isComposing', { isComposing: true }], ['key code 229', { keyCode: 229 }]] as const)('sends no reason with a key of an input method (%s)', async (_what, how) => {
+  const store = mount(command)
+  reveal()
+  type('かわりに')
+  for (const name of ['Enter', 'Escape']) {
+    await act(async () => { field()!.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...how })) })
+  }
+  expect(store.respondToApproval).not.toHaveBeenCalled()
+  expect(field()?.value).toBe('かわりに')
+  await key('Enter')
+  expect(store.respondToApproval).toHaveBeenCalledExactlyOnceWith(KEY, 'ask-1', DENY, 'かわりに')
 })
 
 it('an empty field and Enter is plain Deny, with no message', async () => {
@@ -278,6 +291,36 @@ it('brings the reason back with a request that left the screen and returned, and
   expect(field()).toBeNull()
 })
 
+/* A tile that shows its browser takes the request off the screen, and another request can come first. */
+it('keeps a reason half written while its request is off the screen, and with another request in front', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  const info = { id: RUNTIME, name: 'Agent A', capabilities: {}, presentation: { name: 'Agent A' } } as unknown as RuntimeInfo
+  const entry = { key: KEY, approval: command }, other = { key: KEY, approval: { ...command, id: 'ask-9' } as Approval }
+  let held = { ...store.getSnapshot(), status: 'open', activeRuntime: RUNTIME, runtimes: [info], approvals: [entry] } as unknown as AppSnapshot
+  const listeners = new Set<() => void>()
+  const show = (approvals: readonly unknown[]) => act(() => { held = { ...held, approvals } as unknown as AppSnapshot; listeners.forEach(one => one()) })
+  store.getSnapshot = () => held
+  store.subscribe = (one: () => void) => { listeners.add(one); return () => { listeners.delete(one) } }
+  const respond = vi.spyOn(store, 'respondToApproval').mockResolvedValue({ ok: true })
+  const draw = (shown: boolean) => act(() => { root.render(<StoreProvider store={store}>
+    <PaneProvider scope={{ paneId: 'pane-1' as never, view: { kind: 'conversation', session: KEY }, sessionKey: KEY }}>{shown && <Approvals />}</PaneProvider>
+  </StoreProvider>) })
+  draw(true)
+  reveal()
+  type('use the ca')
+  draw(false)
+  draw(true)
+  expect(field()?.value).toBe('use the ca')
+  type('use the cache')
+  show([other, entry])
+  expect(field()).toBeNull()
+  show([entry])
+  expect(field()?.value).toBe('use the cache')
+  expect(respond).not.toHaveBeenCalled()
+  await key('Enter')
+  expect(respond).toHaveBeenCalledExactlyOnceWith(KEY, 'ask-1', DENY, 'use the cache')
+})
+
 const promises = {
   ...command,
   id: 'ask-3',
@@ -310,4 +353,16 @@ it('leaves the other refusals as they are, and takes the promised one without wo
   act(() => choice('tell the agent').click())
   await key('Enter')
   expect(store.respondToApproval).toHaveBeenLastCalledWith(KEY, 'ask-3', DENY)
+})
+
+it('keeps the plain answers at the ends of a shared footer and gives the open reason priority over Allow', () => {
+  mount(command)
+  const plainNo = container.querySelector('button[aria-label="Decline"]')
+  const yes = container.querySelector('button[aria-label="Run it"]')
+  expect.soft(plainNo?.parentElement).toBe(yes?.parentElement)
+  expect.soft(plainNo?.parentElement?.firstElementChild).toBe(plainNo)
+  expect.soft(yes?.parentElement?.lastElementChild).toBe(yes)
+  expect.soft(yes?.parentElement?.getAttribute('data-layout')).toBe('fixed-answers')
+  reveal()
+  expect(yes?.getAttribute('data-variant')).toBe('secondary')
 })

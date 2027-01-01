@@ -5,9 +5,11 @@ import {
   pluginInstanceId,
   type PluginInstanceId,
   type PluginPermissions,
+  type ScopeQuery,
 } from '@harnessdesk/protocol'
 
 import { PermissionGate } from './permissions.js'
+import { inShellWorkspace } from './shell-workspace.js'
 import type { ContributionStore } from './store.js'
 import { canonicalRoot } from './workspace-scope.js'
 
@@ -36,7 +38,17 @@ export interface WorkspaceState {
    * to one of them runs in this workspace, as it was opened. The folder's own real path counts without being listed.
    */
   readonly admitted?: readonly string[]
+  /** Why a call that has no folder has none. Set, `root` does not answer: it throws this. */
+  readonly noPlace?: string
 }
+
+/** A call that has no folder asked for one. The message is the host's sentence for why, and what to do about it. */
+export class NoPlace extends Error {
+  override readonly name = 'NoPlace'
+}
+
+/** What a call without a folder works in. Its root cannot be read, so nothing takes "none" for the folder that is open. */
+const placeless = (noPlace: string): WorkspaceState => Object.freeze({ get root(): never { throw new NoPlace(noPlace) }, branch: null, noPlace })
 
 export interface RegisteredPlugin {
   readonly instanceId: PluginInstanceId
@@ -58,7 +70,10 @@ export class HostRuntime {
   #workspace: WorkspaceState = { root: null, branch: null }
   /** The real paths a call may be admitted to and still run in the open workspace, resolved once. */
   #openCheckouts: readonly string[] = []
+  /** The open folder itself, by its real path. */
+  #openRoot: string | null = null
   readonly #contextWorkspace = new AsyncLocalStorage<WorkspaceState>()
+  readonly #calledIn = new AsyncLocalStorage<ScopeQuery>()
 
   constructor(readonly store: ContributionStore) {}
 
@@ -69,23 +84,44 @@ export class HostRuntime {
   /** True while a call runs in a checkout other than the open workspace: a Seat's lane or another clone. */
   get inOtherCheckout(): boolean {
     const entered = this.#contextWorkspace.getStore()
-    return entered !== undefined && entered !== this.#workspace && entered.root !== this.openFolder
+    return entered !== undefined && entered !== this.#workspace && (entered.noPlace !== undefined || entered.root !== this.openFolder)
+  }
+
+  /** Why the call that runs has no folder; undefined for one that has one, and where none is open. */
+  get noPlace(): string | undefined {
+    return this.workspace.noPlace
+  }
+
+  /** The conversation and the project of the call that runs, or that began what runs: where a job it starts belongs. Never an authority. */
+  get calledIn(): ScopeQuery | undefined {
+    return this.#calledIn.getStore()
+  }
+
+  /** Runs in the place the host gave a call (`admittedScope`), or in none. */
+  withPlace<T>({ runtime, sessionId, workspaceRoot, enterCheckout, noPlace }: ScopeQuery, run: () => T): T {
+    const called = { ...(runtime ? { runtime } : {}), ...(sessionId ? { sessionId } : {}), ...(workspaceRoot === undefined ? {} : { workspaceRoot }) }
+    return this.#calledIn.run(called, () => noPlace === undefined
+      ? this.withContextWorkspace(workspaceRoot, () => inShellWorkspace(workspaceRoot, run), enterCheckout === true)
+      : this.#contextWorkspace.run(placeless(noPlace), () => inShellWorkspace(undefined, run)))
   }
 
   setWorkspace(state: WorkspaceState): void {
     this.#workspace = state
     this.#openCheckouts = state.root === null ? [] : [state.root, ...(state.admitted ?? [])].map(canonicalRoot)
+    this.#openRoot = state.root === null ? null : canonicalRoot(state.real ?? state.root)
   }
 
   /**
    * Context resolution and tool calls run in the checkout the host admitted for the conversation they serve. A call
    * admitted to the open workspace's own checkout runs in the open workspace as it was opened — a subfolder, a linked
    * worktree, a folder reached through a link — with its branch. Any other checkout, a Seat's lane or another clone, is
-   * entered as it is, and its branch is unknown here. Host admission can require entering a Seat's own checkout
-   * even when that root also names the open project's fallback.
+   * entered as it is, and its branch is unknown here. Host admission can require entering the checkout itself, a chat's
+   * own or a Seat's, even when the open workspace is another folder of the same project. Entering the very folder that
+   * is open is being in the open workspace.
    */
   withContextWorkspace<T>(root: string | undefined, run: () => T, enterCheckout = false): T {
-    const workspace = root === undefined || (!enterCheckout && this.#openCheckouts.includes(canonicalRoot(root)))
+    const at = root === undefined ? undefined : canonicalRoot(root)
+    const workspace = root === undefined || at === this.#openRoot || (!enterCheckout && this.#openCheckouts.includes(at!))
       ? this.#workspace
       : { root, branch: null }
     return this.#contextWorkspace.run(workspace, run)

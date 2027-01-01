@@ -4,6 +4,7 @@ import path from 'node:path'
 import { FRAME } from '../../packages/ui/src/design/frame'
 import { COLLECT, textReasons, USER } from '../../script/shots/audit.mjs'
 import { openAccountUsage } from './left-column-actions'
+import { openBox } from './composer-box'
 
 const mountPlanMeters = async (page: Page, fixtureUsage = false) => {
   await page.evaluate(async fixtureUsage => {
@@ -167,6 +168,7 @@ for (const theme of ['light', 'dark'] as const) {
       await route.fulfill({ response, body })
     })
     await page.goto(`/preview.html?frame-wall=conversation&theme=${theme}`)
+    await openBox(page)
     await page.getByRole('button', { name: 'Usage', exact: true }).hover()
     const panel = page.locator('[data-popup-kind="info-card"]').filter({ hasText: 'Context window' })
     await expect(panel).toBeVisible()

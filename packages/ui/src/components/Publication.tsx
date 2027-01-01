@@ -3,17 +3,18 @@ import { useState } from 'react'
 import type { ForgeReference, PublicationItem } from '@harnessdesk/protocol'
 
 import { openExternal } from '../lib/desktop'
+import { REVIEW_PUBLICATION, canReviewPublication, publicationLine } from '../lib/item-words'
 import { useStore } from '../state/context'
 import { AgentHoverCard } from './AgentCards'
 import { GitHubMark } from './BrandIcons'
-import { Button, InfoCardBody, SubjectActionsMenu, CodeText, KindGlyph, StatePill, Text, publicationVerb } from '../design'
+import { Button, InfoCardBody, SubjectActionsMenu, CodeText, KindGlyph, StatePill, Text } from '../design'
 import { PullRequestRecord } from './GitRecord'
 import { FrontDoor } from './FrontDoor'
 import styles from './Publication.module.css'
 
 const figure = (n: number | null): string => (n === null ? '' : n.toLocaleString())
 
-const addressOf = (reference: ForgeReference): string => reference.kind === 'branch' ? reference.ref : `${reference.repo} #${reference.number}`
+const addressOf = (reference: ForgeReference): string => publicationLine(reference).address
 
 /** Forge facts remain plain text on the shared InfoCard body. Actions live
  * beside the publication link in the row's subject menu. */
@@ -52,14 +53,13 @@ export const Publication = ({ item, root }: { item: PublicationItem; root?: stri
   const store = useStore()
   const [reviewing, setReviewing] = useState(false)
   const { reference } = item
-  const address = addressOf(reference)
-  const canReview = root !== undefined && reference.kind === 'pullRequest'
+  const line = publicationLine(reference)
   return (
     <div className={styles.publication} data-kind={reference.kind} role="status">
       <Text role="meta" className={styles.publicationIcon}>
         <KindGlyph kind={reference.kind} size={13} />
       </Text>
-      <Text role="meta" ink="secondary">{publicationVerb(reference)}</Text>
+      <Text role="meta" ink="secondary">{line.verb}</Text>
       <AgentHoverCard body={() => <PublicationCard reference={reference} root={root} />} side="bottom" align="start">
         {/* No tooltip of its own. The card opens on this same rest and prints
             the forge's title in its crest, so a `title` here was a second box
@@ -78,23 +78,23 @@ export const Publication = ({ item, root }: { item: PublicationItem; root?: stri
           }}
         >
           <GitHubMark size={12} />
-          <CodeText size="inherit" className={styles.publicationAddress}>{address}</CodeText>
+          <CodeText size="inherit" className={styles.publicationAddress}>{line.address}</CodeText>
         </Button>
       </AgentHoverCard>
       <StatePill state={reference.state} />
-      {reference.kind === 'branch' && <Text role="meta" ink="secondary">{reference.sha.slice(0, 7)} · {reference.previousSha ? reference.commits !== undefined ? `${reference.commits} commits on ${reference.previousSha.slice(0, 7)}` : `update on ${reference.previousSha.slice(0, 7)}` : 'new branch'}</Text>}
-      <SubjectActionsMenu label={addressOf(reference)} actions={[
+      {line.commit && <Text role="meta" ink="secondary">{line.commit}</Text>}
+      <SubjectActionsMenu label={line.address} actions={[
         { label: 'Open reference', onSelect: () => openExternal(reference.url) },
         { label: 'Copy link', onSelect: () => { void navigator.clipboard?.writeText(reference.url) } },
       ]} />
-      {canReview && (
+      {canReviewPublication(reference, root) && (
         <Button
           variant="quiet"
           size="chip"
           title="Choose a shape and start a team reviewing this pull request."
           onClick={() => setReviewing(true)}
         >
-          Review…
+          {REVIEW_PUBLICATION}
         </Button>
       )}
       {reviewing && root !== undefined && reference.kind === 'pullRequest' && (

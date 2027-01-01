@@ -14,7 +14,7 @@ export const LeadDecision = ({ id, type, title, pending, onApprove, onDecline, o
   readonly link?: { readonly label: string; readonly run: () => void }
   readonly focusRef?: (node: HTMLElement | null) => void
 }) => {
-  const scope = useRef<HTMLDivElement>(null)
+  const scope = useRef<HTMLElement>(null)
   const review = type === 'result' && Boolean(link)
   const [expanded, setExpanded] = useState(false)
   const actions: ApprovalDialogAction[] = [

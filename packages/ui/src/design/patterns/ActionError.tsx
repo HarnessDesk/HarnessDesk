@@ -32,10 +32,12 @@ const ActionError = ({
   tone?: 'danger' | 'neutral'
   'data-turn-stopped'?: boolean
   action?: { readonly label: string; readonly onSelect: () => void; readonly disabled?: boolean; readonly title?: string }
-  details?: { readonly label: string; readonly content: ReactNode }
+  /** `revealed` shows them whatever their fold says: they hold what is being looked for. */
+  details?: { readonly label: string; readonly content: ReactNode; readonly revealed?: boolean }
 }) => {
   const detailsId = useId()
-  const [expanded, setExpanded] = useState(false)
+  const [opened, setExpanded] = useState(false)
+  const expanded = opened || Boolean(details?.revealed)
   return (
     <Alert tone={tone} role={tone === 'danger' ? 'alert' : 'status'} className={cn(action && !details && 'items-center', className)} {...rest}>
       {tone === 'danger' ? <AlertIcon /> : <InfoIcon />}
@@ -43,7 +45,7 @@ const ActionError = ({
         <AlertDescription>{children}</AlertDescription>
         {details && <>
           <Button type="button" variant="ghost" size="sm" className="self-start px-0"
-            aria-expanded={expanded} aria-controls={detailsId} onClick={() => setExpanded(value => !value)}>
+            aria-expanded={expanded} aria-controls={detailsId} onClick={() => setExpanded(!expanded)}>
             <DisclosureChevron open={expanded} />{details.label}
           </Button>
           <AlertDescription id={detailsId} hidden={!expanded}>{details.content}</AlertDescription>

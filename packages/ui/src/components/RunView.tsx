@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { endedOnPersonAnswer } from '@harnessdesk/protocol'
-import { Banner, Button, Chip, EmptyState, IconTile, ListRow, Page, PaneColumn, Progress, Section, Text, Timeline, TimelineItem, type Tint, type TimelineState } from '../design'
+import { Banner, Button, Chip, CodeText, EmptyState, IconTile, ListRow, Page, PaneColumn, Progress, Section, Text, Timeline, TimelineItem, type Tint, type TimelineState } from '../design'
 import { commandShown } from '../lib/projects'
 import { commitDate } from '../lib/git-refs'
 import { type RunTimelineInput, type RunTimelineRow, type runTimeline } from '../lib/run-timeline'
@@ -26,11 +26,25 @@ const words = (value: string): string => {
   return box.content.textContent ?? ''
 }
 
+/** One thing a stop keeps behind a press: what a command printed, or the host's own record with its ids and numbers. */
+const Behind = ({ show, hide, text, note }: { show: string; hide: string; text: string; note?: string | undefined }) => {
+  const [open, setOpen] = useState(false)
+  return <div>
+    <Button variant="link" size="inline-link" aria-expanded={open} onClick={() => setOpen(was => !was)}>{open ? hide : show}</Button>
+    {open && note && <Text as="div" role="meta">{note}</Text>}
+    {open && <CodeText block wrap>{sanitizeText(text)}</CodeText>}
+  </div>
+}
+const StopRecord = ({ stop }: { stop: NonNullable<ReturnType<typeof runTimeline>['header']['unrouted']> }) => <>
+  {stop.output && <Behind show="Show output" hide="Hide output" text={stop.output} note={stop.outputCut ? 'Only the end of the output was kept.' : undefined} />}
+  {stop.record && <Behind show="Details" hide="Hide details" text={stop.record} />}
+</>
+
 /** The two halves of a Run: what happened, and the Flow it was started from. */
 export type RunViewTab = 'timeline' | 'flow'
 
 /** Read-only story. Selection belongs to the caller for the later inspector. */
-export const RunView = ({ home, model, execution, stepsInput, attemptsRead, faceTints, timelineDetail, selectedRow, selectedRows, onSelect, faces, seatNames, doing, pending = false, problem, onRetry, flow, view, onRunAgain, onDecideFindings, onDecideRun, onWrap, onBoard, onReviewCheck, onDetails, continuationAction, unified = false, lead, introduction, recordRequest, branchRoot }: {
+export const RunView = ({ flowAction, home, model, execution, stepsInput, attemptsRead, faceTints, timelineDetail, selectedRow, selectedRows, onSelect, faces, seatNames, doing, pending = false, problem, onRetry, flow, view, onRunAgain, onDecideFindings, onDecideRun, onWrap, onBoard, onReviewCheck, onDetails, continuationAction, unified = false, lead, introduction, recordRequest, branchRoot }: {
   /** A Team reads its recorded path and recent events together. Other Run surfaces retain their view choice. */
   unified?: boolean
   recordRequest?: number
@@ -61,6 +75,8 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
   pending?: boolean
   problem?: string | null
   onRetry?: () => void
+  /** What can be done to the Run, at the end of the Flow's heading while the window's bar has no room for it. */
+  readonly flowAction?: ReactNode
   /** The Flow this Run started with, drawn: with it, the header offers it beside the timeline. */
   flow?: ReactNode
   /** Which half shows, when the caller chooses it; left out, the view keeps it itself. */
@@ -115,6 +131,9 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
     return () => window.clearInterval(timer)
   }, [])
   const header = model.header
+  // Such a stop's title can quote a line a command printed, which is text: read as markup it would lose words.
+  const titleWords = (title: string): string => header.unrouted ? sanitizeText(title) : words(title)
+  const stopRecord = header.unrouted && <StopRecord key={header.run} stop={header.unrouted} />
   const ending = model.rows.find(row => row.kind === 'end')
   const waiting = !header.end ? model.rows.find(row => row.kind === 'person' && row.attention) : undefined
   const waitingCard = waiting && stepsInput?.cards.find(card => card.id === waiting.card)
@@ -182,7 +201,7 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
             const isEnd = row.kind === 'end'
             const cards = records.filter(one => ['card', 'check', 'person'].includes(one.kind))
             const asCards = cards.length > 1 || cards.some(one => one.kind === 'person' || one.pick || mayBeDocument(one.change))
-            const reason = needsYou || quietEnding(row.title) ? null : words(row.title)
+            const reason = needsYou || quietEnding(row.title) ? null : titleWords(row.title)
             const detail = isEnd ? !needsYou ? [reason, endingDetail(row.detail)].filter(Boolean).join('\n') || undefined : undefined : row.detail ? words(row.detail) : undefined
             const actions = isEnd && !needsYou ? endActions() : undefined
             const meta = [time(row), isEnd && stoppedBy].filter(Boolean).join(' · ') || undefined
@@ -235,9 +254,10 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
             </TimelineItem>
 
   }
-  const endingTitle = !ending || quietEnding(ending.title) ? undefined : words(ending.title)
+  const endingTitle = !ending || quietEnding(ending.title) ? undefined : titleWords(ending.title)
   const endingSummary = <Banner measure={unified ? 'container' : 'column'} title={endingTitle} actions={endActions()}>
     {stopper ? words(stoppedWords(stopper, endingReason(ending?.detail ?? null))) : endingDetail(ending?.detail ?? null)}
+    {stopRecord}
   </Banner>
   // On the Team's own page the Flow above already shows every step done, so an ending with nothing to press adds nothing.
   const endsQuietly = unified && header.end?.kind === 'complete' && endingTitle === undefined && !onWrap && !onRunAgain && !continuationAction
@@ -247,19 +267,20 @@ export const RunView = ({ home, model, execution, stepsInput, attemptsRead, face
     onSelectStep={id => onSelect(`step:${id}`)} timeline seatNames={seatNames} /> : (unified && !fullRecord ? steps.slice(-3) : steps).map(renderTimelineStep)
   const record = unified && !fullRecord && stepsInput ? stepRecords : <Timeline aria-label="Run timeline">{stepRecords}</Timeline>
   const standing = needsYou && (!introduction || Boolean(header.end)) && <div data-slot="run-need" className={unified ? undefined : styles.need}>
-    <Banner tone="warning" measure={unified ? 'container' : 'column'} title={words(waiting ? waiting.title : need?.title && need.title !== 'Needs you' ? need.title : 'This Run needs your attention')}
+    <Banner tone="warning" measure={unified ? 'container' : 'column'} title={titleWords(waiting ? waiting.title : need?.title && need.title !== 'Needs you' ? need.title : 'This Run needs your attention')}
       actions={needActions}>
       {words(runReasonWords(need?.detail ?? execution?.reason ?? (waiting ? 'Waiting for your answer' : 'Review the recorded details to continue.'), execution?.document.flow.rules))}
+      {stopRecord}
     </Banner>
   </div>
   return <div data-slot="run-view" data-unified={unified || undefined} className="flex min-h-0 min-w-0 flex-1 flex-col">
     <div className="flex min-h-0 min-w-0 flex-1">
     <div data-slot="run-scroll" className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
-      <PaneColumn inset="reading" besideScrollbar>
+      <PaneColumn inset="reading" besideScrollbar underBar={unified}>
         {/* What stands above the Flow brings the step under it, and says nothing where it is empty. */}
         {unified ? <Page width="canvas" gutter="none">{lead}{standing}</Page> : <>{lead}{standing}</>}
         {introduction}
-        {unified && flow && <div data-slot="run-flow-section"><Section title="Flow" level="heading" action={latest === undefined || !execution ? undefined : <Text role="meta">{roundWords(execution, latest)}</Text>}>{flow}</Section></div>}
+        {unified && flow && <div data-slot="run-flow-section"><Section title="Flow" level="heading" action={flowAction || latest !== undefined && execution ? <>{latest !== undefined && execution && <Text role="meta">{roundWords(execution, latest)}</Text>}{flowAction}</> : undefined}>{flow}</Section></div>}
         {!unified && showing === 'flow' ? flow : <div data-slot="run-reading" className={styles.reading}><div data-slot="run-steps">
         {pending && <Text role="meta" as="div">Reading checks and findings…</Text>}
         {problem && <Banner tone="warning" title="Some Run details could not be read">{words(problem)}{onRetry && ' '}{onRetry && <Button variant="link" size="inline-link" onClick={onRetry}>Try again</Button>}</Banner>}

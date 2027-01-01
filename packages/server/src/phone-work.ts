@@ -6,13 +6,13 @@ import {
 } from '@harnessdesk/protocol'
 import { PhoneCallError } from '@harnessdesk/phone-link'
 import type { DispatchAdmission, EffectStarted } from './dispatch-admission.js'
-import { brandKeyField, HOST_APPROVALS_OPTION_ID, NO_MODELS_AVAILABLE, openedNone, phonePermissionValues, validPhonePhotos } from '@harnessdesk/protocol'
+import { brandKeyField, HOST_APPROVALS_OPTION_ID, NO_MODELS_AVAILABLE, openedNone, phonePermissionValues, QUEUE_DELIVERING, QUEUE_REVIEWING, validPhonePhotos } from '@harnessdesk/protocol'
 import type { BackgroundTask, FindingPage, FlowStoppedVia, FindingView, FindingDecisionRow, FindingRunView, PhoneActRefusal, PhoneFinding, PhoneTask } from '@harnessdesk/protocol'
 import type { LeadAutonomyView, LeadChatControl, LeadDeskSummary, LeadInbox, LeadWorkBoard, LeadWorkCard, PhoneLeadMemory, UserContent, ModelInfo, PhoneAgentChoice, PhoneAgentModels, PhoneModelChoice, PhonePermissionControl, PhoneRunNeed, PhoneTeamRunLight, PhoneSessionModel, PhoneSessionPermission, PhoneStartDefaults, PhoneTeamRun, PhoneWorkItem, SessionQueue } from '@harnessdesk/protocol'
 import { LEAD_MEMORY_LIMITS, LEAD_RULE_LIMITS } from '@harnessdesk/protocol'
 import {
   findOption, leadTeamKey, leadWorkWaiting, recommendedOptionValues, refuseOptionValue, runtimeId, sessionId as makeSessionId, sessionKey, wireCodeOf, type ConfigOption, type OptionValue, type Approval, type ApprovalDecision, type HostParams, type HostResult, type PhoneActProblem, type PhoneApprovalState, type PhoneDeviceKind, type PhoneWorkCapabilities, type PhoneWorkSnapshot,
-  type PhoneWorkThread, type RuntimeId, type Session, type SessionId, type SessionKey, type SessionSummary,
+  type PhoneWorkThread, type RuntimeId, type Session, type SessionId, type SessionKey, type SessionSummary, type TurnNoteFacts,
 } from '@harnessdesk/protocol'
 import { answeredQuestion, assessApproval, buildThread, checkoutChanges, questionCard, phoneApprovalId, phoneQueue, phoneTurnId, type AnsweredQuestion, type Assessment, type PhoneApprovalTurn, type ThreadContext } from './phone-thread.js'
 import { fallbackValue } from './option-fallback.js'
@@ -225,12 +225,16 @@ export interface PhoneWorkPorts {
   readonly summary: (runtime: RuntimeId, id: SessionId) => SessionSummary | null
   /** Scoped callers validate the same raw transcript's cwd before display-path normalization. */
   readonly read: (runtime: RuntimeId, id: SessionId, admitCwd?: DispatchAdmission<string>) => Promise<Session>
+  /** What the desk kept of each turn's commits (`turn-commits.ts`), by the agent's id for the turn; the window reads the same. */
+  readonly turnCommits?: (runtime: RuntimeId, id: SessionId) => ReadonlyMap<string, TurnNoteFacts>
   /**
    * What this host holds of a conversation right now. `turns` are the ones that run, by the agent's own ids, newest last.
    * `helpers` says its turn is over and sub-agents Stop reaches still work, `outlasted` names that turn while nothing
    * newer has begun, and `left` is what a Stop leaves at work.
    */
   readonly live: (runtime: RuntimeId, id: SessionId) => { readonly running: boolean; readonly turns?: readonly string[]; readonly deliveringReply?: boolean; readonly helpers?: boolean; readonly outlasted?: string; readonly left?: LeftByStop; readonly pending: readonly Approval[]; readonly cwd: string | null; readonly queued?: number; readonly queue?: SessionQueue }
+  readonly questionWaitOver?: (runtime: RuntimeId, session: SessionId, id: Approval['id']) => boolean
+  readonly stoppedQuestion?: (runtime: RuntimeId, session: SessionId, id: string) => Extract<Approval, { type: 'userInput' }> | undefined
   readonly respond: (params: HostParams<'approval/respond'>, admitReason?: EffectStarted) => Promise<void | HostResult<'approval/respond'>>
   /** The ids of a conversation's requests that its agent stopped waiting on, by the agent's own names. */
   readonly expired?: (runtime: RuntimeId, id: SessionId) => readonly string[]
@@ -268,13 +272,13 @@ export interface PhoneWorkPorts {
    * allocation, queue mutation, send or interrupt. Never take these from wire data.
    * With `settled`, neither goes on with a conversation that lets the agent do more than that: they throw `StartRefused` and keep none. */
   readonly create: (params: HostParams<'session/create'>, effectStarted?: EffectStarted, settled?: readonly ConfigOption[]) => Promise<HostResult<'session/create'>>
-  readonly send: (params: HostParams<'turn/send'>, admitCwd?: DispatchAdmission<string>, effectStarted?: EffectStarted, settled?: readonly ConfigOption[]) => Promise<void>
+  readonly send: (params: HostParams<'turn/send'>, admitCwd?: DispatchAdmission<string>, effectStarted?: EffectStarted, settled?: readonly ConfigOption[], sender?: 'phone' | 'desktop') => Promise<void>
   /**
    * `person`: a reply written by the person, including to a Team seat. Their reply releases replies held after a
    * stopped or failed turn and waits behind them. Other messages are refused while the queue is held, except a
    * refusal's reason (`afterDeny`).
    */
-  readonly queue: (params: HostParams<'turn/queue'>, admit?: () => Promise<void>, effectStarted?: EffectStarted, admitCwd?: DispatchAdmission<string>, person?: boolean) => Promise<HostResult<'turn/queue'>>
+  readonly queue: (params: HostParams<'turn/queue'>, admit?: () => Promise<void>, effectStarted?: EffectStarted, admitCwd?: DispatchAdmission<string>, person?: boolean, sender?: 'phone' | 'desktop') => Promise<HostResult<'turn/queue'>>
   /** The keys of a phone's once-only actions (`PhoneActs`). A host with none refuses those actions. */
   readonly acts?: import('./phone-acts.js').PhoneActs
   /** Whether this agent takes words into a turn that is running. */
@@ -286,7 +290,7 @@ export interface PhoneWorkPorts {
    * agent did not confirm, it exited, the link dropped) it rejects, and the caller must not treat that as not sent.
    * With `turn`, that turn and no other: another one running by then is `ended` as well.
    */
-  readonly steerTurn?: (params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly text: string; readonly turn?: string }, effectStarted?: EffectStarted) => Promise<'added' | 'ended' | { readonly refused: string }>
+  readonly steerTurn?: (params: { readonly runtime: RuntimeId; readonly sessionId: SessionId; readonly text: string; readonly turn?: string }, effectStarted?: EffectStarted, sender?: 'phone' | 'desktop') => Promise<'added' | 'ended' | { readonly refused: string }>
   /**
    * Continues a held queue, discards one waiting reply (`reply`) or all of them, or sends one waiting reply now. Host-only
    * receipt as `queue`. `now` refuses, before it touches the queue, with `cannotSteer` or `leadHolds` as its wire code
@@ -328,7 +332,7 @@ export interface PhoneWorkPorts {
 /** The controls the desk honours for a phone so far. The rest are left false, and the phone leaves them out. */
 const CAPABILITIES: PhoneWorkCapabilities = {
   startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false,
-  choosePermissions: false, attach: false, undo: false, decide: true, denyWithReason: true, cancelWithReason: true, queue: true, changes: true, searchContent: true, agentModels: true,
+  choosePermissions: false, attach: false, undo: false, decide: true, denyWithReason: true, questionOptions: true, cancelWithReason: true, queue: true, changes: true, searchContent: true, agentModels: true,
 }
 
 /** How long a phone's search looks before it answers with what it found, and how long a line it sends. */
@@ -430,6 +434,7 @@ const answerableAsLowRisk = (assessed: Assessment): boolean =>
 
 /** What a start for a phone or a browser is held to, and who hears how far it got. */
 interface PhoneStartFrom {
+  readonly sender?: 'phone' | 'desktop'
   readonly careful?: boolean
   readonly effectStarted?: EffectStarted
   readonly firstMessage?: EffectStarted
@@ -1310,11 +1315,11 @@ export class PhoneWork {
     return this.#projectThread(params, { admit })
   }
 
-  threadReadForPhone(params: { id: string }): Promise<PhoneWorkThread> {
+  threadReadForPhone(params: HostParams<'workspace/thread/read'>): Promise<PhoneWorkThread> {
     return this.#projectThread(params, { showAnswerRoutes: true })
   }
 
-  async #projectThread(params: { id: string }, { admit, onMessage, showAnswerRoutes }: {
+  async #projectThread(params: HostParams<'workspace/thread/read'>, { admit, onMessage, showAnswerRoutes }: {
     admit?: DispatchAdmission<string>
     onMessage?: (row: string, content: readonly UserContent[]) => void
     showAnswerRoutes?: boolean
@@ -1343,6 +1348,7 @@ export class PhoneWork {
     // What waits to be sent, as the desk's strip lists it.
     const queue = live.queue ? phoneQueue(live.queue, now, seat) : null
     const thread = buildThread({
+      ...(showAnswerRoutes && this.#ports.turnCommits ? { committed: this.#ports.turnCommits(runtime, session) } : {}),
       ...(onMessage ? { onMessage } : {}),
       // A Team seat is briefed in the person's place by the desk, which can hand it a diff: those words stay short and closely hidden.
       ...(showAnswerRoutes ? { projectAnswer: (text, item, own) => cleanedOnce(item, own ? seat ? scrubBrief : scrubWords : scrubAnswer, text, [read.cwd, summary?.repo?.root, this.#ports.home]) } : {}),
@@ -1354,8 +1360,9 @@ export class PhoneWork {
       // For what a phone sends back; the Lead reads this projection too, and its own stops name no turn.
       ...(showAnswerRoutes && live.turns?.length ? { turn: phoneTurnId(live.turns.at(-1)!) } : {}),
       ...(showAnswerRoutes && live.outlasted !== undefined ? { helpersOf: phoneTurnId(live.outlasted) } : {}),
-      id: key, session: read, running: live.running, pending: live.pending,
-      project: summary?.repo ? folderName(summary.repo.root) : this.#openedProject(read.cwd), place: worktreeFacts(summary, read), title: summary?.title, opening: summary?.preview, decided, answers: this.#ports.answers?.of(runtime, session),
+      id: key, session: read, running: live.running, pending: live.pending, questionOptions: params.questionOptions === true,
+      questionWaitOver: id => this.#ports.questionWaitOver?.(runtime, session, id) === true,
+      project: summary?.repo ? folderName(summary.repo.root) : this.#openedProject(read.cwd), place: worktreeFacts(summary, read), title: summary?.title, ...(summary?.named ? { named: true as const } : {}), opening: summary?.preview, decided, answers: this.#ports.answers?.of(runtime, session),
     }, this.#context(runtime))
     return seat ? { ...thread, teamSeat: true, seatReplies: true } : thread
   }
@@ -1671,7 +1678,7 @@ export class PhoneWork {
       // before it could take them, or they were refused. An agent that did not confirm, or went away, may have taken
       // them: that stays unsettled, and the phone is told to look before it sends them again.
       let outcome: Awaited<ReturnType<typeof steer>>, began = false
-      try { outcome = await steer({ runtime, sessionId: session, text: params.text, ...(turn !== undefined ? { turn } : {}) }, stillHeld(held, () => { began = true }, asks)) } catch (error) {
+      try { outcome = await steer({ runtime, sessionId: session, text: params.text, ...(turn !== undefined ? { turn } : {}) }, stillHeld(held, () => { began = true }, asks), this.#chatSender(device.id)) } catch (error) {
         // Refused before they left: what the device may do was taken back while the turn was being reached.
         if (!began && error instanceof PhoneWorkRefusal) throw error
         throw new PhoneActUnsettled()
@@ -1910,11 +1917,17 @@ export class PhoneWork {
     }))]
   }
 
+  /** Whose words these are: a browser's and an assistant's are not a phone's. */
+  #chatSender(device: string | undefined): 'phone' | 'desktop' {
+    return device !== undefined && (this.#ports.deviceKind?.(device) ?? 'phone') === 'phone' ? 'phone' : 'desktop'
+  }
+
   /** A start, once per key when there is one. A key in use elsewhere, or a start that may have been made, is said and not tried again. */
   async sessionStart(params: HostParams<'workspace/session/start'>): Promise<HostResult<'workspace/session/start'>> {
     const { key, device: _device, phone, ...start } = params
     const held = phone === undefined ? undefined : this.#ports.heldSessionStart?.(phone)
-    if (key === undefined) return this.#sessionStart(start, true, held ? { effectStarted: stillHeld(held), firstMessage: stillHeld(held) } : {})
+    if (key === undefined) return this.#sessionStart(start, true, { sender: this.#chatSender(phone),
+      ...(held ? { effectStarted: stillHeld(held), firstMessage: stillHeld(held) } : {}) })
     const device = this.#caller(params, ONLY_A_PHONE), acts = this.#ports.acts
     if (!acts) return refuse('Start this on the desk.')
     const browser = this.#ports.deviceKind?.(device.id) === 'browser'
@@ -1922,7 +1935,7 @@ export class PhoneWork {
       // Once a session or its worktree may exist, a retry must never allocate a second one.
       let began = false, refused = false, made: HostResult<'workspace/session/start'>, may: (() => boolean) | undefined
       const first: AsksFirst = { now: () => { if (may && !may()) refuse(RUNS_WITHOUT_ASKING) }, whenDelivered: () => { if (may && !may()) refuse(WAITS_FOR_THE_PERSON) } }
-      try { made = await this.#sessionStart(start, !browser, { careful: browser, effectStarted: stillHeld(held, () => { began = true }), ...(held ? { firstMessage: stillHeld(held, undefined, first) } : {}),
+      try { made = await this.#sessionStart(start, !browser, { sender: this.#chatSender(device.id), careful: browser, effectStarted: stillHeld(held, () => { began = true }), ...(held ? { firstMessage: stillHeld(held, undefined, first) } : {}),
         opened: (runtime, session) => { may = this.#ports.asksFirst?.(device.id, runtime, session) }, refused: () => { refused = true } }) } catch (error) {
         // An agent can refuse to open a session after the desk has already made its worktree.
         if (began && (start.worktree || !openedNone(error))) throw new PhoneActUnsettled()
@@ -1967,13 +1980,13 @@ export class PhoneWork {
     return this.startInProject({ ...params, cautious: true, ...(from.careful ? { careful: true } : {}) }, cwd, async (id, runtime) => {
       if (id) from.opened?.(runtime, makeSessionId(id.slice(String(runtime).length + 1)))
       if (id && mark) this.#ports.markPhone?.(runtime, makeSessionId(id.slice(String(runtime).length + 1)))
-    }, from.effectStarted, undefined, this.#content(params), from.firstMessage, from.refused)
+    }, from.effectStarted, undefined, this.#content(params), from.firstMessage, from.refused, from.sender)
   }
 
   /** Host-owned exact project root. `input` is a host-only envelope override, never phone params. Without `agent` it starts on the default runtime. */
   async startInProject(params: { text: string; commit?: string; agent?: string; cautious?: boolean; careful?: boolean; worktree?: boolean } & PhoneStartChoices, cwd?: string, admit?: (id: string | undefined, runtime: RuntimeId) => Promise<void>, effectStarted?: EffectStarted, admitCwd?: DispatchAdmission<string>, input?: readonly UserContent[], firstMessageStarted?: EffectStarted,
     /** The start ended after something was made, and is known to have sent nothing: its sentence says what is left. */
-    refused?: () => void): Promise<HostResult<'workspace/session/start'>> {
+    refused?: () => void, sender?: 'phone' | 'desktop'): Promise<HostResult<'workspace/session/start'>> {
     const preferred = this.#ports.defaultRuntime()
     const runtime = params.agent === undefined ? preferred : this.#agents(preferred).find(one => String(one) === params.agent) ?? null
     if (runtime === null && params.agent !== undefined) return { id: '', problem: 'That agent is not available on this desk. Refresh and try again.' }
@@ -2025,7 +2038,7 @@ export class PhoneWork {
       let started = false
       try {
         await admit?.(id, runtime)
-        await this.#ports.send({ runtime, sessionId: session.id, input: input ?? [{ type: 'text', text: params.text }] }, admitCwd, Object.assign(() => { firstMessageStarted?.(); started = true }, firstMessageStarted?.stillAllowed ? { stillAllowed: firstMessageStarted.stillAllowed } : {}), settled)
+        await this.#ports.send({ runtime, sessionId: session.id, input: input ?? [{ type: 'text', text: params.text }] }, admitCwd, Object.assign(() => { firstMessageStarted?.(); started = true }, firstMessageStarted?.stillAllowed ? { stillAllowed: firstMessageStarted.stillAllowed } : {}), settled, sender)
       }
       catch (error) {
         if (error instanceof StartRefused) throw error
@@ -2094,7 +2107,7 @@ export class PhoneWork {
             refuse('Send from the desk to use these permission settings.')
           }
           sending = true
-        }, asks))
+        }, asks), undefined, this.#chatSender(device.id))
       } catch (error) {
         const reason = sending ? 'Check the conversation before sending again.'
           : scrub(error instanceof Error ? error.message : '', 160)
@@ -2113,7 +2126,7 @@ export class PhoneWork {
    */
   async sessionSendOnce(params: HostParams<'workspace/session/send'>): Promise<HostResult<'workspace/session/send'>> {
     const { key, device: _device, phone: _phone, ...message } = params
-    if (key === undefined) return this.sessionSend(message)
+    if (key === undefined) return this.sessionSend(message, undefined, undefined, undefined, undefined, this.#chatSender(params.phone))
     const device = this.#caller(params, ONLY_A_PHONE), acts = this.#ports.acts
     if (!acts) return refuse('Send this on the desk.')
     const held = this.#ports.heldDevice?.(device.id)
@@ -2121,7 +2134,7 @@ export class PhoneWork {
       const { runtime, session } = this.#target(message.id, false, true)
       const asks = await guarded(() => this.#asksFirst(device.id, runtime, session))
       let began = false
-      try { return await this.sessionSend(message, undefined, stillHeld(held, () => { began = true }, asks)) } catch (error) {
+      try { return await this.sessionSend(message, undefined, stillHeld(held, () => { began = true }, asks), undefined, undefined, this.#chatSender(device.id)) } catch (error) {
         if (began) throw new PhoneActUnsettled()
         throw error
       }
@@ -2149,13 +2162,13 @@ export class PhoneWork {
     return { may, now, whenDelivered: into => { if (!may()) refuse(WAITS_FOR_THE_PERSON); if (into && !may(true)) refuse(TURN_RUNS_WITHOUT_ASKING) } }
   }
 
-  async sessionSend(params: HostParams<'workspace/session/send'>, admit?: () => Promise<void>, effectStarted?: EffectStarted, admitCwd?: DispatchAdmission<string>, input?: readonly UserContent[]): Promise<{ readonly queued?: boolean }> {
+  async sessionSend(params: HostParams<'workspace/session/send'>, admit?: () => Promise<void>, effectStarted?: EffectStarted, admitCwd?: DispatchAdmission<string>, input?: readonly UserContent[], sender?: 'phone' | 'desktop'): Promise<{ readonly queued?: boolean }> {
     const { runtime, session } = this.#target(params.id, false, input === undefined)
     const problem = this.#ports.agentProblem?.(runtime)
     if (problem && !input) return refuse(problem)
     if (params.images?.length && !this.#ports.imageInput?.(runtime)) return refuse('This agent does not accept photos.')
     // The phone's own reply is the person's, and releases what is held; the Lead's (`input`) leaves that to them.
-    const result = await guarded(() => this.#ports.queue({ runtime, sessionId: session, input: input ?? this.#content(params) }, admit, effectStarted, admitCwd, input === undefined))
+    const result = await guarded(() => this.#ports.queue({ runtime, sessionId: session, input: input ?? this.#content(params) }, admit, effectStarted, admitCwd, input === undefined, sender))
     return result.sent ? {} : { queued: true }
   }
 
@@ -2186,8 +2199,9 @@ export class PhoneWork {
       // the link's error, as for continue and discard.
       try { await control({ runtime, sessionId: session, action: 'now', reply: params.reply, ...rev }, sends) } catch (error) {
         if (wireCodeOf(error) === 'replyChanged') return changed('sent')
-        if (wireCodeOf(error) === 'cannotSteer') return said('cannotSteer', REPLY_WAITS)
+        if (wireCodeOf(error) === 'cannotSteer') return said('cannotSteer', error instanceof Error && error.message === QUEUE_REVIEWING ? QUEUE_REVIEWING : REPLY_WAITS)
         if (wireCodeOf(error) === 'leadHolds') return said('leadHolds', LEAD_HOLDS_REPLY)
+        if (wireCodeOf(error) === 'notRunning') return said('notRunning', QUEUE_DELIVERING)
         return guarded(() => Promise.reject(error))
       }
       return {}
@@ -2405,15 +2419,22 @@ export class PhoneWork {
   async questionAnswer(params: HostParams<'workspace/question/answer'>): Promise<Record<string, never>> {
     const { runtime, session } = this.#target(params.session, false, true)
     const pending = this.#ports.live(runtime, session).pending
-    const ask = pending.find(a => questionCard(a)?.id === params.id)
-    if (!ask || ask.type !== 'userInput' || pending.filter(a => a.id === ask.id).length !== 1 ||
-        params.answers.length !== ask.questions.length) return refuse('That question changed. Refresh the conversation.')
+    const ask = pending.find(a => questionCard(a)?.id === params.id) ?? this.#ports.stoppedQuestion?.(runtime, session, params.id)
+    if (!ask || ask.type !== 'userInput' || pending.filter(a => a.id === ask.id).length > 1)
+      return refuse('That question changed. Refresh the conversation.')
+    if (params.decline === true) {
+      if (!ask.canDecline || params.answers.length !== 0) return refuse('This question cannot be declined that way.')
+      return this.#sendQuestionAnswer(runtime, session, ask.id, { type: 'answers', answers: {} })
+    }
+    if (!params.answers.some(reply => reply.choices.length || reply.text?.trim())) return refuse('Choose an answer before sending it.')
+    if (params.answers.length !== ask.questions.length) return refuse('That question changed. Refresh the conversation.')
     const answers: Record<string, string[]> = Object.create(null)
     const text: Record<string, string> = Object.create(null)
     for (const [i, q] of ask.questions.entries()) {
       const reply = params.answers[i]!
       const typed = reply.text?.trim()
       const count = reply.choices.length + (typed ? 1 : 0)
+      if (count === 0 && q.optional) continue
       if (!count || (!q.multiSelect && count !== 1) || (typed && !q.text) || new Set(reply.choices).size !== reply.choices.length)
         return refuse('Check the answers and try again.')
       answers[q.id] = reply.choices.map(index => {
@@ -2423,8 +2444,11 @@ export class PhoneWork {
       })
       if (typed) text[q.id] = typed
     }
-    const receipt = await guarded(() => this.#ports.respond({ runtime, sessionId: session, approvalId: ask.id,
-      decision: { type: 'answers', answers, ...(Object.keys(text).length ? { text } : {}) } }))
+    return this.#sendQuestionAnswer(runtime, session, ask.id, { type: 'answers', answers, ...(Object.keys(text).length ? { text } : {}) })
+  }
+
+  async #sendQuestionAnswer(runtime: RuntimeId, session: SessionId, approvalId: Approval['id'], decision: ApprovalDecision): Promise<Record<string, never>> {
+    const receipt = await guarded(() => this.#ports.respond({ runtime, sessionId: session, approvalId, decision }))
     // The agent had stopped waiting and was told nothing.
     if (receipt?.outcome === 'expired') return refuse('That question is not waiting any more.')
     return {}

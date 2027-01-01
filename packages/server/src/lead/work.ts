@@ -319,7 +319,7 @@ const watchKey = { chats: 'chat', teams: 'team', prs: 'pr', issues: 'issue' } as
 const unreadable = () => Object.assign(new Error('The work ledger could not be read just now, so nothing was written. Try again in a moment.'), { wireCode: 'unavailable' })
 const REASONS: Readonly<Record<string, string>> = {
   'worker-approval': 'An approval waits for you', failed: 'A chat failed', 'queue-paused': 'A queued message is paused',
-  'queued-send-unconfirmed': 'A queued message could not be confirmed',
+  'queued-send-unconfirmed': 'A queued message could not be confirmed', 'merge-stopped': 'A merge the person asked for stopped',
   'needs-you': 'A Team needs a choice', 'result-ready': 'A result is ready for your review', stopped: 'A Team stopped',
 }
 const kinds = ['chats', 'teams', 'prs', 'issues'] as const

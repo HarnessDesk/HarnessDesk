@@ -316,8 +316,6 @@ const measure = async (page: import('@playwright/test').Page, rootSelector: stri
     })) continue
     const surfaceRect = surface.getBoundingClientRect()
     const surfaceStyle = getComputedStyle(surface)
-    const rightInset = parseFloat(surfaceStyle.paddingRight) + parseFloat(surfaceStyle.borderRightWidth)
-    const columnRight = surfaceRect.right - rightInset
     const buttonRect = button.getBoundingClientRect()
     const buttonStyle = getComputedStyle(button)
     const visibleColor = (color: string) => {
@@ -333,6 +331,15 @@ const measure = async (page: import('@playwright/test').Page, rootSelector: stri
     })
     const visibleFill = visibleColor(buttonStyle.backgroundColor)
     const visibleBox = visibleBorder || visibleFill
+    // A strip over the message box ends nearer its edge than it begins, by the room a button has round its
+    // glyph (ComposerStrip): a glyph with no box ends as far from that edge as the line's mark begins from the other.
+    const mirrored = !visibleBox && surface.matches('[data-strip]')
+    // A note there is one more line of that stack. Its mark stands in a tile, which begins nearer the edge; its end is the strips'.
+    const note = !visibleBox && surface.matches('[data-slot="composer-notice"]')
+    const rightInset = note ? parseFloat(surfaceStyle.getPropertyValue('--hd-space-4'))
+      : mirrored ? parseFloat(surfaceStyle.paddingLeft) + parseFloat(surfaceStyle.borderLeftWidth)
+      : parseFloat(surfaceStyle.paddingRight) + parseFloat(surfaceStyle.borderRightWidth)
+    const columnRight = surfaceRect.right - rightInset
     const glyph = button.querySelector('svg')!.getBoundingClientRect()
     // docs/design.md, “What the engine checks”: trailing actions align to the surface text column.
     // A visible border/fill makes the button box its edge; a ghost button has no visible box, so align its glyph.
@@ -359,9 +366,15 @@ const measure = async (page: import('@playwright/test').Page, rootSelector: stri
     const headerish = header.matches(`header, ${headingSelector}`) || !!header.querySelector(headingSelector)
     if (!headerish) continue
     // Start at the heading's first text glyph so a decorative mark before it is not measured as the heading.
-    const frameTitle = header.getAttribute('data-content-inset') === 'frame'
-      ? header.querySelector('[data-topbar-title]') : null
+    // In a shell the bar stands in a region of its own, which is then the surface's first child.
+    const frameBar = header.getAttribute('data-content-inset') === 'frame' ? header
+      : header.getAttribute('data-frame-region') === 'top' ? header.querySelector('[data-content-inset="frame"]') : null
+    const frameTitle = frameBar?.querySelector('[data-topbar-title], [data-bar-name]') ?? null
     const heading = frameTitle ?? (header.matches(headingSelector) ? header : header.querySelector(headingSelector) ?? header)
+    // A request's card is a surface of its own, and measured as one. Its title names the card,
+    // not the dock it stands in over the message box.
+    const card = heading.closest('[data-slot="approval-card"]')
+    if (card && card !== surface && surface.contains(card)) continue
     const headerText = firstTextLine(heading)
     let bodyLeft: number | null = null
     for (const child of children.slice(1)) {
@@ -395,21 +408,25 @@ const measure = async (page: import('@playwright/test').Page, rootSelector: stri
       bodyLeft = surface.getBoundingClientRect().left + parseFloat(style.borderLeftWidth) +
         parseFloat(style.getPropertyValue('--hd-space-6'))
     }
-    // TopBar names the frame, whose controls stand on the bar's 8px edge;
-    // the reading body has a separate 24px gutter. Its named lead and parent
-    // slots spend space before the title. Measure that declared edge, so a
+    // TopBar heads the page under it: its name starts where the page's words
+    // do, on the gutter or in a very wide window on the page's own edge, and a state stands in
+    // the margin before it. With the sidebar's controls in front, the name
+    // follows them, then its state. Measure that declared edge, so a
     // translated title still fails rather than comparing it with nested prose.
-    if (frameTitle) {
-      const style = getComputedStyle(header)
-      const gap = parseFloat(style.getPropertyValue('--hd-bar-gap'))
-      const lead = header.querySelector('[data-topbar="lead"]')
-      const parent = header.querySelector('[data-topbar="place"] > button')
-      bodyLeft = header.getBoundingClientRect().left + parseFloat(style.borderLeftWidth) +
-        parseFloat(style.getPropertyValue('--hd-bar-pad'))
-      if (lead && !hidden(lead) && lead.getBoundingClientRect().width > 0) bodyLeft += lead.getBoundingClientRect().width + gap
-      if (parent && !hidden(parent)) bodyLeft += parent.getBoundingClientRect().width + gap
-      const state = header.querySelector('[data-topbar="state"]')
-      if (state && !hidden(state)) bodyLeft += state.getBoundingClientRect().width + gap
+    if (frameBar && frameTitle) {
+      const style = getComputedStyle(frameBar), box = frameBar.getBoundingClientRect()
+      const token = (name: string) => parseFloat(style.getPropertyValue(name))
+      const gap = token('--hd-bar-gap')
+      const lead = frameBar.querySelector('[data-topbar="lead"]')
+      const controls = lead && !hidden(lead) && [...lead.querySelectorAll('button')].some(button => !hidden(button))
+      if (controls) {
+        bodyLeft = box.left + parseFloat(style.borderLeftWidth) + token('--hd-bar-pad') + lead.getBoundingClientRect().width + gap
+        const state = frameBar.querySelector('[data-topbar="state"]')
+        if (state && !hidden(state)) bodyLeft += state.getBoundingClientRect().width + gap
+      } else {
+        const measure = { wide: '--hd-page-wide' }[frameTitle.getAttribute('data-measure') ?? '']
+        bodyLeft = box.left + Math.max(token('--hd-page-gutter'), measure ? (box.width - token(measure)) / 2 : 0)
+      }
       const trigger = frameTitle.querySelector('[data-slot="popover-trigger"]')
       if (trigger) {
         const control = getComputedStyle(trigger)
@@ -533,15 +550,20 @@ cataloguePageCases('the rendered frames and boards hold the alignment census cei
   })
 })
 
-test('a frame title uses its bar edge and still detects a translated title', async ({ page }) => {
+for (const [name, lead, place, title] of [
+  ['the page gutter', '', 'margin-left:16px', '<div data-topbar-title>Room</div>'],
+  ["a very wide page's edge", '', 'margin-left:42px', '<span data-bar-name data-measure="wide"><b>Teams</b></span>'],
+  ["the sidebar's controls", '<button style="all:unset;display:block;width:24px;height:24px"></button>', 'margin-left:8px', '<div data-topbar-title>Room</div>'],
+  ['its state after the controls', '<button style="all:unset;display:block;width:24px;height:24px"></button>', 'margin-left:8px', '<div data-topbar="state" style="width:8px;height:8px;background:red"></div><div data-topbar-title>Room</div>'],
+] as const) test(`a frame title starts at ${name} and still detects a translated title`, async ({ page }) => {
   await page.setContent(`<main id="root"><section data-surface style="width:400px">
-    <header data-content-inset="frame" style="--hd-bar-pad:8px;--hd-bar-gap:8px;padding-left:8px;display:flex">
-      <div data-topbar="lead" style="width:24px"></div>
-      <div data-topbar="place" style="display:flex;gap:8px;margin-left:8px"><button>Team</button><div data-topbar-title>Room</div></div>
-    </header><p style="margin-left:24px">The reading body</p></section></main>`)
+    <header data-content-inset="frame" style="--hd-bar-pad:8px;--hd-bar-gap:8px;--hd-page-gutter:24px;--hd-page-wide:300px;padding-left:8px;display:flex">
+      <div data-topbar="lead">${lead}</div>
+      <div data-topbar="place" style="display:flex;gap:8px;${place}">${title}</div>
+    </header><p style="margin-left:90px">A centred fact of the page's own</p></section></main>`)
   const read = () => measure(page, '#root', 'fixture', 'frame-title', 'Frame title')
   expect((await read()).findings['header-off-body']).toEqual([])
-  await page.locator('[data-topbar-title]').evaluate(element => { (element as HTMLElement).style.transform = 'translateX(4px)' })
+  await page.locator('[data-topbar-title], [data-bar-name]').evaluate(element => { Object.assign((element as HTMLElement).style, { display: 'block', transform: 'translateX(4px)' }) })
   expect((await read()).findings['header-off-body']).toHaveLength(1)
 })
 
@@ -599,6 +621,50 @@ test('a composer chip aligns its removal target to its own inset', async ({ page
     button.style.transform = 'translateX(-4px)'
   })
   expect((await read()).findings['trailing-glyph-off-column']).toHaveLength(1)
+})
+
+test('a strip over the box ends its bare glyph as far in as its words begin, and a boxed button on its inset', async ({ page }) => {
+  await page.setContent(`<main id="root"><section data-surface style="width:400px"><div data-strip style="display:flex;align-items:center;height:36px;padding:0 10px 0 16px;background:#eee">
+    <span style="flex:1">A standing goal</span>
+    <button aria-label="Clear goal" style="display:grid;place-items:center;width:24px;height:24px;padding:0;border:0;background:transparent"><svg width="12" height="12"></svg></button>
+  </div></section></main>`)
+  const read = async () => (await measure(page, '#root', 'fixture', 'strip', 'Strip')).findings['trailing-glyph-off-column']
+  const clear = page.getByRole('button', { name: 'Clear goal' })
+  expect(await read()).toEqual([])
+  await clear.evaluate(button => { button.style.transform = 'translateX(4px)' })
+  expect(await read()).toHaveLength(1)
+  await clear.evaluate(button => { button.style.transform = 'translateX(-4px)' })
+  expect(await read()).toHaveLength(1)
+  // A button with a ground of its own is seen to its edge, and ends where the strip says.
+  await clear.evaluate(button => { button.style.transform = ''; button.style.background = 'rgb(200, 200, 200)' })
+  expect(await read()).toEqual([])
+  await clear.evaluate(button => { button.style.transform = 'translateX(-6px)' })
+  expect(await read()).toHaveLength(1)
+  // Any other surface keeps its own end inset.
+  await clear.evaluate(button => { button.style.transform = ''; button.style.background = 'transparent'; button.parentElement!.removeAttribute('data-strip') })
+  expect(await read()).toHaveLength(1)
+})
+
+test('a note over the box ends its bare glyph where the strips end theirs', async ({ page }) => {
+  await page.setContent(`<main id="root"><section data-surface style="width:400px"><div data-slot="composer-notice" style="--hd-space-4:16px;display:flex;align-items:center;height:36px;padding:0 10px 0 12px;background:#eee">
+    <span style="flex:1">A connection was lost</span>
+    <button aria-label="Dismiss" style="display:grid;place-items:center;width:24px;height:24px;padding:0;border:0;background:transparent"><svg width="12" height="12"></svg></button>
+  </div></section></main>`)
+  const read = async () => (await measure(page, '#root', 'fixture', 'note', 'Note')).findings['trailing-glyph-off-column']
+  expect(await read()).toEqual([])
+  await page.getByRole('button', { name: 'Dismiss' }).evaluate(button => { button.style.transform = 'translateX(5px)' })
+  expect(await read()).toHaveLength(1)
+})
+
+test("a request's title answers to its own card, not to the box under it", async ({ page }) => {
+  await page.setContent(`<main id="root"><div data-slot="conversation-dock" style="width:400px;background:white">
+    <div style="padding:0 24px"><section data-slot="approval-card" style="border:1px solid;padding:16px"><h2 style="margin:0">Run this command?</h2><p style="margin:0">Check the checkout before continuing.</p></section></div>
+    <div style="padding:0 32px"><p style="margin:0">Type a reply</p></div>
+  </div></main>`)
+  const read = async () => (await measure(page, '#root', 'fixture', 'request', 'Request')).findings['header-off-body']
+  expect(await read()).toEqual([])
+  await page.locator('h2').evaluate(element => { element.style.marginLeft = '8px' })
+  expect(await read()).toHaveLength(1)
 })
 
 test('an inner group ends the line only when no control follows it', async ({ page }) => {

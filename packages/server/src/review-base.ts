@@ -56,6 +56,9 @@ export const startsFresh = (record: StartGateRecord): boolean =>
  * the moment the conversation's first message goes out and keeps it, and an
  * older conversation with none falls back to where its worktree branched from
  * the checkout it was cut from.
+ *
+ * It says what the conversation did, merged by now or not. What a merge would
+ * bring is another question, with an answer of its own (`Worktrees.mergeBase`).
  */
 export class ReviewBase {
   constructor(private readonly index: SessionIndex) {}

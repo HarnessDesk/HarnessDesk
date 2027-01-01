@@ -1,6 +1,6 @@
 import { ProjectGitRecord, ProjectGitWrites } from './GitRecord'
 import { useDestinationActive } from '../panels/destination-page'
-import { PageExplanation, MenuItem, Button, Toolbar } from '../design'
+import { PageExplanation, MenuItem, Button, SettingsBack, Toolbar } from '../design'
 import { FolderOpenIcon, TrashIcon } from './Icons'
 import { DestinationBar } from '../panels/destination-page'
 import { useEffect, useState } from 'react'
@@ -17,6 +17,7 @@ import { useFolderWhereabouts } from './useFolderWhereabouts'
 import { useShell } from '../panels/views'
 import { useSnapshot, useStore } from '../state/context'
 
+import { FORGET_HINT, isProjectInUse, useForgetProject } from './ForgetProject'
 import { MemoryCitation } from './MemoryCitation'
 import { ProjectCommands } from './ProjectCommands'
 import { ProjectRepositories } from './ProjectRepositories'
@@ -74,15 +75,16 @@ export const ProjectPage = ({ root, onBack }: { readonly root: string; readonly 
   const absent = absentFolder(located)
   const wayBack = absent && folderWayBack(absent, snapshot.home)
   const needsOpen = !absent && (!bound || available === false)
+  const { forget, question } = useForgetProject(root, onBack)
   return (
     <>
       <DestinationBar place={name} more={close => <>
         {!current && !needsOpen && !absent && <MenuItem icon={<FolderOpenIcon size={16} />} label="Open" onSelect={() => { void store.openWorkspace(root, { chosen: true }); close() }} />}
-        {!current && listed && <MenuItem icon={<TrashIcon size={16} />} label="Forget" title="Drop it from the list. The folder is untouched."
-          onSelect={() => { void store.forgetWorkspace(root); onBack(); close() }} />}
+        {listed && !isProjectInUse(opened, listed) && <MenuItem icon={<TrashIcon size={16} />} label="Forget" title={FORGET_HINT}
+          onSelect={() => { close(); forget(listed) }} />}
       </>} />
       <Toolbar>
-        <Button variant="ghost" size="sm" onClick={onBack}>Back to Workspaces</Button>
+        <SettingsBack onClick={onBack}>Back to Workspaces</SettingsBack>
         {needsOpen && <Button size="sm" onClick={() => { void store.openWorkspace(root, { chosen: true }) }}>Open folder</Button>}
         {wayBack && <Button size="sm" title={wayBack.kind === 'use' ? wayBack.path : undefined}
           onClick={() => takeFolderWayBack(store, wayBack)}>{wayBack.label}</Button>}
@@ -94,6 +96,7 @@ export const ProjectPage = ({ root, onBack }: { readonly root: string; readonly 
         : available && bound && located ? <ProjectDetails key={JSON.stringify([bound.path, bound.identity])} root={bound.path} current={current}
             repoRoot={repo && !repo.worktree ? repo.root : undefined} />
         : <Note>Verifying folder…</Note>}
+      {question}
     </>
   )
 }

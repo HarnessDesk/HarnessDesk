@@ -44,6 +44,7 @@ import { withGitMutation } from '../src/git-mutation.js'
 import { checkout } from '../src/git-ops.js'
 import { trialMerge } from '../src/merge-back.js'
 import { gitMethods } from '../src/methods/git.js'
+import './fixtures/own-git.js'
 
 /**
  * The write verbs against real repositories, one small repository per

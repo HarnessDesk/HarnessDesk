@@ -1,4 +1,5 @@
 import type { RuntimeId, SessionId } from './ids.js'
+import { limitReachedText, type SpentLimit } from './limit-refusal.js'
 import type { CarryOnCause, CarryOnItem, CarryOnMode, CarryOnPhase, CarryOnSide } from './items.js'
 
 /**
@@ -127,6 +128,10 @@ export interface CarryOnIncidentView {
   readonly owner: CarryOnOwner
   readonly state: CarryOnState
   readonly cause: CarryOnCause
+  /** What ran out, where the refusal said. */
+  readonly limit?: SpentLimit
+  /** The turn that was refused; absent from a desk that does not say. */
+  readonly turnId?: string
   readonly from: CarryOnSide
   /** Where it went, once `moved`. */
   readonly to?: CarryOnSide
@@ -187,16 +192,18 @@ export interface CarryOnDecision {
  * - `headline`: what happened, naming both sides — agent, account and model.
  * - `detail`: why (the cause, naming the agent and account that ran out) and when its
  *   limit resets, when known; a note the host recorded follows it.
+ * - `why`: the cause, where the headline stands alone and a surface with room for no more keeps it for a hover.
  * - `link`: the words of the link to the other conversation of a handoff.
  */
 export interface CarryOnMarkerText {
   readonly headline: string
   readonly detail?: string
+  readonly why?: string
   readonly link?: string
 }
 
 /** The fields of a marker its words are made from; the item itself fits. */
-export type CarryOnMarkerInput = Pick<CarryOnItem, 'phase' | 'cause' | 'from' | 'to' | 'resetsAt' | 'link' | 'note'>
+export type CarryOnMarkerInput = Pick<CarryOnItem, 'phase' | 'cause' | 'limit' | 'from' | 'to' | 'resetsAt' | 'link' | 'note'>
 
 /** Formats a reset time the way the surface says times, such as "3:40 PM" or "Fri 3:40 PM". */
 export type CarryOnTimeFormat = (at: number) => string
@@ -213,11 +220,13 @@ const accountLabel = (account: string | undefined): string | undefined => {
 /**
  * A model as a person reads it. Some agents name a model by a list — the
  * provider, then the model — which reached the transcript as its JSON
- * (`["provider","model-name"]`); the last name in it is the model's.
+ * (`["provider","model-name"]`); the last name in it is the model's. An agent's
+ * bare "default" names none, so it is left out.
  */
 export const carryOnModelText = (model: string | undefined): string | undefined => {
   const text = model?.trim()
-  if (!text?.startsWith('[')) return text || undefined
+  if (!text || /^default(?:\s*\([^)]*\))?$/i.test(text)) return undefined
+  if (!text.startsWith('[')) return text
   try {
     const names = JSON.parse(text) as unknown
     if (Array.isArray(names)) return names.filter((name): name is string => typeof name === 'string' && name.trim() !== '').at(-1)?.trim()
@@ -235,16 +244,17 @@ export const carryOnSideText = (side: CarryOnSide, options: { readonly model?: b
  */
 const subjectOf = (side: CarryOnSide): string => carryOnSideText(side, { model: false })
 
-const CAUSE: Readonly<Record<CarryOnCause, (who: string) => string>> = {
-  credits: (who) => `${who} reached its usage limit`,
-  rateLimit: (who) => `${who} stayed rate limited after retrying`,
+const CAUSE: Readonly<Record<CarryOnCause, (who: string, limit?: SpentLimit) => string>> = {
+  credits: (who, limit) => limitReachedText(who, limit),
+  // Refused with a 429 and still a limit: the card said so, and so does this.
+  rateLimit: (who, limit) => limitReachedText(who, limit),
   blocked: (who) => `${who} has no usage left`,
   billing: (who) => `${who} was refused for billing`,
 }
 
 /** The cause in a sentence, and the reset time when one is known. */
 const causeAndReset = (item: CarryOnMarkerInput, time: CarryOnTimeFormat, reset = true): string =>
-  [CAUSE[item.cause](subjectOf(item.from)), reset && item.resetsAt !== undefined ? `resets ${time(item.resetsAt)}` : undefined]
+  [CAUSE[item.cause](subjectOf(item.from), item.limit), reset && item.resetsAt !== undefined ? `resets ${time(item.resetsAt)}` : undefined]
     .filter(Boolean)
     .join(' · ')
 
@@ -282,7 +292,9 @@ export const CARRY_ON_MARKER: Readonly<Record<CarryOnPhase, (item: CarryOnMarker
   }),
   left: (item, time) => ({
     headline: item.to ? `Continued in a new conversation with ${carryOnSideText(item.to)}` : 'Continued in a new conversation',
-    ...optional('detail', sentence(causeAndReset(item, time), noteText(item.note))),
+    // One line is enough in the conversation that was left: the other one says why.
+    ...optional('detail', sentence(noteText(item.note))),
+    ...optional('why', sentence(causeAndReset(item, time))),
     ...(item.link ? { link: 'Open' } : {}),
   }),
   arrived: (item, time) => ({
@@ -313,6 +325,13 @@ export const CARRY_ON_MARKER: Readonly<Record<CarryOnPhase, (item: CarryOnMarker
   }),
 }
 
+/**
+ * Whether a marker says the turn it is in ended at a limit. The others open the turn that went on: that turn can be
+ * refused too, for a reason of its own.
+ */
+export const carryOnEndsTurn = (phase: CarryOnPhase): boolean =>
+  phase === 'left' || phase === 'waiting' || phase === 'stopped' || phase === 'exhausted'
+
 /** The marker's words for one item. */
 export const carryOnMarker = (item: CarryOnMarkerInput, time: CarryOnTimeFormat): CarryOnMarkerText =>
   CARRY_ON_MARKER[item.phase](item, time)
@@ -320,7 +339,7 @@ export const carryOnMarker = (item: CarryOnMarkerInput, time: CarryOnTimeFormat)
 /** The marker as one plain line, for a surface with no room for a divider (the phone). */
 export const carryOnMarkerLine = (item: CarryOnMarkerInput, time: CarryOnTimeFormat): string => {
   const text = carryOnMarker(item, time)
-  return sentence(text.headline, text.detail) ?? text.headline
+  return sentence(text.headline, text.why, text.detail) ?? text.headline
 }
 
 function optional<K extends string>(key: K, value: string | undefined): { [P in K]?: string } {

@@ -137,11 +137,28 @@ const promptText = (turn: Turn): string => {
   return ''
 }
 
+const longFencePreview = (text: string): string | undefined => {
+  const budget = PREVIEW_MAX * 4
+  if (text.length < budget) return
+  const opening = /(?:^|\n)((?: {0,3}> ?)? {0,32})(?:```|~~~)[\w+#.-]*\n/.exec(text.slice(0, budget))
+  if (!opening) return
+  const start = opening.index + opening[0].length
+  // Transcripts commonly introduce a file before its fence. Both the
+  // introduction and the first lines of code fit in a bounded preview.
+  const sample = text.slice(start, start + budget)
+  if (/[`~]{3}/.test(sample)) return
+  const quoted = opening[1]?.includes('>')
+  const code = quoted ? sample.replace(/^ {0,3}> ?/gm, '') : sample
+  const intro = text.slice(0, opening.index).replace(/^ {0,3}> *$/gm, '')
+  const words = trim(stripMarkdown(intro) + ' ' + code)
+  if (words.length >= PREVIEW_MAX) return words.slice(0, PREVIEW_MAX)
+}
+
 const answerText = (turn: Turn): string => {
   const said: string[] = []
   for (const item of turn.items) {
     if (item.type !== 'assistantMessage' || item.phase === 'commentary') continue
-    const words = stripMarkdown(item.text)
+    const words = longFencePreview(item.text) ?? stripMarkdown(item.text)
     if (words) said.push(words)
     if (said.join(' ').length >= PREVIEW_MAX) break
   }
@@ -160,15 +177,34 @@ const answerText = (turn: Turn): string => {
  * A turn with no words on one side contributes no mark for that side, so a
  * turn that only ran a command does not leave a mark that previews nothing.
  */
-export const buildMarks = (turns: readonly Turn[]): readonly ConversationMark[] => {
+export const buildMarks = (turns: readonly Turn[]): readonly ConversationMark[] => turns.flatMap(marksOf)
+
+/** A turn is never changed in place, so a streamed word reads one turn again and not the whole chat. */
+const read = new WeakMap<Turn, readonly ConversationMark[]>()
+const marksOf = (turn: Turn): readonly ConversationMark[] => {
+  const known = read.get(turn)
+  if (known) return known
   const marks: ConversationMark[] = []
-  for (const turn of turns) {
-    const asked = promptText(turn)
-    if (asked) marks.push({ turn: turn.id, kind: 'prompt', preview: asked })
-    const answered = answerText(turn)
-    if (answered) marks.push({ turn: turn.id, kind: 'answer', preview: answered })
-  }
+  const asked = promptText(turn)
+  if (asked) marks.push({ turn: turn.id, kind: 'prompt', preview: asked })
+  const answered = answerText(turn)
+  if (answered) marks.push({ turn: turn.id, kind: 'answer', preview: answered })
+  read.set(turn, marks)
   return marks
+}
+
+/**
+ * The dashes that fit the rail, from the first thing said to the last.
+ *
+ * A dash and its gap are 8px, so a pane holds some ninety of them: a chat of
+ * fifty turns. A longer one ran out of the rail at both ends, and what stood in
+ * it was the middle of the chat, with no way to its beginning or its end. Past
+ * that a dash stands for the stretch around it, spread evenly, so the rail is
+ * still the whole conversation seen from the side.
+ */
+export const spreadMarks = (marks: readonly ConversationMark[], room: number): readonly ConversationMark[] => {
+  if (marks.length <= room || room < 2) return marks
+  return Array.from({ length: room }, (_, index) => marks[Math.round(index * (marks.length - 1) / (room - 1))]!)
 }
 
 /**

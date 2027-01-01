@@ -1,9 +1,11 @@
 import type { ApprovalId, ItemId, RuntimeId, SessionId, TurnId } from './ids.js'
 import type { AgentItem, ItemDelta } from './items.js'
 import type { Approval, ApprovalResolution } from './approval.js'
+import type { SpentLimit } from './limit-refusal.js'
 import type { BackgroundTask } from './tasks.js'
 import type { ConfigOption } from './options.js'
 import type {
+  ConnectionGap,
   PlanStep,
   RateLimits,
   Session,
@@ -56,14 +58,30 @@ export interface AgentError {
     | 'protocol'
     | 'unknown'
   readonly retrying?: boolean
+  /** Which try a `retrying` error is on, when the agent says. */
+  readonly retry?: TurnRetry
+  /** Why nothing answered, cleaned of what signs in (`providerReasonWords`): shown only when asked for. */
+  readonly providerReason?: string
   readonly details?: string | null
+  /** When a usage limit resets, as its refusal states it (`TurnError.resetsAt`). */
+  readonly resetsAt?: number
+  /** What ran out (`TurnError.limit`). */
+  readonly limit?: SpentLimit
+}
+
+/** A request the agent is sending again by itself: which try this is, and of how many. */
+export interface TurnRetry {
+  readonly attempt?: number
+  readonly of?: number
+  /** Nothing answered: there is no connection to the service. */
+  readonly offline?: boolean
 }
 
 export type AgentEvent =
   // -- session lifecycle
   | { readonly type: 'session/started'; readonly session: Session }
   | { readonly type: 'session/status'; readonly sessionId: SessionId; readonly status: SessionStatus }
-  | { readonly type: 'session/title'; readonly sessionId: SessionId; readonly title: string | null }
+  | { readonly type: 'session/title'; readonly sessionId: SessionId; readonly title: string | null; /** As `Session.named`. */ readonly named?: true }
   | { readonly type: 'session/settings'; readonly sessionId: SessionId; readonly settings: SessionSettings }
   | {
       /** The whole option list, replacing the previous one. */
@@ -123,6 +141,28 @@ export type AgentEvent =
       readonly sessionId: SessionId
       readonly turnId: TurnId
       readonly diff: string
+    }
+  | {
+      /**
+       * The agent went on with this turn on another model than it began on. For what a Team member is said to have run
+       * on: the chat says it in a notice of its own.
+       */
+      readonly type: 'turn/model'
+      readonly sessionId: SessionId
+      readonly turnId: TurnId
+      /** The model it moved to, by the id its model list has. */
+      readonly model: string
+      /** What the model before it wrote of the reply was taken back, so it did no work there. */
+      readonly takenBack?: true
+      /** The model it moved to takes no effort. */
+      readonly effortless?: true
+    }
+  | {
+      /** The stretches a turn has spent without a connection, whole list replacing the last. Only the desk says it. */
+      readonly type: 'turn/connection'
+      readonly sessionId: SessionId
+      readonly turnId: TurnId
+      readonly gaps: readonly ConnectionGap[]
     }
   | {
       readonly type: 'turn/plan'

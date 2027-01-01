@@ -391,6 +391,8 @@ export class PhoneFlowDoor {
       return { key, ...refused('agentUnavailable', `No agent on this computer can take the ${unseated.role} seat now. ${why ?? 'Check its agents at the computer.'}`) }
     }
     const error = preview.problems.find(problem => problem.level === 'error')
+    // A question only its person can answer, and this page has no place for the answer. Without this it would run up to that step and stop there.
+    if (error?.confirm) return { key, ...refused('notStartable', `This Flow asks you something before it starts, so start it at the computer. ${error.text}`) }
     if (error || preview.token === null) return { key, ...refused('notStartable', error?.text ?? 'This Flow cannot start as it is saved.') }
     if (preview.hostSteps?.length) return { key, ...refused('notStartable', 'This Flow has a step a plugin runs, which starts at the computer.') }
     const policy = preview.compiled.document.format === 'agents' ? preview.compiled.document.flow : proposed

@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { shortcutFor } from '../lib/shortcuts'
+import { textKeepsUndo } from '../lib/text-undo'
 import { CodeView } from './CodeView'
 
 /**
@@ -214,4 +215,16 @@ it('finds the next match with F3 and with Enter in the search field', async () =
   content.dispatchEvent(new KeyboardEvent('keydown', { key: 'F3', bubbles: true, cancelable: true }))
   expect(view.state.selection.main.from).toBe(12)
   expect(view.state.selection.main.to).toBe(17)
+})
+
+it('tells the window whether it has anything to undo, so ⌘Z stays with its edits', async () => {
+  const content = await editor(false)
+  expect(textKeepsUndo(content)).toBe(false)
+  const view = EditorView.findFromDOM(content)!
+  act(() => view.dispatch({ changes: { from: 0, insert: 'typed ' }, userEvent: 'input.type' }))
+  expect(textKeepsUndo(content)).toBe(true)
+  act(() => { press(content, 'z') })
+  expect(view.state.doc.toString()).toBe('    indented line')
+  // Everything undone: the key is free again.
+  expect(textKeepsUndo(content)).toBe(false)
 })

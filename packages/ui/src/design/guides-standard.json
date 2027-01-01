@@ -2,26 +2,18 @@
   "darwin": {
     "conversation": {
       "offLine": {
-        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "span[inline-parts] \"Fix the worktree list dropp…\" spills": 1,
-        "span[inline-parts] spills": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "conversation-left-open": {
       "offLine": {
-        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "span[inline-parts] \"Fix the worktree list dropp…\" spills": 1,
-        "span[inline-parts] spills": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "draft": {
@@ -34,26 +26,18 @@
     },
     "conversation-details": {
       "offLine": {
-        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "span[inline-parts] \"Fix the worktree list dropp…\" spills": 1,
-        "span[inline-parts] spills": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "conversation-details-no-background": {
       "offLine": {
-        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "span[inline-parts] \"Fix the worktree list dropp…\" spills": 1,
-        "span[inline-parts] spills": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "conversation-changes": {
@@ -62,10 +46,7 @@
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "span[inline-parts] \"Fix the worktree list dropp…\" spills": 1,
-        "span[inline-parts] spills": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "conversation-browser": {
@@ -74,10 +55,7 @@
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "span[inline-parts] \"Fix the worktree list dropp…\" spills": 1,
-        "span[inline-parts] spills": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "conversation-git": {
@@ -86,10 +64,7 @@
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "span[inline-parts] \"Fix the worktree list dropp…\" spills": 1,
-        "span[inline-parts] spills": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "conversation-file": {
@@ -98,10 +73,7 @@
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "span[inline-parts] \"Fix the worktree list dropp…\" spills": 1,
-        "span[inline-parts] spills": 1
-      },
+      "overflow": {},
       "offScale": {
         "h1 \"Storefront\" font-size 21px": 1
       }
@@ -112,10 +84,7 @@
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "span[inline-parts] \"Fix the worktree list dropp…\" spills": 1,
-        "span[inline-parts] spills": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "conversation-tasks": {
@@ -124,10 +93,7 @@
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "span[inline-parts] \"Fix the worktree list dropp…\" spills": 1,
-        "span[inline-parts] spills": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "changes-review": {
@@ -142,42 +108,26 @@
     },
     "conversation-update": {
       "offLine": {
-        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "span[inline-parts] \"Fix the worktree list dropp…\" spills": 1,
-        "span[inline-parts] spills": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "conversation-disconnected": {
       "offLine": {
-        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "span[inline-parts] \"Fix the worktree list dropp…\" spills": 1,
-        "span[inline-parts] spills": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "conversation-status-tasks": {
       "offLine": {
-        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
-        "button[popover-trigger] Δ2": 1,
-        "div[composer-track] Δ2": 1,
-        "span[inline-parts] \"Fix the worktree list dropp…\" Δ1": 1,
-        "span[text] \"HarnessDesk\" Δ2": 1,
-        "span[text] Δ1": 1
+        "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "span[inline-parts] \"Fix the worktree list dropp…\" spills": 1,
-        "span[inline-parts] spills": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "team-reconnecting": {
@@ -190,43 +140,29 @@
     },
     "plugin-unavailable": {
       "offLine": {
-        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "span[inline-parts] \"Fix the worktree list dropp…\" spills": 1,
-        "span[inline-parts] spills": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "width-1100": {
       "offLine": {
-        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "span[inline-parts] \"Fix the worktree list dropp…\" spills": 1,
-        "span[inline-parts] spills": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "width-720": {
       "offLine": {
         "button[button] Δ1": 1,
-        "button[popover-trigger] \"Code reviewer\" Δ2": 1,
-        "button[popover-trigger] Δ2": 1,
-        "button[popover-trigger] Δ3": 1,
         "button[turn-work-header] \"Worked for 6m 0s · edited 1…\" Δ3": 1,
-        "div[composer-track] \"Code reviewer\" Δ2": 1,
-        "div[composer-track] Δ3": 1,
-        "span[icon-tile] Δ1": 1
+        "span[icon-tile] Δ1": 1,
+        "span[text] \"Fix the worktree list dropp…\" Δ2": 1,
+        "span[text] Δ3": 1
       },
-      "overflow": {
-        "span[inline-parts] \"Fix the worktree list dropp…\" spills": 1,
-        "span[inline-parts] spills": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "team-overview": {
@@ -426,9 +362,7 @@
     "plugins-capabilities": {
       "offLine": {
         "button[popover-trigger] \"Inbox\" Δ2": 1,
-        "select[native-select-control] \"All kinds Tools Hooks Conte…\" Δ2": 1,
         "span[chip-words] \"Own config only\" Δ2": 1,
-        "span[native-select] \"All kinds Tools Hooks Conte…\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
       "overflow": {},
@@ -485,7 +419,6 @@
     "dashboard-overview": {
       "offLine": {
         "button[popover-trigger] \"Inbox\" Δ2": 1,
-        "span[text] \"3 low\" Δ1": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
       "overflow": {},
@@ -710,51 +643,37 @@
     },
     "navigation": {
       "offLine": {
-        "button[button] Δ1": 2,
+        "button[composer-facts] \"Plan When it asks GPT-6.2-S…\" Δ1.5": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
       "overflow": {
-        "div[retained-work] \"The worktree list is showin…\" clipped": 1,
-        "span[inline-parts] \"Fix the worktree list dropp…\" spills": 1,
-        "span[inline-parts] spills": 1
+        "div[retained-work] \"The worktree list is showin…\" clipped": 1
       },
       "offScale": {}
     },
     "left-start": {
       "offLine": {
-        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "span[inline-parts] \"Fix the worktree list dropp…\" spills": 1,
-        "span[inline-parts] spills": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "left-account": {
       "offLine": {
-        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "span[inline-parts] \"Fix the worktree list dropp…\" spills": 1,
-        "span[inline-parts] spills": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "left-inbox": {
       "offLine": {
-        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "span[inline-parts] \"Fix the worktree list dropp…\" spills": 1,
-        "span[inline-parts] spills": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "left-session-menu": {
@@ -767,122 +686,82 @@
     },
     "menu-model": {
       "offLine": {
-        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "span[inline-parts] \"Fix the worktree list dropp…\" spills": 1,
-        "span[inline-parts] spills": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "menu-permissions": {
       "offLine": {
-        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "span[inline-parts] \"Fix the worktree list dropp…\" spills": 1,
-        "span[inline-parts] spills": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "menu-icons": {
       "offLine": {
-        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "span[inline-parts] \"Fix the worktree list dropp…\" spills": 1,
-        "span[inline-parts] spills": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "menu-disabled": {
       "offLine": {
-        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "span[inline-parts] \"Fix the worktree list dropp…\" spills": 1,
-        "span[inline-parts] spills": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "menu-wide": {
       "offLine": {
-        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "span[inline-parts] \"Fix the worktree list dropp…\" spills": 1,
-        "span[inline-parts] spills": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "menu-metered": {
       "offLine": {
-        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "span[inline-parts] \"Fix the worktree list dropp…\" spills": 1,
-        "span[inline-parts] spills": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "menu-select": {
       "offLine": {
-        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "span[inline-parts] \"Fix the worktree list dropp…\" spills": 1,
-        "span[inline-parts] spills": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "menu-suggestions": {
       "offLine": {
-        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "span[inline-parts] \"Fix the worktree list dropp…\" spills": 1,
-        "span[inline-parts] spills": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "menu-inbox": {
       "offLine": {
-        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "span[inline-parts] \"Fix the worktree list dropp…\" spills": 1,
-        "span[inline-parts] spills": 1
-      },
+      "overflow": {},
       "offScale": {}
     },
     "menu-palette": {
       "offLine": {
-        "button[button] Δ1": 1,
         "button[popover-trigger] \"Inbox\" Δ2": 1,
         "span[text] \"HarnessDesk\" Δ2": 1
       },
-      "overflow": {
-        "span[inline-parts] \"Fix the worktree list dropp…\" spills": 1,
-        "span[inline-parts] spills": 1
-      },
+      "overflow": {},
       "offScale": {}
     }
   },

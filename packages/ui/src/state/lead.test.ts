@@ -169,7 +169,7 @@ it('does not read again after an accepted Send loses the capability', async () =
   const facade = createLeadState({ request }, () => available)
   await expect(facade.send('Inspect', 'send-1')).rejects.toMatchObject({ code: 'lead-unavailable' })
   expect(request).toHaveBeenCalledTimes(1)
-  expect(request).toHaveBeenCalledWith('lead/thread/send', { text: 'Inspect', idempotencyKey: 'send-1', queue: true, device: expect.objectContaining({ id: expect.stringMatching(/^window:/), label: 'Desktop' }) })
+  expect(request).toHaveBeenCalledWith('lead/thread/send', { text: 'Inspect', idempotencyKey: 'send-1', ask: null, queue: true, device: expect.objectContaining({ id: expect.stringMatching(/^window:/), label: 'Desktop' }) })
 })
 
 it('shows what waits when only that changed, and an answer to a tapped option never waits', async () => {

@@ -47,11 +47,11 @@ describe('ApprovalDialog', () => {
     ))
 
     await render('first')
-    const surface = document.querySelector<HTMLElement>('[data-slot="dialog-popup"]')
+    const surface = document.querySelector<HTMLElement>('[data-slot="approval-card"]')
     expect(surface).not.toBeNull()
     expect(document.activeElement).toBe(surface)
     expect(document.querySelector('[aria-label="Choose the safe answer"]')).toBeNull()
-    expect(document.querySelectorAll('button')).toHaveLength(2)
+    expect(surface?.querySelectorAll('button')).toHaveLength(2)
 
     const outside = document.createElement('button')
     document.body.append(outside)
@@ -115,7 +115,7 @@ describe('ApprovalDialog', () => {
     expect(card?.parentElement).toBe(slot)
     expect(card?.getAttribute('role')).toBeNull()
     expect(card?.getAttribute('aria-labelledby')).toBe(card?.querySelector('h2')?.id)
-    expect(document.querySelector('[role="dialog"], [data-slot="dialog-popup"], [data-slot="dialog-overlay"]')).toBeNull()
+    expect(document.querySelector('[role="dialog"], [data-slot="dialog-overlay"]')).toBeNull()
     expect(before.closest('[inert], [aria-hidden="true"]')).toBeNull()
     // It takes the focus an approval always takes, so its numbers answer.
     expect(document.activeElement).toBe(card)
@@ -129,45 +129,89 @@ describe('ApprovalDialog', () => {
     await act(() => root.unmount())
   })
 
-  it('keeps the overlay a dialog: the session view’s surface does not change', async () => {
+  it('draws the conversation request as a visible card without a dialog layer', async () => {
     const host = document.createElement('div')
     document.body.append(host)
     const root = createRoot(host)
     await act(() => root.render(
       <ApprovalDialog title="Permission" icon={null} focused focusKey="k" actions={actions}>Review.</ApprovalDialog>,
     ))
-    expect(document.querySelector('[data-slot="approval-dialog-scope"]')).not.toBeNull()
-    expect(document.querySelector('[data-slot="dialog-popup"]')).not.toBeNull()
-    expect(document.querySelector('[data-slot="approval-card"]')).toBeNull()
-    const scrim = document.querySelector('[data-slot="dialog-overlay"]')!
-    expect(scrim.classList.contains('fixed'), 'a tile approval cannot cover the desk or shared composer').toBe(false)
-    expect(scrim.classList.contains('absolute')).toBe(true)
+    expect(host.querySelector('[data-chat-request]')).toBe(document.activeElement)
+    expect(host.querySelector('[role="dialog"], [data-slot="dialog-overlay"]')).toBeNull()
     await act(() => root.unmount())
   })
 })
 
-it('assigns the overlay its modal edge and the docked approval its card edge', async () => {
-  const { default: sheet } = await import('./ApprovalDialog.module.css?raw')
-  const block = (selector: string) => new RegExp(`\\.${selector} \\{([^}]*)\\}`).exec(sheet)?.[1] ?? ''
-  expect(block('scope')).toContain('--approval-edge-inset: var(--hd-inset-dialog)')
-  expect((await import('./DecisionCard.tsx?raw')).default).toContain('p-(--hd-inset-card)')
-  expect(block('dialog')).toContain('padding: var(--approval-edge-inset)')
-  expect(block('dialog')).toContain('max-height: min(72vh, 720px, 100%)')
+describe('a request folded to its one line, and told of', () => {
+  const draw = async (node: React.ReactNode) => {
+    const host = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(host)
+    await act(() => root.render(node))
+    return { host, render: (next: React.ReactNode) => act(() => root.render(next)), end: () => act(() => root.unmount()) }
+  }
+  const request = (key: string, rest: Partial<React.ComponentProps<typeof ApprovalDialog>> = {}) => (
+    <ApprovalDialog title="Run this command?" subject="pnpm test" icon={<i data-warning="" />} focused={false} focusKey={key} chat="agent s1" actions={actions} {...rest}>Review.</ApprovalDialog>
+  )
+  const told = () => [...document.querySelectorAll('[data-slot="announcer"] > *')].map(one => one.textContent)
+  const pass = (ms = 400) => act(async () => { await new Promise(resolve => setTimeout(resolve, ms)) })
+
+  it('keeps its warning mark at the front, and Review is the one thing to do', async () => {
+    const { host, end } = await draw(request('fold 1'))
+    const review = host.querySelector<HTMLButtonElement>('[data-slot="approval-review"]')!
+    expect(review.dataset['variant']).toBe('default')
+    expect(review.parentElement!.firstElementChild!.querySelector('[data-warning]')).not.toBeNull()
+    await end()
+  })
+
+  it('tells a screen reader of a request once, and of the next one', async () => {
+    const words = document.body.appendChild(document.createElement('textarea'))
+    words.focus()
+    const { render, end } = await draw(request('tell 1'))
+    await pass()
+    expect(told()).toEqual(['Run this command? pnpm test'])
+    // Nothing new for the same request: drawn again, or with its queue counted anew.
+    await render(request('tell 1', { queue: '1 of 2' }))
+    await pass()
+    expect(told()).toEqual(['Run this command? pnpm test'])
+    await render(request('tell 2', { subject: 'pnpm build' }))
+    await pass()
+    expect(told()).toEqual(['Run this command? pnpm test', 'Run this command? pnpm build'])
+    await end()
+    const again = await draw(request('tell 1'))
+    await pass()
+    expect(told()).toHaveLength(2)
+    await again.end()
+  })
+
+  it('tells of the next request where the focus stays on the card of one that was withdrawn, once', async () => {
+    const { host, render, end } = await draw(request('stay 1', { focused: true }))
+    await pass()
+    const card = host.querySelector('[data-slot="approval-card"]')
+    expect(document.activeElement).toBe(card)
+    const before = told().length
+    await render(request('stay 2', { focused: true, subject: 'pnpm build' }))
+    await pass()
+    expect(document.activeElement).toBe(card)
+    expect(told().slice(before)).toEqual(['Run this command? pnpm build'])
+    // From one of its buttons the focus comes to the card anew, and reads it.
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-part="decision-actions"] button')!.focus())
+    await render(request('stay 3', { focused: true, subject: 'pnpm lint' }))
+    await pass()
+    expect(document.activeElement).toBe(card)
+    expect(told().slice(before)).toEqual(['Run this command? pnpm build'])
+    await end()
+  })
+
+  it('says nothing beside the focus, which reads the card itself', async () => {
+    const { end } = await draw(request('tell 3', { focused: true }))
+    await pass()
+    expect(document.activeElement?.getAttribute('data-slot')).toBe('approval-card')
+    expect(told()).toEqual([])
+    await end()
+  })
 })
 
-it('leaves the conversation readable and the menus above it (#2358)', async () => {
-  const { default: sheet } = await import('./ApprovalDialog.module.css?raw')
-  const block = (selector: string) => new RegExp(`\\.${selector} \\{([^}]*)\\}`).exec(sheet)?.[1] ?? ''
-  // Under the menus, so the Inbox opened over a waiting request is not behind it.
-  expect(block('scope')).toContain('z-index: var(--hd-z-window)')
-  // No blur and no pointer on the scrim: the transcript behind stays legible and scrolls.
-  expect(block('backdrop')).not.toContain('backdrop-filter')
-  expect(block('backdrop')).toContain('pointer-events: none')
-  expect(/\.viewport \{[^}]*pointer-events: none/.test(sheet)).toBe(true)
-  expect(block('dialog')).toContain('pointer-events: auto')
-})
-
-it('keeps an inline chat request in its stream and wraps all choices before they can be clipped', async () => {
+it('keeps a Team request in its stream and wraps all choices before they can be clipped', async () => {
   const { default: sheet } = await import('./ApprovalDialog.module.css?raw')
   const block = (selector: string) => new RegExp(`\\.${selector} \\{([^}]*)\\}`).exec(sheet)?.[1] ?? ''
   expect(block('docked')).not.toContain('max-height:')
@@ -198,11 +242,9 @@ it('wraps a labelled path after its separators, never inside a word', async () =
 it('scrolls a long request inside its evidence and keeps the answers in view', async () => {
   const { default: sheet } = await import('./ApprovalDialog.module.css?raw')
   const rule = (selector: string) => sheet.split(`${selector} {`)[1]?.split('}')[0] ?? ''
-  expect(rule('\n.dialog')).toContain('overflow: hidden')
-  expect(rule('\n.dialog')).not.toContain('overflow-y: auto')
-  expect(rule(".dialog [data-part='decision-evidence']")).toContain('overflow-y: auto')
-  expect(rule(".dialog [data-part='decision-evidence']")).toContain('min-height: 0')
-  expect(rule(".dialog [data-part='decision-actions']")).toContain('flex: none')
+  expect(rule('\n.conversation')).not.toContain('overflow-y: auto')
+  expect(rule(".conversation [data-part='decision-evidence']")).toContain('overflow-y: auto')
+  expect(rule(".conversation [data-part='decision-evidence']")).toContain('min-block-size: 0')
   expect(rule('\n.code')).toContain('max-height:')
   expect(rule('\n.code')).toContain('overflow-y: auto')
 
@@ -223,7 +265,7 @@ it('scrolls a long request inside its evidence and keeps the answers in view', a
 
 // Blind test K13: a grant of access drew a bright one-time Allow that
 // outweighed Don't allow. `emphasis="even"` fills no answer.
-it.each(['overlay', 'docked'] as const)('keeps refusals and grants in their own groups in the %s approval', async (placement) => {
+it.each(['conversation', 'docked'] as const)('keeps refusals and grants in their own groups in the %s approval', async (placement) => {
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)

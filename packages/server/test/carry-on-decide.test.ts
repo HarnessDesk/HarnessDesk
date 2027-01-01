@@ -8,6 +8,7 @@ import {
   chooseModel,
   decide,
   limitCauseOf,
+  modelNameOf,
   type CarryOnCandidate,
   type DecideInput,
 } from '../src/carry-on/decide.js'
@@ -144,12 +145,26 @@ test('14: a model the sibling does not list becomes its default, and the marker 
     { id: 'gpt-small', displayName: 'Small', isDefault: true },
     { id: 'gpt-secret', displayName: 'Secret', hidden: true },
   ] as unknown as ModelInfo[]
-  assert.deepEqual(chooseModel('gpt-large', models, true), { model: 'gpt-small', note: 'gpt-large is not on this account; using gpt-small' })
+  assert.deepEqual(chooseModel('gpt-large', models, true), { model: 'gpt-small', note: 'gpt-large is not on this account; using Small' })
+  assert.equal(chooseModel('gpt-large', models, true, 'Large').note, 'Large is not on this account; using Small')
   assert.deepEqual(chooseModel('gpt-small', models, true), { model: 'gpt-small' })
   // Never a hidden one, even when it is the id the conversation was on.
   assert.equal(chooseModel('gpt-secret', models, true).model, 'gpt-small')
   // Across agents, ids do not carry: the target's default, without a note.
   assert.deepEqual(chooseModel('gpt-small', models, false), { model: 'gpt-small' })
+})
+
+test('a model is said by its name, an alias by the model it stands for, and a bare default not at all', () => {
+  const models = [
+    { id: 'default', displayName: 'Default (recommended)', isDefault: true, aliasOf: 'opus' },
+    { id: 'opus', displayName: 'Opus 5' },
+  ] as unknown as ModelInfo[]
+  assert.equal(modelNameOf(models, 'opus'), 'Opus 5')
+  assert.equal(modelNameOf(models, 'default'), 'Opus 5')
+  assert.equal(modelNameOf([{ ...models[0]!, aliasOf: undefined } as unknown as ModelInfo], 'default'), undefined)
+  assert.equal(modelNameOf([], 'default'), undefined)
+  assert.equal(modelNameOf(models, 'opus-next'), 'opus-next', 'one the desk has no name for keeps its own')
+  assert.equal(modelNameOf(models, undefined), undefined)
 })
 
 test('15: three hops is the cap for a rule, not for the person', () => {
@@ -169,6 +184,9 @@ test('16: a rate limit the meter does not confirm is a throttle, not an incident
   assert.equal(limitCauseOf({ code: 'credits', billing: true }, null), 'billing')
   assert.equal(limitCauseOf({ code: 'credits' }, null), 'credits')
   assert.equal(limitCauseOf({ code: 'rateLimit' }, { reached: true, blocked: false }), 'rateLimit')
+  // A reset further off than a throttle lasts is a window's, with no retries first; one of minutes is the throttle's own.
+  assert.equal(limitCauseOf({ code: 'rateLimit', resetsAt: NOW + 3 * HOUR }, null, NOW), 'rateLimit')
+  assert.equal(limitCauseOf({ code: 'rateLimit', resetsAt: NOW + 45_000 }, null, NOW), 'throttle')
   assert.equal(limitCauseOf({ code: 'credits' }, null), 'credits')
   assert.equal(limitCauseOf({ code: 'credits', retrying: true }, null), null)
   assert.equal(limitCauseOf({ code: 'network' }, { reached: true, blocked: true }), null)

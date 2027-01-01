@@ -21,6 +21,7 @@
  * Text remains plain data; consumers render agent text through sanitize.ts.
  */
 import {
+  seatWorkedMs,
   automaticRoundsClosed,
   checkoutWait,
   currentTurn,
@@ -46,6 +47,7 @@ import {
   type TeamSignal,
   sessionKey,
   type FlowUnreviewed,
+  type Turn,
 } from '@harnessdesk/protocol'
 import { QUEUE_PAUSED } from './seat-holds.js'
 import { recordedRoundLimit } from './review-round.js'
@@ -64,7 +66,11 @@ export interface SeatRow {
   reason: string | null
   doing: string | null
   since: number | null
-  /** Fixed first-claim (or first turn) to last completed-turn duration; unknown stays null. */
+  /** The running turn's time without a connection: the Seat's clock leaves it out. */
+  connectionGaps?: Turn['connectionGaps']
+  /** What the Seat's record says it ran on and worked; absent where the desk kept none of its turns. */
+  ran?: SeatRecord['ran']
+  /** The time the Seat worked, from its record, while no turn of it runs; unknown stays null. */
   durationMs?: number | null
   cost: { unit: 'money' | 'turns'; value: number; estimated: boolean } | null
   /**
@@ -107,7 +113,7 @@ export interface RunStrip {
 
 /** One seat's already-held facts, grouped by its full runtime/session identity. */
 export interface TeamOverviewSeat {
-  readonly record: Pick<SeatRecord, 'id' | 'session' | 'role' | 'openedAt'> & { readonly closed?: SeatRecord['closed']; readonly checkout?: Pick<SeatRecord['checkout'], 'cwd'> }
+  readonly record: Pick<SeatRecord, 'id' | 'session' | 'role' | 'openedAt' | 'ran'> & { readonly closed?: SeatRecord['closed']; readonly checkout?: Pick<SeatRecord['checkout'], 'cwd'> }
   readonly name: string
   readonly runtime: { readonly capabilities: Pick<RuntimeCapabilities, 'metered'> } | null
   readonly session: Session | null
@@ -337,16 +343,13 @@ export function teamOverview(input: TeamOverviewInput): { run: RunStrip | null; 
     const latest = session ? inFlightItem(session) : undefined
     const folder = session?.cwd ?? seat.record.checkout?.cwd ?? null
     const done = moved || (state === 'idle' && held.length > 0 && held.every(one => one.state === 'done'))
-    const turns = session?.turns.filter(one => typeof one.startedAt === 'number'
-      ? one.startedAt >= seat.record.openedAt
-      : typeof one.completedAt !== 'number' || one.completedAt >= seat.record.openedAt) ?? []
-    // Board claims may be trimmed and include gaps between turns. Only each
-    // recorded turn's own span is working time; missing timing stays unknown.
-    const durationMs = done && turns.length > 0 && turns.every(one => typeof one.startedAt === 'number' && typeof one.completedAt === 'number')
-      ? turns.reduce((sum, one) => sum + Math.max(0, one.completedAt! - one.startedAt!), 0) : null
+    // The record's, never the loaded conversation's: the same with the chat open, put down or gone.
+    const ran = seat.record.ran
+    const durationMs = ran?.runningSince === undefined ? seatWorkedMs(ran, 0) : null
+    const gaps = turn?.status === 'inProgress' ? turn.connectionGaps : undefined
 
     return {
-      done, durationMs, ...(moved ? { moved: true as const } : {}),
+      done, durationMs, ...(ran ? { ran } : {}), ...(moved ? { moved: true as const } : {}), ...(gaps ? { connectionGaps: gaps } : {}),
       seat: seat.record.id, name: seat.name, role: card?.role ?? round?.role ?? seat.record.role,
       card: card ? { id: card.id, title: card.title + (dependencies.length ? ` · after ${dependencies.map((id) => `#${id}`).join(', ')}` : '') } : null,
       round: round?.n ?? null, state, reason: blocked?.blockedReason ?? waiting?.summary ?? (seat.paused ? QUEUE_PAUSED : stuck?.reason ?? null),

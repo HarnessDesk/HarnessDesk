@@ -203,7 +203,7 @@ export const Workbench = ({ sidebar, suspended = false, pages, pageActive = fals
   const focusedPane = findPane(snapshot.layout, snapshot.layout.focused)
   const focusedChat = focusedPane?.view.kind === 'conversation' && focusedPane.view.session ? snapshot.sessions.get(focusedPane.view.session) : null
   const workHeading = focusedPane?.view.kind === 'conversation'
-    ? sessionLabel(focusedChat?.title, focusedChat?.preview, 'New session')
+    ? sessionLabel(focusedChat ?? {}, 'New session')
     : focusedPane ? viewTitle(focusedPane.view) : 'New session'
 
   useLayoutEffect(() => {

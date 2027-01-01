@@ -29,16 +29,20 @@ import type { Tint } from '../design'
 import type { Brand } from '../lib/brands'
 import { closeMentionGap, cycle, detectMention, stripMention } from '../lib/triggers'
 import { useSnapshot, useStore } from '../state/context'
+import { useComposerPrompt, useComposerRest, useStopPress } from '../lib/use-composer-rest'
 import { useMount } from '../panels/mount'
 import {
   ComposerChip,
   ComposerChips,
+  ComposerFacts,
   ComposerGap,
   ComposerSend,
   ComposerShell,
+  ComposerStrip,
   ComposerText,
   ComposerTools,
   Button,
+  Dot,
   IssueMark,
   Text,
   TurnWorkLive,
@@ -92,6 +96,7 @@ export interface RoomComposerDraftState {
   readonly onChange: Dispatch<SetStateAction<RoomComposerDraft>>
 }
 export const EMPTY_ROOM_DRAFT: RoomComposerDraft = { text: '', to: [] }
+const LOADING_SEATS = 'Loading the visible Seats…'
 const NOBODY: readonly { readonly key: SessionKey; readonly name: string }[] = []
 
 /**
@@ -142,6 +147,10 @@ const audienceLabel = (names: readonly string[]): string => {
   if (names.length <= 2) return names.join(', ')
   return `${names.slice(0, 2).join(', ')} +${names.length - 2}`
 }
+
+
+/** How long a receipt that all have it stays over the box. */
+const RECEIPT_MS = 6_000
 
 /**
  * The room's composer.
@@ -350,7 +359,7 @@ export const RoomComposer = ({
   const allTiles = defaults.length === 2 && recipients.length === 2 && defaults.every(one => recipients.some(recipient => recipient.key === one.key))
   const tileAudience = broadcast || (allTiles && missing.length === 0) ? defaults.length === 2 ? 'Both' : 'All'
     : [...missing.map(one => one.name), ...chosen.map(one => tileLabels?.get(one.key) ?? one.displayName ?? one.peer.nickname)].join(', ')
-  const tilePrompt = tileLabels && defaults.length === 2 ? `Message both, or ${defaults.map(one => `@${tileLabels.get(one.key) ?? one.displayName ?? one.peer.nickname}`).join(' / ')}` : null
+  const tilePrompt = tileLabels && defaults.length >= 2 ? `Message ${defaults.length === 2 ? 'both' : 'all'}, or ${defaults.slice(0, 2).map(one => `@${tileLabels.get(one.key) ?? one.displayName ?? one.peer.nickname}`).join(' / ')}` : null
   const queued = recipients.filter((one) => one.busy)
   /* Members that cannot reach the plugin tools. They still *receive* this —
      the user's post is an ordinary turn, and `Team.post` consults no
@@ -370,6 +379,8 @@ export const RoomComposer = ({
   const waits = queued.length > 0 && queued.length === recipients.length
   const over = draft.length > limit
   const empty = known && defaults.length === 0 && chosen.length === 0
+  /** Said in the resting line's own words: a line over the box would push the pages over it for a second. */
+  const loading = !known && defaultAudience !== undefined
   // Words for somebody the roster has not answered for yet, or who has left, wait: they are not for everybody.
   const canSend = !record && draft.trim().length > 0 && !over && !empty && gone.length === 0 && (known || (defaultAudience === undefined && broadcast))
 
@@ -379,6 +390,34 @@ export const RoomComposer = ({
     one.kind === 'message' && one.from.kind === 'user' &&
     (lastPost.batch ? one.batch?.id === lastPost.batch.id : one.at === lastPost.at && one.text === lastPost.text),
   ) : []
+
+  /* Who has it, said once it is sent. It goes by itself a few seconds after all have it; what waits stays while it
+     waits, and a refusal stays. */
+  const delivered = outcomes.length > 0 && outcomes.every(one => teamDeliveryStatus(one) === 'delivered'), receiptOf = lastPost?.id ?? null
+  const [read, setRead] = useState<string | null>(null)
+  /** One that was seen to wait. */
+  const waited = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    if (!receiptOf || read === receiptOf) return
+    if (!delivered) { waited.current = receiptOf; return }
+    // The board's messages came after the box: this one was delivered long before anybody looked.
+    if (waited.current !== receiptOf && Date.now() - lastPost!.at > RECEIPT_MS) { setRead(receiptOf); return }
+    const timer = setTimeout(() => setRead(receiptOf), RECEIPT_MS)
+    return () => clearTimeout(timer)
+  }, [delivered, receiptOf, read])
+  const receipt = outcomes.length > 0 && !(delivered && read === receiptOf) ? (() => {
+    const who = (one: TeamMessage): string => {
+      const member = one.to ? roster.find((member) => member.key === sessionKey(one.to!.runtime, one.to!.sessionId as SessionId)) : null
+      return member?.displayName ?? member?.peer.nickname ?? one.to?.nickname ?? one.to?.title ?? 'everyone'
+    }
+    const with_ = (state: ReturnType<typeof teamDeliveryStatus>) => outcomes.filter(one => !one.reason && teamDeliveryStatus(one) === state).map(who)
+    const has = with_('delivered'), waits = with_('queued'), refused = outcomes.filter(one => one.reason || !['delivered', 'queued'].includes(teamDeliveryStatus(one)))
+    return {
+      refused: refused.length > 0,
+      words: [has.length && `Delivered to ${has.join(', ')}`, waits.length && `waits for ${waits.join(', ')}`,
+        ...refused.map(one => `${who(one)}: ${teamDeliveryStatus(one)}${one.reason ? ` — ${one.reason}` : ''}`)].filter(Boolean).join(' · ').replace(/^w/, 'W'),
+    }
+  })() : null
 
   const stop = (): void => {
     setStopping(true)
@@ -391,6 +430,15 @@ export const RoomComposer = ({
       setStopping(false)
     })
   }
+
+  /* Nothing written and somebody at work: the coin stops them, as in a chat of its own. */
+  const stops = defaultAudience !== undefined && queued.length > 0, stopsHere = stops && draft.length === 0
+  const stopPress = useStopPress(stopsHere, stop)
+  const { resting, sent, shell: rest } = useComposerRest({
+    may: !record && !empty, chat: room, shell,
+    holds: draft.length > 0 || mention !== null || gone.length > 0,
+  })
+  const prompt = useComposerPrompt(textarea, record ? (wrappedWithDraft ? '' : RECORD_REASON) : loading && resting ? LOADING_SEATS : tilePrompt ?? (defaultAudience ? 'Describe a task — @ to address someone' : 'Message the Team — @ to address someone'), resting)
 
   const items: TriggerItem[] = useMemo(() => {
     if (!mention) return []
@@ -504,6 +552,8 @@ export const RoomComposer = ({
        `<select>` feel like a form. */
     setDraft('')
     setMention(null)
+    sent()
+    textarea.current?.focus({ preventScroll: true })
     void going
       .then((result) => {
         // Never clear the sentence this very send just wrote.
@@ -577,9 +627,9 @@ export const RoomComposer = ({
    * has no line here: the chip in the box and the switch in Send to say it.
    */
   const notices: readonly (false | { readonly tone: 'warn' | 'muted'; readonly text: ReactNode; readonly queue?: boolean })[] = [
-    !known && defaultAudience !== undefined && {
+    loading && !resting && {
       tone: 'muted',
-      text: 'Loading the visible Seats…',
+      text: LOADING_SEATS,
     },
     over && {
       tone: 'warn',
@@ -622,24 +672,24 @@ export const RoomComposer = ({
         : `${queued.length} ${queued.length === 1 ? 'agent' : 'agents'} working · Their ${queued.length === 1 ? 'copy sends' : 'copies send'} after the ${queued.length === 1 ? 'turn' : 'turns'}. The rest send now.`,
     },
   ]
-  const notice = notices.find((one) => one !== false) || null
+  const notice = notices.find((one) => one !== false && !(resting && one.queue)) || null
+  const facts = (to.length > 0 || !messaging) && <ComposerFacts title="Who it goes to">
+    {to.length > 0 && <Text role="muted" ink="muted">{`To ${audienceLabel(chosen.map(one => tileLabels?.get(one.key) ?? one.displayName ?? one.peer.nickname))}`}</Text>}
+    {!messaging && <Text role="muted" ink="muted">Board-only</Text>}
+  </ComposerFacts>
 
   return (
     <>
     {/* Over tiles the line crosses whatever a browser shows, so it brings its
         own ground; over the transcript it reads as one more line of it. */}
-    {!record && <ComposerTail variant={tileLabels ? 'floating' : 'plain'}>
+    {/* In the air over the resting box, so it comes and goes and no line moves for it. */}
+    {!record && tileLabels && resting && receipt && !receipt.refused && <ComposerStrip data-slot="room-composer-outcomes" role="status" floating name={receipt.words} />}
+    {!record && tileLabels && <ComposerNoticeStack>
+      {receipt?.refused && <ComposerStrip data-slot="room-composer-outcomes" role="status" whole name={receipt.words} />}
+      {notice && !suspended && <ComposerStrip data-slot="room-composer-notice" whole mark={notice.tone === 'warn' ? <Dot tone="warning" aria-hidden /> : undefined} name={notice.text} />}
+    </ComposerNoticeStack>}
+    {!record && !tileLabels && <ComposerTail variant="plain">
     {typeof statusLine === 'function' ? statusLine(notice?.queue === true) : statusLine}
-    {tileLabels && defaults.some(one => one.busy) && !suspended && <Text role="meta">Waits for their turns</Text>}
-    {outcomes.length > 0 && <TurnWorkLive settled data-slot="room-composer-outcomes" role="status">
-      {outcomes.map((one, index) => {
-        const member = one.to ? roster.find((member) => member.key === sessionKey(one.to!.runtime, one.to!.sessionId as SessionId)) : null
-        const delivery = teamDeliveryStatus(one)
-        return <span key={one.id}>
-          {index > 0 ? ' · ' : ''}{member?.displayName ?? member?.peer.nickname ?? one.to?.nickname ?? one.to?.title ?? 'Everyone'}: {delivery === 'queued' ? 'Queued — next after this turn' : delivery}{one.reason ? ` — ${one.reason}` : ''}
-        </span>
-      })}
-    </TurnWorkLive>}
     {/* What sending will do, said over the box rather than inside it, as one
         more line of the room's tail: the transcript's live line, settled —
         the same box, size and ink as who is working above it — so the tail
@@ -647,7 +697,7 @@ export const RoomComposer = ({
         send them. It changes only when the audience does. */}
     {/* Hidden with the box while an approval holds the slot: what sending
         would do is moot until there is a box to send from. */}
-    {notice && !suspended && (notice.queue ? <div data-slot="room-composer-notice" aria-live="polite" aria-atomic="true"><Text role="meta">{notice.text}</Text></div> :
+    {notice && !suspended && (notice.queue ? <div data-slot="room-composer-notice" aria-live="polite" aria-atomic="true"><TurnWorkLive settled><Text role="prose" ink="secondary" truncate title={typeof notice.text === 'string' ? notice.text : undefined}>{notice.text}</Text></TurnWorkLive></div> :
       <TurnWorkLive settled data-slot="room-composer-notice">
         {/* One paragraph either way: names and sentence as one run of text.
             Loose, the sentence was its own flex item beside the name chips and
@@ -657,7 +707,7 @@ export const RoomComposer = ({
     )}
     </ComposerTail>}
     {wrappedWithDraft && !suspended && (
-      <ComposerTail variant={tileLabels ? 'floating' : 'plain'}>
+      <ComposerTail variant="plain">
         <TurnWorkLive id={wrapReasonId} settled>{RECORD_REASON}</TurnWorkLive>
       </ComposerTail>
     )}
@@ -674,7 +724,7 @@ export const RoomComposer = ({
       <NoticeStripOutlet host={isNoticeHost} area="main" hostId={`room-composer:${mount?.id ?? 'unmounted'}`} />
       <ComposerNotices />
     </ComposerNoticeStack>
-    <ComposerShell ref={shell} className="relative">
+    <ComposerShell {...rest} facts={facts} carries={`${to.length} ${messaging}`} className="relative">
       {mention && (
         <TriggerMenu
           anchor={defaultAudience ? shell : undefined}
@@ -738,7 +788,7 @@ export const RoomComposer = ({
         disabled={record}
         aria-label={wrappedWithDraft ? 'Team message' : undefined}
         aria-describedby={wrappedWithDraft ? wrapReasonId : undefined}
-        placeholder={record ? (wrappedWithDraft ? undefined : RECORD_REASON) : tilePrompt ?? (defaultAudience ? 'Describe a task — @ to address someone' : 'Message the Team — @ to address someone')}
+        placeholder={prompt || undefined}
         onChange={(event) => change(event.target.value)}
         onSelect={event => keepSelection(event.currentTarget)}
         onBlur={event => keepSelection(event.currentTarget)}
@@ -826,7 +876,8 @@ export const RoomComposer = ({
         <ComposerGap />
         {defaultAudience && <RoomComposerOptions members={recipients} place="end" />}
 
-        {defaultAudience && queued.length > 0 && <Button
+        {tileLabels && stops && <Text role="meta" truncate>Waits for their turns</Text>}
+        {stops && !stopsHere && <Button
           type="button" variant="ghost" size="icon-sm"
           aria-label="Stop addressed agents" title="Stop the addressed agents that are working"
           disabled={stopping} onClick={stop}
@@ -843,7 +894,10 @@ export const RoomComposer = ({
         {/* `later` is a claim about the whole message, so it is spent only when
             the whole message waits. A broadcast that reaches four of five now
             is a send, and the line above says which copy is held. */}
-        <ComposerSend
+        {stopsHere ? <ComposerSend
+          aria-label="Stop addressed agents" title="Stop the addressed agents that are working" disabled={stopping}
+          {...stopPress}
+        ><StopIcon size={12} /></ComposerSend> : <ComposerSend
           aria-label={waits && canSend ? 'Send when the turn ends' : 'Send'}
           data-when={!canSend ? 'nothing' : waits ? 'later' : 'now'}
           {...(canSend && waits
@@ -853,7 +907,7 @@ export const RoomComposer = ({
           onClick={post}
         >
           <SendIcon />
-        </ComposerSend>
+        </ComposerSend>}
       </ComposerTools>
     </ComposerShell>
     </div>

@@ -67,7 +67,7 @@ export const MAIN_PAGE_ENTRIES: Partial<Record<PageDestination['kind'], (input: 
         onPlugin={id => visit({ kind: 'plugins', section: 'installed', id })} /></Page> : null,
   app: ({ page }) => page.kind === 'app' ? <AppPage key={page.id} id={page.id} /> : null,
   'changes-review': ({ page }) => page.kind === 'changes-review'
-    ? <ChangesReview root={page.root} returnTo={page.returnTo} /> : null,
+    ? <ChangesReview root={page.root} returnTo={page.returnTo} member={page.member} whole={page.whole} commit={page.commit} /> : null,
   settings: ({page,visit,onSignIn}) => page.kind === 'settings'
     ? <Settings route={page.route} onRoute={route=>visit({kind:'settings',route})} onSignIn={onSignIn} /> : null,
   teams: ({page,replace,onNewTeam,onChooseFolder}) => page.kind === 'teams'

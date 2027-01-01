@@ -55,10 +55,26 @@ async function rig(t: TestContext, heldWaitMs?: number) {
     if (approval.type !== 'permission') throw new Error('Expected app approval')
     assert.ok(approval.facts?.some(f => f.label === 'Access' && f.value === 'Full'))
     assert.equal(approval.options[0]?.label, 'Allow for this conversation')
+    assert.equal(approval.options[0]?.lasts, 'conversation', 'it says that it goes on')
     await host.call('approval/respond', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, approvalId: approval.id, decision: { type: 'option', optionId: 'allow' } })
   }
   return { host, engine, kernel, settings, runtime, registry, controls, calls, create, call, approve, hold: () => { hold = true } }
 }
+
+test('moving a simulator to a conversation says that it stays there', async t => {
+  const r = await rig(t), first = await r.create(), second = await r.create()
+  const of = (session: Session) => r.host.simulatorClaims({ runtime: FAKE_RUNTIME_ID, sessionId: session.id } as ScopeQuery)
+  const device = { udid: '00000000-0000-4000-8000-000000000001', name: 'Example Phone' }
+  of(first).hold(device)
+  const moving = of(second).request(device)
+  await until(() => !!r.host.registry.get(FAKE_RUNTIME_ID, second.id)?.approvals.size)
+  const card = [...r.host.registry.get(FAKE_RUNTIME_ID, second.id)!.approvals.values()][0]!
+  assert.ok(card.type === 'permission')
+  assert.deepEqual(card.options.map((option) => [option.label, option.lasts]), [['Move simulator', 'conversation'], ['Refuse', undefined]])
+  await r.host.call('approval/respond', { runtime: FAKE_RUNTIME_ID, sessionId: second.id, approvalId: card.id, decision: { type: 'option', optionId: 'allow' } })
+  await moving
+  assert.deepEqual(of(second).held(), [device.udid])
+})
 
 test('bridge tools use host approval once per app and release ownership at turn end and close', async t => {
   const r = await rig(t), first = await r.create(), second = await r.create()
@@ -288,7 +304,7 @@ test('a plugin’s tool that uses the computer for another plugin asks by both n
   assert.ok(card.type === 'permission')
   assert.equal(card.summary, 'Allow computer use of Example Notes?')
   assert.equal(card.reason, 'Asked by Release, through Word count. This agent can see and operate this app on your Mac. Access lasts for this call only.')
-  assert.deepEqual(card.options.map((option) => option.label), ['Allow once', 'Deny'])
+  assert.deepEqual(card.options.map((option) => [option.label, option.lasts]), [['Allow once', undefined], ['Deny', undefined]])
   await r.host.call('approval/respond', { runtime: FAKE_RUNTIME_ID, sessionId: session.id, approvalId: card.id, decision: { type: 'option', optionId: 'allow' } })
   assert.equal((await work).ok, true)
 

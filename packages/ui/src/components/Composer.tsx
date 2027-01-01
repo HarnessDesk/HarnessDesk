@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -15,7 +16,7 @@ import {
   type Ref,
 } from 'react'
 
-import { currentTurn, isBusy, isDueQueued, isStoppable, runningTurnId, sessionKey, stoppableTurnId, type ContextChipIcon, type FileMatch, type RuntimeId, type UserContent } from '@harnessdesk/protocol'
+import { isBusy, isDueQueued, isStoppable, reviewRunning, runningTurnId, sessionKey, stoppableTurnId, type ContextChipIcon, type FileMatch, type RuntimeId, type UserContent } from '@harnessdesk/protocol'
 
 import {
   Button,
@@ -103,7 +104,8 @@ import {
   TeamIcon,
   TerminalIcon,
 } from './Icons'
-import { AgentControl, ModeControl, ModelControl, MoreControl, PermissionControl, PlaceControl, chooseProjectForDraft, type ProjectFolderChoice } from './ComposerControls'
+import { useComposerPrompt, useComposerRest, useStopPress } from '../lib/use-composer-rest'
+import { AgentControl, ComposerRestFacts, ModeControl, ModelControl, MoreControl, PermissionControl, PlaceControl, chooseProjectForDraft, type ProjectFolderChoice } from './ComposerControls'
 import { ContextReferencePicker } from './ContextReferencePicker'
 import { ContextUsage } from './ContextUsage'
 import { SendLater } from './SendLater'
@@ -111,7 +113,7 @@ import { fileOrImageContent, ImageAttachmentPicker, nextAttachmentId, useImageAt
 import { useWorkspaceFiles } from './use-workspace-files'
 import { TriggerMenu, triggerOptionId, type TriggerItem } from './TriggerMenu'
 import { newSessionDraftKey, UNSCOPED_RECOVERY_KEY, type DraftAttachment as Attachment, type Draft } from '../state/drafts'
-import { StartStopped, type FirstStart } from '../state/first-start'
+import { MESSAGE_RETURNED, StartStopped, type FirstStart } from '../state/first-start'
 import styles from './Composer.module.css'
 
 const contextChipIcon = (icon: ContextChipIcon | undefined, form: 'instructions' | 'resource' | undefined): ReactNode => {
@@ -247,7 +249,7 @@ const useComposerItems = (
           // The runtime travels in the id: the menu hands back only the item,
           // and the id is the one place to put what picking it needs to know.
           id: `session:${entry.runtime}:${entry.id}`,
-          name: sessionLabel(entry.title, entry.preview),
+          name: sessionLabel(entry),
           hint: entry.cwd.split('/').pop() ?? entry.cwd,
           badge: 'session',
         }))
@@ -299,8 +301,6 @@ const draftSubmissions = new WeakMap<ReturnType<typeof useStore>, SendHold>()
 /** How long ⌘ is held alone before the corner shows what ⌘↵ would do. */
 const CHORD_PREVIEW_MS = 150
 
-/** How long a just-shown Stop ignores the pointer: the tail of the click that sent. */
-const STOP_SETTLE_MS = 400
 /** A turn still running this long after its Stop gets the button back, for a second try. */
 const STOP_RETRY_MS = 10_000
 
@@ -422,17 +422,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     next.delete(done)
     return next
   }), [])
-  // Only a Stop that appears under the pointer is settled; one already
-  // standing when the conversation opened — or was switched to — is
-  // pressable at once.
-  const stopShownAt = useRef(0)
-  const wasStoppable = useRef({ key, stoppable })
-  useEffect(() => {
-    const was = wasStoppable.current
-    if (stoppable && !was.stoppable && was.key === key) stopShownAt.current = Date.now()
-    if (!stoppable && key !== null) settled(key)
-    wasStoppable.current = { key, stoppable }
-  }, [key, stoppable, settled])
+  useEffect(() => { if (!stoppable && key !== null) settled(key) }, [key, stoppable, settled])
   // Stop and words added now are for the turn on the screen, never for one that took its place meanwhile.
   const turn = runningTurnId(session), stopTurn = stoppableTurnId(session)
   const stop = useCallback(() => {
@@ -452,6 +442,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
       () => settled(key, ticket),
     )
   }, [draftId, key, settled, stopping, store, stopTurn])
+  const stopPress = useStopPress(stoppable, stop, key)
   /* ⌘ held on its own, past a beat, shows what ⌘↵ or ⌘-click would do: Send
      turns into "Add to this turn". The beat keeps ⌘C and ⌘V from flashing
      the corner; any other key, letting go, or leaving the box ends it. */
@@ -536,17 +527,17 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
   // offered by capability rather than tried and apologised for. A review is
   // a turn nobody can add to — Codex refuses ("cannot steer a review turn"),
   // and a refused steer has already emptied the box — so while one runs, a
-  // message waits for it like any other.
-  const reviewing =
-    busy && session !== null && (currentTurn(session)?.items.some((item) => item.type === 'review' && item.phase === 'entered') ?? false)
-  const canSteer = runtime.capabilities.steer && !reviewing
+  // message waits for it like any other. And only into a turn that is running:
+  // the agent is busy before a turn begins and just after one ends, with
+  // nothing there to add to.
+  const canSteer = runtime.capabilities.steer && turn !== undefined && !reviewRunning(session)
   const countTurnActions = !!session && runtime.capabilities.steer
   const agentName = brandOf(runtime.name)
   const { picker: filePicker, attach: attachImages, dragging, onPaste: pasteImages, dragHandlers } = useImageAttachments({
     acceptsImages,
     agentName,
     update: setAttachments,
-    onDropImages: () => textarea.current?.focus(),
+    onDropImages: () => { wake(); textarea.current?.focus() },
     emptyDropMessage: 'Only images can be dropped here. Use @ to mention a file.',
   })
   const images = useMemo(() => attachments.filter((entry) => entry.kind === 'image'), [attachments])
@@ -636,11 +627,25 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     // next one: sent now, it would make a second conversation beside it.
     !draftStarting &&
     (text.trim().length > 0 || attachments.length > 0 || handoff !== null || pendingPlanNote !== null)
-  const root = workspace?.path ?? session?.cwd
+  // The chat's own folder: with two chats side by side the window shows the project of one of them.
+  const root = session?.cwd || workspace?.path
+
+  const rest = useComposerRest({
+    // A file held over it opens it, and carried on past it leaves it as it was.
+    may: key !== null && canType && !dragging, chat: key,
+    // A plan somebody reworded goes with the next message: that is something in it too.
+    holds: text.length > 0 || attachments.length > 0 || pendingPlanNote !== null || trigger.kind !== 'none' || preview !== null || activePrompt !== undefined,
+  })
+  const { resting, wake, sent } = rest
+  // The model's list opens over the open box: its button is out of sight at rest.
+  const pickModel = useRef<(() => void) | null>(null)
+  useImperativeHandle(openModelRef, () => () => { wake(); pickModel.current?.() }, [wake])
 
   useLayoutEffect(() => {
     const element = textarea.current
     if (!element) return
+    // One line at rest, which the stylesheet says (`ComposerShell` takes the height off).
+    if (resting) return
     const measure = (): void => {
       element.style.height = '0px'
       // The room round the text is border, which `scrollHeight` leaves out. The ceiling is the stylesheet's.
@@ -655,11 +660,11 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
       lastWidth = element.clientWidth
       measure()
       // A narrower box wraps into more lines. Whoever was writing at the end still sees the end.
-      if (element.selectionStart === element.value.length) element.scrollTop = element.scrollHeight
+      if (element.value && element.selectionStart === element.value.length) element.scrollTop = element.scrollHeight
     })
     observer.observe(element)
     return () => observer.disconnect()
-  }, [text])
+  }, [text, resting])
 
   const files = useWorkspaceFiles(root, trigger.kind === 'file' ? trigger.query : null, activeRuntime, true)?.files ?? NO_FILES
 
@@ -692,6 +697,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
       }
       const argument = remainder.trim()
       setText('')
+      sent()
       setTrigger({ kind: 'none' })
       void command.kind.run(store, argument, `/${command.name}${argument ? ` ${argument}` : ''}`)
       textarea.current?.focus()
@@ -775,7 +781,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     else store.addRecoverableDraft(draftKey, {
       text: draft.text,
       attachments: draft.attachments,
-      detail: 'This message failed before a conversation was created. Restore it to try again.',
+      detail: failure ?? 'This message failed before a conversation was created. Restore it to try again.',
       reason: 'refused',
     })
   }, [store, draftKey])
@@ -810,6 +816,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     const inline = typedCommand(text, commands)
     if (inline) {
       setText('')
+      sent()
       setTrigger({ kind: 'none' })
       void inline.run(store, inline.argument, text.trim())
       return
@@ -826,7 +833,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
 
     // The press. What the chat starts with is taken down here, before anything below is waited for: the person may
     // be in another project, on another agent or on another model by the time the message is put together.
-    const start = key ? null : store.pressStart?.() ?? null
+    const start = key ? null : store.pressStart?.(text.trim()) ?? null
     hold.start = start
     const ready = <T,>(work: () => Promise<T>): Promise<T> => start ? start.step(work) : work()
 
@@ -947,6 +954,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
       if (mounted.current && draftOf.current === key && storedUnder.current === draftKey) {
         setText('')
         setAttachments([])
+        sent()
         // The image went with the message: nothing is left to lose on reload.
         setImageReloadWarning(false)
         setRefusal(null)
@@ -991,11 +999,12 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     const box = started && !drawn ? started : storedUnder.current
     const here = mounted.current && (drawn || (started !== null && draftOf.current === null)) && (started !== null || box === draftKey) && !drafts.live(box)
     if (here && (failure || (drawn && !owner))) {
-      drafts.setLive(box, { ...draft, ...(failure ? { refusal: failure } : {}) })
+      const refusal = failure && !key ? `${failure} ${MESSAGE_RETURNED}` : failure
+      drafts.setLive(box, { ...draft, ...(refusal ? { refusal } : {}) })
       if (!drawn) return
       setText(draft.text)
       setAttachments([...draft.attachments])
-      setRefusal(failure ?? null)
+      setRefusal(refusal ?? null)
       const copy = continueInCopy
       if (copy && owner) dismissToast(heldConversationNotice(owner))
       setCopyOffer(copy ? { draft, run: () => {
@@ -1246,6 +1255,9 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     }
   }, [focused, key, pane?.paneId, store])
 
+  // A message calls off the merge that waits here, so the box says so before one is written. Not as a hint behind a dash:
+  // at rest and in a narrow box those are left out (`restingWords`).
+  const mergeWaits = key !== null && snapshot.merges?.get(key)?.phase === 'waiting'
   const placeholder = useMemo(() => {
     if (record) return RECORD_REASON
     if (switchingAgent) return 'Switching agent. You can keep typing.'
@@ -1253,6 +1265,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
     if (!sessionPresent && draftStarting) return 'Starting the session — you can keep typing'
     if (!sessionPresent) return 'Describe a task to start a session — / for commands, @ for files'
     if (busy && stopping) return 'Type the next message — it is sent once this turn has stopped'
+    if (mergeWaits) return 'A message now calls off the merge'
     if (busy) {
       return canSteer
         ? 'Type the next message — ↵ queues it, ⌘↵ adds it to this turn'
@@ -1262,7 +1275,9 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
       return `Adds to the ${waiting} message${waiting === 1 ? '' : 's'} already waiting`
     }
     return 'Type a reply — / for commands, @ for files'
-  }, [record, busy, canSteer, awaitingConversation, switchingAgent, session, stopping, waiting, draftStarting])
+  }, [record, busy, canSteer, awaitingConversation, switchingAgent, session, stopping, waiting, draftStarting, mergeWaits])
+
+  const prompt = useComposerPrompt(textarea, placeholder, resting)
 
   // ⌘ held over a message the running turn can take: the corner previews it.
   const steering = chord && busy && canSteer && canSend && !stopping
@@ -1290,17 +1305,19 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
   const readinessTitle = draftReadiness && health?.state === 'unavailable'
     ? plainWords([health.message, health.remediation].filter(Boolean).join(' '))
     : draftReadiness === 'starting' ? 'Waiting for the runtime to start' : undefined
+  // And on the buttons, once the first letter has taken the placeholder away.
+  const orMerge = (said: string): string => mergeWaits ? `${said.replace(/\.$/, '')}. Calls off the merge.` : said
   const sendTitle = readinessTitle ?? noModels ?? (awaitingConversation
     ? switchingAgent ? 'Waiting for the agent switch to finish' : 'Waiting for the conversation to open'
     : !canSend
       ? undefined
       : busy
         ? canSteer
-          ? 'Queue for after this turn. ⌘↵ adds it to this turn.'
-          : 'Queue for after this turn'
+          ? orMerge('Queue for after this turn. ⌘↵ adds it to this turn.')
+          : orMerge('Queue for after this turn')
         : waiting > 0
-          ? queueHeld ? `${behind}. It waits until you press Send now.` : behind
-          : undefined)
+          ? orMerge(queueHeld ? `${behind}. It waits until you press Send now.` : behind)
+          : mergeWaits ? orMerge('Send') : undefined)
 
   const menuTitle =
     trigger.kind === 'choose' && trigger.command.kind.type === 'choose'
@@ -1374,6 +1391,8 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
         ...(dragging ? { 'data-dropping': '' } : {}),
         ...dragHandlers,
         onPointerDownCapture: reach,
+        ...rest.shell,
+        facts: <ComposerRestFacts held={messagesHeld} />, carries: String(messagesHeld),
       }} after={<>
       <ImageAttachmentPreview images={images} index={preview} onClose={() => setPreview(null)} />
       {activePrompt && (activePrompt.chip?.suggests
@@ -1483,9 +1502,10 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
 
         <ComposerText
           ref={textarea}
+          data-chat={key ?? undefined}
           value={text}
           rows={1}
-          placeholder={placeholder}
+          placeholder={prompt}
           aria-label={placeholder}
           aria-autocomplete={menuOpen ? 'list' : undefined}
           aria-controls={menuOpen ? triggerMenuId : undefined}
@@ -1542,7 +1562,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
           <ComposerGap />
           <MoreControl />
           <ContextUsage />
-          <ModelControl openRef={openModelRef} />
+          <ModelControl openRef={pickModel} />
           {/* Send and Stop share the trailing edge. Actions for the draft
               grow into the toolbar gap, with folds already counting their
               width. ComposerTools holds the corner under the pointer so
@@ -1564,26 +1584,30 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
           {offerSteer && (
             <Tooltip>
               <TooltipTrigger render={<Button type="button" variant="ghost" size="icon-sm" data-composer-steer aria-label="Add to this turn"
-                title="Add to this turn (⌘↵)" onClick={() => void submit('now')}>
+                title={orMerge('Add to this turn (⌘↵)')} onClick={() => void submit('now')}>
                 <AddToTurnIcon />
                 <span data-slot="composer-steer-label">Add to this turn</span>
               </Button>} />
-              <TooltipContent>Add to this turn · ⌘↵</TooltipContent>
+              <TooltipContent>{orMerge('Add to this turn · ⌘↵')}</TooltipContent>
             </Tooltip>
           )}
           {(!stoppable || canSend) && (
-            <Tooltip disabled={!deferred || !canSend}>
+            <Tooltip disabled={!(deferred || mergeWaits) || !canSend}>
               <TooltipTrigger data-slot="composer-send" render={<ComposerSend
                 type="button"
                 data-when={!canSend ? 'nothing' : steering ? 'steer' : deferred ? 'later' : 'now'}
                 disabled={!canSend}
-                onClick={(event) => void submit(steering || event.metaKey || event.ctrlKey ? 'now' : 'auto')}
+                onClick={(event) => {
+                  void submit(steering || event.metaKey || event.ctrlKey ? 'now' : 'auto')
+                  // Pressed with the pointer it had taken the keyboard, and the next letters went nowhere.
+                  textarea.current?.focus({ preventScroll: true })
+                }}
                 aria-label={steering ? 'Add to this turn' : busy ? 'Queue for after this turn' : deferred ? behind : 'Send'}
-                {...(record ? { title: RECORD_REASON } : steering ? { title: 'Add to this turn' } : sendTitle ? { title: sendTitle } : {})}
+                {...(record ? { title: RECORD_REASON } : steering ? { title: orMerge('Add to this turn') } : sendTitle ? { title: sendTitle } : {})}
               >
                 {steering ? <AddToTurnIcon size={15} /> : <SendIcon size={15} />}
               </ComposerSend>} />
-              <TooltipContent>{steering ? 'Add to this turn' : busy ? 'Queue for after this turn · ↵' : `${behind} · ↵`}</TooltipContent>
+              <TooltipContent>{orMerge(steering ? 'Add to this turn' : busy ? 'Queue for after this turn · ↵' : waiting > 0 ? `${behind} · ↵` : 'Send · ↵')}</TooltipContent>
             </Tooltip>
           )}
           {/* Stopping is not new work. A turn can still be running in a
@@ -1596,10 +1620,7 @@ export const Composer = ({ onChooseProject, openModelRef }: { onChooseProject: P
             <ComposerSend
               type="button"
               disabled={stopping}
-              onClick={(event) => {
-                if (event.detail > 1 || Date.now() - stopShownAt.current < STOP_SETTLE_MS) return
-                stop()
-              }}
+              {...stopPress}
               aria-label={stopping ? 'Stopping' : 'Stop'}
               title={stopping ? 'Stopping…' : !key ? 'Stop, and keep the message here (Esc)' : busy ? 'Stop this turn (Esc)' : 'Stop the sub-agents still working (Esc)'}
             >

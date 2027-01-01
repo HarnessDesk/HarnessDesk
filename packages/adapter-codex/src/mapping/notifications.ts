@@ -1,4 +1,5 @@
 import {
+  withoutGatewayAddress,
   itemId,
   sessionId,
   turnId,
@@ -132,6 +133,8 @@ export const mapRateLimits = (
 export const mapNotification = (
   notification: ServerNotification,
   runtime: RuntimeId = CODEX_RUNTIME_ID,
+  /** See `mapTurnError`. */
+  service: string | null = null,
 ): AgentEvent[] => {
   switch (notification.method) {
     case 'thread/status/changed':
@@ -178,13 +181,13 @@ export const mapNotification = (
         {
           type: 'turn/started',
           sessionId: sessionId(notification.params.threadId),
-          turn: mapTurn(notification.params.turn),
+          turn: mapTurn(notification.params.turn, service),
         },
       ]
 
     case 'turn/completed': {
       const session = sessionId(notification.params.threadId)
-      const turn = mapTurn(notification.params.turn)
+      const turn = mapTurn(notification.params.turn, service)
       const events: AgentEvent[] = [{ type: 'turn/completed', sessionId: session, turn }]
       // A failed turn carries its error inline; surface it as a first-class
       // error too so the UI can react without inspecting every turn.
@@ -192,7 +195,7 @@ export const mapNotification = (
         events.push({
           type: 'error',
           sessionId: session,
-          error: mapTurnError(notification.params.turn.error),
+          error: mapTurnError(notification.params.turn.error, false, service),
         })
       }
       return events
@@ -333,12 +336,14 @@ export const mapNotification = (
         {
           type: 'error',
           sessionId: sessionId(notification.params.threadId),
-          error: mapTurnError(notification.params.error, notification.params.willRetry),
+          error: mapTurnError(notification.params.error, notification.params.willRetry, service),
         },
       ]
 
     case 'warning':
     case 'guardianWarning':
+      // How Codex reaches its service is its own business, and it says it with the transport's error on the end.
+      if (notification.params.message.startsWith('Falling back from WebSockets to HTTPS transport')) return []
       return [
         {
           type: 'notice',
@@ -348,7 +353,7 @@ export const mapNotification = (
           class: notification.params.threadId ? 'conversation' : 'info',
           kind: notification.params.threadId ? 'conversation:warning' : 'runtime:warning',
           level: 'warning',
-          message: notification.params.message,
+          message: withoutGatewayAddress(notification.params.message),
         },
       ]
 
@@ -398,6 +403,7 @@ export const mapNotification = (
           kind: 'conversation:rerouted',
           message: `The model switched from ${notification.params.fromModel} to ${notification.params.toModel}.`,
         },
+        { type: 'turn/model', sessionId: sessionId(notification.params.threadId), turnId: turnId(notification.params.turnId), model: notification.params.toModel },
       ]
 
     default:

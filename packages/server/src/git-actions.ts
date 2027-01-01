@@ -71,7 +71,7 @@ const NETWORK = 120_000
 const keepIgnored = '--no-overwrite-ignore'
 
 const fail = (doing: string, error: unknown): never => {
-  throw new Error(`${doing}: ${gitReason(error)}`)
+  throw new Error(`${doing}: ${gitReason(error)}`, { cause: error })
 }
 
 const checkRevisionName = (ref: string): void => {

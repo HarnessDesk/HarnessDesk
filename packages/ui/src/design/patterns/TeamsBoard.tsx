@@ -11,19 +11,17 @@ import { wholeTokens } from '../../lib/whole-tokens'
 import { CaretIcon, PlusIcon } from '../../components/Icons'
 import styles from './TeamsBoard.module.css'
 
-/** The Teams page's body controls: creation, project scope and search. */
+/** The Teams page's head: creation, project scope and search. */
 export const TeamsBoardToolbar = ({create,disabled,chooseFolder,project,projects,changeProject,search,changeSearch}: {
  readonly create:()=>void; readonly disabled:boolean; readonly chooseFolder?:()=>void; readonly project:string
  readonly projects:readonly {readonly id:string;readonly label:string}[]; readonly changeProject:(id:string)=>void
  readonly search:string; readonly changeSearch:(value:string)=>void
-}) => <div data-slot="teams-board-toolbar" className={styles.toolbar}>
- <PageOptions title="Teams" action={disabled && chooseFolder
+}) => <PageOptions title="Teams" action={disabled && chooseFolder
   ? {label:'Choose folder…',run:chooseFolder}
   : {label:'New Team',icon:<PlusIcon/>,disabled:disabled?'Open a project folder first.':false,run:create}}
   choices={[{id:'project',label:'Filter Teams by project',mode:'menu',value:project,change:changeProject,
    items:[{value:'',label:'All projects'},...projects.map(one=>({value:one.id,label:one.label}))]}]}
   search={{label:'Search Teams',value:search,change:changeSearch}}/>
-</div>
 
 /** Fixed attention columns retain their order and stack together in a narrow pane. */
 export const TeamsBoard = ({children}: {readonly children:ReactNode}) => <div data-slot="teams-board" className={styles.board}>{children}</div>
@@ -35,21 +33,23 @@ export const TeamsBoardColumn = ({label,count,children}: {
  title={label} count={count}>{children}</BoardColumn>
 
 /** One Team's work, observed Run path and faces, with a single keyboard opening. */
-export const TeamsBoardCard = ({id,title,brief,summary,issue,attention=false,unread=false,path,faces,project,age,open}: {
- readonly id:string; readonly title:string; readonly brief:string; readonly summary:string; readonly issue?:string; readonly attention?:boolean; readonly unread?:boolean
+export const TeamsBoardCard = ({id,title,brief,summary,issue,said,attention=false,unread=false,path,faces,project,age,open}: {
+ readonly id:string; readonly title:string; readonly brief:string; readonly summary:string; readonly issue?:string
+ /** A sentence of the issue the card shows whole, wrapped, instead of its first clause cut to a line. */
+ readonly said?:string; readonly attention?:boolean; readonly unread?:boolean
  readonly path:readonly {readonly id:string;readonly label:string;readonly state:SegmentStepState}[]
  readonly faces?:ReactNode; readonly project:string; readonly age:ReactNode; readonly open:()=>void
 }) => {
  const description=useId(),facts=useId(),currentStep=useId()
  const active = path.filter(step => step.state !== 'done' && step.state !== 'future')
  const stepCaption = active.map(step => `${step.label} · ${step.state === 'current' ? 'working' : step.state}`).join(' / ')
- const shortIssue = issue && issue !== summary ? issueSummary(issue) : undefined
+ const shortIssue = said ?? (issue && issue !== summary ? issueSummary(issue) : undefined)
  return <BoardCard data-team-row={id} label={`Open ${title}`} title={<span className={styles.title}>{wholeTokens(title)}</span>} onOpen={open} aria-describedby={[stepCaption && currentStep, description, facts].filter(Boolean).join(' ')}
   titleProps={{'data-slot':'team-title',title:brief}} titleAside={unread && <Dot state="new" aria-label="Unread changes"/>}
   detail={attention || issue ? <span className={styles.detail}>
     {/* The kind of ask, then what it asks. The mark stands only where the line leaves some of the reason out, and holds all of it. */}
     <span className={styles.status}>{attention ? <StateMark state="needs" whole>{summary}</StateMark> : summary}{issue && issue !== summary && shortIssue !== issue.trim() && <IssueMark message={issue}/>}</span>
-    {shortIssue && <span className={styles.reason}>{shortIssue}</span>}
+    {shortIssue && <span className={said ? styles.said : styles.reason}>{shortIssue}</span>}
   </span> : summary}
   detailProps={{id:description,'data-slot':'team-detail',title:issue??summary}} detailLines={attention || issue?undefined:1}
   footer={<><span className={styles.progress}>{faces}{path.length>0 && <span className={styles.path} data-slot="team-path">

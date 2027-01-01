@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { tempDir } from './scratch.js'
+import './fixtures/own-git.js'
 
 // Exercise the production callbacks and socket, without substituting a caller map.
 const PROBE = `

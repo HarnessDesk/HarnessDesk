@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { attemptDestination, attemptLabel as labelOf, attemptLanding, changeStart, landedNote, mergeQuestion, personAnswerWords, sameCandidate, sessionKey, type FlowStep, type GitRefsSummary, type Intent, type ReviewCandidate, type SessionId } from '@harnessdesk/protocol'
+import { attemptDestination, attemptLabel as labelOf, attemptLanding, changeStart, landedNote, mergeQuestion, personAnswerWords, sameCandidate, seatModelWords, sessionKey, type FlowStep, type GitRefsSummary, type Intent, type ReviewCandidate, type SessionId } from '@harnessdesk/protocol'
 import { Button, Chip, Dialog, DiffRangeDialog, Fieldset, InlineParts, MergeDialog, Note, RowButton, RowChoice, Rows, StateMark, Text, Textarea } from '../design'
 import { shortSha } from '../lib/git-refs'
 import { findingState, moreLeft } from '../lib/findings'
@@ -8,6 +8,7 @@ import { isRecord, RECORD_REASON } from '../lib/team-record'
 import { FindingDetail } from './FindingDetail'
 import { Markdown } from './Markdown'
 import { sanitizeText } from '../lib/sanitize'
+import { seatSaidOf } from '../lib/team-seats'
 import { useSnapshot, useStore } from '../state/context'
 import { useFindingsLeft } from '../state/findings-left'
 import type { AppStore } from '../state/store'
@@ -77,17 +78,14 @@ export const PersonStepDialog = ({ room, intent, role, mode, initialAnswer, onCl
   const { destination, landed } = refs && candidate ? attemptDestination(refs, candidate) : { destination: null }
   const reading = reviewDialog.loading || (mergeOffered && (!role.unchanged || mergeAnswer) && Boolean(root) && !refs && !gitError)
   const attemptLabel = (card: number): string => labelOf(role.run ? snapshot.flowExecutions.get(role.run) : undefined, reviewDialog.candidates, card)
-  /* The model an attempt ran on: its conversation's while that is open, else the seat the run recorded for its card. A
-     finished attempt has released its claim, so reading only the live conversation named no model (UX round 12-15, sam-46). */
+  /* The model an attempt ran on: what the record of the Seat the run opened for its card says, open or not (a finished
+     attempt has released its claim, UX round 12-15, sam-46). A card no Seat was opened for has its conversation's. */
   const goal = snapshot.goals.get(room)
   const modelOf = (card: number, live: string | undefined): string | null => {
-    const seatId = live ? null : (role.run ? snapshot.flowExecutions.get(role.run) : undefined)?.operations.find(one => one.kind === 'seat' && one.card === card)?.seat
-    const record = seatId ? [...(goal?.members ?? []), ...(goal?.pastMembers ?? [])].find(one => one.id === seatId) : undefined
-    const id = live ?? record?.seat.model
-    if (id) return snapshot.models.find(one => one.id === id)?.displayName ?? id
-    // A seat left on its agent's own model names none; what it ran on is in the label read back when it was kept.
-    const ran = record?.seatLabel?.split(' · ') ?? []
-    return snapshot.models.find(one => ran.includes(one.displayName))?.displayName ?? record?.seatLabel ?? null
+    const seatId = (role.run ? snapshot.flowExecutions.get(role.run) : undefined)?.operations.find(one => one.kind === 'seat' && one.card === card)?.seat
+    const said = seatId ? seatSaidOf(goal, seatId) : null
+    if (said) return seatModelWords(said)
+    return live ? snapshot.models.find(one => one.id === live)?.displayName ?? live : null
   }
   // A holder's name tells attempts apart only when they differ; the same agent on every row is said by none of them.
   const oneHolder = new Set(reviewDialog.candidates.map(one => one.holder ?? null)).size <= 1

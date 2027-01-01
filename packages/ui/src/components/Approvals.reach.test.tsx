@@ -297,3 +297,133 @@ describe('an approval that reaches past the project', () => {
     }
   })
 })
+
+
+it.each(['permission', 'fileChange'] as const)('shows the offered %s diff with both project-relative and full outside paths', async (type) => {
+  const inside = `${TREE}/public/index.html`
+  const outside = '/opt/shared/layout.html'
+  const diff = '@@ -1 +1 @@\n-<span>Price</span>\n+<span>Unit price</span>\n'
+  await mount(ask({
+    type, summary: `Edit ${inside}`,
+    facts: [{ label: 'File 1', value: inside }, { label: 'File 2', value: outside }],
+    changes: [inside, outside].map(path => ({ path, kind: { type: 'update' }, diff })),
+  } as never))
+  const paths = [...container.querySelectorAll('[data-slot="approval-file-path"]')]
+  expect(paths.map(node => [node.textContent, node.getAttribute('title')])).toEqual([
+    ['public/index.html', inside], [outside, outside],
+  ])
+  expect(container.querySelector('[data-slot="approval-card"]')?.textContent).toContain('<span>Unit price</span>')
+  expect(container.querySelector('button[aria-label="Allow once"]')).not.toBeNull()
+})
+
+it.each([
+  ['permission', [{ path: `${TREE}/public/index.html`, kind: { type: 'update' }, diff: '' }], 'The agent did not send the changes for this file.'],
+  ['fileChange', [], 'The agent did not say which files would change.'],
+] as const)('lets the desk decide an incomplete %s edit', async (type, changes, notice) => {
+  const path = `${TREE}/public/index.html`
+  const text = await mount(ask({
+    type, summary: 'Edit public/index.html', facts: [{ label: 'File', value: path }],
+    changes,
+    options: [
+      { id: 'allow', label: 'Allow', intent: 'approve' },
+      { id: 'session', label: 'Allow for this session', intent: 'approveAlways' },
+      { id: 'no', label: 'Deny', intent: 'deny' },
+    ],
+  } as never))
+  expect.soft(text).toContain(notice)
+  for (const label of ['Allow once', 'Allow for this session']) {
+    const yes = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+    expect.soft(yes?.disabled).toBe(false)
+    expect.soft(yes?.dataset.variant).toBe('secondary')
+    expect.soft(yes?.querySelector('[data-slot="keycap"]')).toBeNull()
+  }
+  expect(container.querySelector('button[aria-label="Decline"]')).not.toBeNull()
+})
+
+describe('a change is always shown', () => {
+  /* How the person reads diffs elsewhere is not what they are asked here. */
+  const hidden = { diffPrefs: { wrap: true, highlightWords: false, hideWhitespace: true, showFiles: true, groupByFolder: false } } as Partial<AppSnapshot>
+  const edit = (diff: string, kind: object = { type: 'update' }) => ask({ type: 'fileChange', changes: [{ path: `${TREE}/src/cart.ts`, kind, diff }] } as never)
+  const rows = () => [...container.querySelectorAll('tr')].map(row => row.querySelector('td:last-child')!.textContent)
+
+  it.each([
+    ['a space taken out', '@@ -1 +1 @@\n-a b\n+ab', ['−a·b', '+ab']],
+    ['a space added', '@@ -1 +1 @@\n-a b\n+a  b', ['−a·b', '+a··b']],
+    ['a space at the end', '@@ -1 +1 @@\n-total\n+total ', ['−total', '+total·']],
+    ['tabs for spaces', '@@ -1 +1 @@\n-  total\n+\ttotal', ['−··total', '+→\ttotal']],
+    ['other line ends', '@@ -1,2 +1,2 @@\n-one\r\n-two\r\n+one\n+two', ['−one‹CR›', '−two‹CR›', '+one', '+two']],
+    ['the end of the last line alone', '@@ -1 +1 @@\n-one\n\\ No newline at end of file\n+one\n', ['−one', '\\ No newline at end of file', '+one']],
+    ['spaces on an empty line', '@@ -1 +1 @@\n-\n+   ', ['−', '+···']],
+  ])('draws %s, and names it', async (_what, diff, drawn) => {
+    await mount(edit(diff), hidden)
+    expect(rows()).toEqual(drawn)
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="Allow once"]')?.dataset['variant']).toBe('default')
+  })
+
+  it('leaves the line ends of a file that keeps them unsaid, and its other spaces as they are', async () => {
+    await mount(edit('@@ -1,2 +1,2 @@\n const a = 1\r\n-const b = 2\r\n+const b = 3\r'), hidden)
+    expect(rows()).toEqual(['const a = 1', '−const b = 2', '+const b = 3'])
+  })
+
+  it.each([
+    ['an added file', '@@ -0,0 +0,0 @@', { type: 'add' }],
+    ['an edit under a second heading alone', '--- a/x\n+++ b/x\n@@ -1,0 +1,0 @@', { type: 'delete' }],
+  ])('says so where nothing of it can be drawn (%s)', async (_what, diff, kind) => {
+    await mount(edit(diff, kind))
+    expect(container.textContent).toContain('This change can’t be shown here.')
+    const yes = container.querySelector<HTMLButtonElement>('button[aria-label="Allow once"]')!
+    expect(yes.dataset['variant']).toBe('secondary')
+    expect(yes.querySelector('[data-slot="keycap"]')).toBeNull()
+    expect(yes.disabled).toBe(false)
+  })
+})
+
+it('shows all of the command an input goes to', async () => {
+  const line = 'node scripts/create.mjs --name storefront \\\n  --template cart'
+  await mount(ask({ type: 'command', kind: 'stdin', command: line, input: 'y\n', cwd: TREE, actions: [] } as never))
+  const to = [...container.querySelectorAll('[data-slot="approval-meta"]')].find(node => node.textContent?.startsWith('to'))!
+  expect(to.hasAttribute('data-wrap')).toBe(true)
+  expect(to.lastElementChild!.textContent).toBe(line)
+})
+
+describe('what is missing is said at the top', () => {
+  const file = (name: string, diff = '@@ -1 +1 @@\n-a\n+b') => ({ path: `${TREE}/src/${name}.ts`, kind: { type: 'update' }, diff })
+  const first = () => container.querySelector('[data-part="decision-evidence"] [data-slot="approval-reason"]')?.textContent
+  const yes = () => container.querySelector<HTMLButtonElement>('button[aria-label="Allow once"]')!
+  const quiet = () => {
+    expect(yes().dataset['variant']).toBe('secondary')
+    expect(yes().querySelector('[data-slot="keycap"]')).toBeNull()
+    expect(yes().disabled).toBe(false)
+  }
+
+  it('names the one file of several whose change was not sent', async () => {
+    await mount(ask({ type: 'fileChange', changes: [file('one'), file('two'), file('three', '')] } as never))
+    expect(first()).toBe('The agent did not send the changes for src/three.ts.')
+    quiet()
+  })
+
+  it('counts them where there are more', async () => {
+    await mount(ask({ type: 'permission', summary: 'Edit files', changes: [file('one', ''), file('two'), file('three', '')] } as never))
+    expect(first()).toBe('The agent did not send the changes for 2 of 3 files.')
+    quiet()
+  })
+
+  it('says it beside the file alone where there is only that one', async () => {
+    const text = await mount(ask({ type: 'fileChange', changes: [file('one', '')] } as never))
+    expect(text.split('The agent did not send the changes for').length).toBe(2)
+    quiet()
+  })
+
+  it('says of a command that is too long to show that it was sent', async () => {
+    const text = await mount(ask({ type: 'permission', asks: 'command', summary: 'Run the generated script', cwd: TREE, commandTooLong: true } as never))
+    expect(first()).toBe('The command is too long to show here.')
+    expect(text).not.toContain('did not send')
+    quiet()
+  })
+
+  it('still says of one that did not come that it did not', async () => {
+    await mount(ask({ type: 'permission', asks: 'command', summary: 'Run it', cwd: TREE, unsaid: 'command' } as never))
+    expect(first()).toBe('The agent did not send the command.')
+    quiet()
+  })
+})

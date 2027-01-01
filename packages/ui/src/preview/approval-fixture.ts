@@ -1,4 +1,4 @@
-import { answerKeys, approvalChoiceOrder } from '../lib/approval-order'
+import { answerKeys, approvalAnswerLabel, approvalChoiceOrder, DECLINE_REASON_LABEL } from '../lib/approval-order'
 import {
   boardToolLabel,
   boardToolNote,
@@ -63,12 +63,12 @@ export const boardToolFrame = (
       const option = choice as unknown as GrantOption
       return [{
         id: option.id,
-        label: boardToolLabel(option, options, { session: approval.sessionOptionLabel, once: approval.onceOptionLabel }),
+        label: approvalAnswerLabel(boardToolLabel(option, options, { session: approval.sessionOptionLabel, once: approval.onceOptionLabel }), keys.get(option.id)),
         ...(option.description ? { description: option.description } : {}),
         shortcut: keys.get(option.id),
         placement: boardToolPlacement(option),
         onSelect,
-      }, ...(option.intent === 'deny' ? [{ id: 'deny-with-reason', label: 'Deny with a reason…', description: 'Deny, and tell the agent why', placement: 'safe' as const, onSelect }] : [])]
+      }, ...(option.intent === 'deny' ? [{ id: 'deny-with-reason', label: DECLINE_REASON_LABEL, description: 'Decline and tell the agent why', placement: 'safe' as const, onSelect }] : [])]
     }),
     note: boardToolNote({
       phrase: boardToolPhrase('list_intents'),

@@ -200,6 +200,27 @@ test('a working conversation tells the phone it moved, at once and then at most 
   } finally { await d.done() }
 })
 
+test('a turn whose commits have been worked out tells the phone to read that conversation again', async () => {
+  const d = await door()
+  try {
+    const phone = await d.pair(['read'])
+    d.emit({ method: 'session/turnCommitted', params: { runtime: RT, sessionId: SID, turnId: 't1' } })
+    const moved = await phone.next((m: any) => m.t === 'evt' && m.topic === 'thread')
+    assert.deepEqual(moved.data, { v: 1, id: KEY })
+    phone.close()
+  } finally { await d.done() }
+})
+
+test('a conversation sent whole, because its saved history could not be read, tells the phone it moved', async () => {
+  const d = await door()
+  try {
+    const phone = await d.pair(['read'])
+    d.emit({ method: 'event', params: { runtime: RT, event: { type: 'session/started', session: { ...conversation, id: SID, historyPending: true } } } })
+    assert.deepEqual((await phone.next((m: any) => m.t === 'evt' && m.topic === 'thread')).data, { v: 1, id: KEY })
+    phone.close()
+  } finally { await d.done() }
+})
+
 test('a Lead change rebuilds the workspace, and publishes it only when a row moved', async () => {
   const d = await door()
   try {
@@ -348,7 +369,7 @@ test('a phone that may read gets the snapshot and a conversation, and both scrub
     assert.equal((await phone.request('workspace/read', { refreshUsage: true })).ok, true)
     assert.equal(d.state.freshReads, 1)
     assert.deepEqual(snapshot.result.items.map((item: any) => item.id), [KEY])
-    assert.deepEqual(snapshot.result.capabilities, { startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false, choosePermissions: true, changeModel: true, attach: false, undo: false, decide: true, denyWithReason: true, cancelWithReason: true, queue: true, changes: true, searchContent: true, agentModels: true,
+    assert.deepEqual(snapshot.result.capabilities, { startSession: true, startTeam: false, reply: true, stop: true, delete: false, rename: true, archive: true, pin: true, chooseModel: false, chooseAgent: false, choosePermissions: true, changeModel: true, attach: false, undo: false, decide: true, denyWithReason: true, questionOptions: true, cancelWithReason: true, queue: true, changes: true, searchContent: true, agentModels: true,
       // A desk that keeps no keys and reads no Team's Run says so: only the two that need neither are offered.
       steer: false, queueNow: false, tasks: true, markUnread: true, findings: false, checkRetry: false, leadSteer: false })
     const thread = await phone.request('workspace/thread/read', { id: KEY })
@@ -583,6 +604,35 @@ for (const canDelete of [false, true]) test(`phone wire advertises ready-agent d
   try {
     const phone = await d.pair(['read'])
     assert.equal((await phone.request('workspace/read', {})).result.capabilities.delete, canDelete)
+    phone.close()
+  } finally { await d.done() }
+})
+
+test('a paired phone ignores extra thread-read fields, opts into optional form fields and can decline a form', async () => {
+  const d = await door()
+  try {
+    const phone = await d.pair(['read', 'answer'])
+    d.state.pending = [{
+      id: approvalId('form'), sessionId: SID, requestedAt: 1, type: 'userInput', tool: 'question', canDecline: true,
+      questions: [{ id: 'note', question: 'Any notes?', multiSelect: false, text: true, optional: true, options: [] }],
+    }]
+    const snapshot = await phone.request('workspace/read', {})
+    assert.equal(snapshot.result.capabilities.questionOptions, true)
+    const legacy = await phone.request('workspace/thread/read', { id: KEY, futureReadField: true })
+    assert.equal(legacy.ok, true)
+    const oldCard = legacy.result.questions[0]
+    assert.deepEqual(Object.keys(oldCard).sort(), ['id', 'questions'])
+    assert.equal(Object.hasOwn(oldCard.questions[0], 'optional'), false)
+    const opted = await phone.request('workspace/thread/read', { id: KEY, questionOptions: true })
+    assert.equal(opted.ok, true)
+    const card = opted.result.questions[0]
+    assert.equal(card.id, oldCard.id)
+    assert.equal(card.canDecline, true)
+    assert.equal(card.questions[0].optional, true)
+    const params = { id: card.id, session: KEY, answers: [], decline: true }
+    assert.equal((await phone.request('workspace/question/answer', { ...params, allow: true })).ok, false)
+    assert.equal((await phone.request('workspace/question/answer', params)).ok, true)
+    assert.deepEqual(d.state.responded[0].decision, { type: 'answers', answers: {} })
     phone.close()
   } finally { await d.done() }
 })

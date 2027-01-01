@@ -61,7 +61,7 @@ it('shows one short missing-name state with Back to Customize', async () => {
   expect(store.getSnapshot().workbench.navigation.current).toEqual({ kind: 'library', section: 'skill' })
 })
 it('heads the page with its name, description, Skill chip, one composer verb and More', async () => {
-  await mount(); expect(box.querySelector('h1')?.textContent).toBe('review'); expect(page().textContent).toContain('Review the diff.')
+  await mount(); expect(box.querySelector('[data-topbar="name"] h1')?.textContent).toBe('review'); expect(page().textContent).toContain('Review the diff.')
   expect(page().querySelector('[data-slot="chip"]')?.textContent).toBe('Skill'); expect(button('Use in composer').getAttribute('data-variant')).toBe('outline')
   expect(document.querySelector('[aria-label="More"]')).toBeTruthy()
 })
@@ -167,7 +167,7 @@ it('leaves a skill plan behind when navigation returns to the Library cards', as
 it('never renders the previous skill\'s plan for the skill opened next', async () => {
   await mount([skill(), skill({ name: 'other' })]); await press('Install'); expect(document.querySelector('[role="dialog"]')).toBeTruthy()
   await act(async () => { store.openDestination(route('other')); await new Promise(resolve => requestAnimationFrame(resolve)) })
-  expect(box.querySelector('h1')?.textContent).toBe('other')
+  expect(box.querySelector('[data-topbar="name"] h1')?.textContent).toBe('other')
   expect(dialogAtCommit.get('other')).toBe(false); expect(document.querySelector('[role="dialog"]')).toBeNull()
 })
 

@@ -43,14 +43,20 @@ export type CapabilityScope =
 
 export const GLOBAL_SCOPE: CapabilityScope = { kind: 'global' }
 
-/** A host-admitted shell root, optionally kept in its own checkout instead of the open workspace. */
-export type WorkspaceAdmission = string | { readonly root: string; readonly enterCheckout: boolean }
+/**
+ * Where the host puts a call: a shell root, optionally kept in its own checkout instead of the open workspace. Or
+ * nowhere, and why: what needs a folder answers with that sentence, and everything else runs. It is never the folder
+ * that happens to be open.
+ */
+export type WorkspaceAdmission = string | { readonly root: string; readonly enterCheckout: boolean } | { readonly noPlace: string }
 
 /** Context a scope is tested against when deciding what is currently in force. */
 export interface ScopeQuery {
   readonly workspaceRoot?: string
   /** Host admission only; replaced along with workspaceRoot before plugins receive a call. */
   readonly enterCheckout?: boolean
+  /** Host admission only, like `enterCheckout`: why this call has no folder. */
+  readonly noPlace?: string
   readonly runtime?: RuntimeId
   readonly sessionId?: SessionId
   readonly turnId?: TurnId

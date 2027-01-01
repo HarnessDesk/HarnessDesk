@@ -82,10 +82,10 @@ const card = (approvals: readonly Approval[], props: Parameters<typeof Approvals
 }
 const show = (approvals: readonly Approval[], props: Parameters<typeof Approvals>[0] = {}, extra: ReactNode = null) => act(() => root.render(card(approvals, props, extra)))
 
-it.each(['overlay', 'docked'] as const)('takes no press of the pointer as a request comes up, and takes the next one (%s)', placement => {
+it.each(['conversation', 'docked'] as const)('takes no press of the pointer as a request comes up, and takes the next one (%s)', placement => {
   show([command('a')], { placement })
   press('Run it')
-  press("Don't run it")
+  press('Decline')
   expect(respond).not.toHaveBeenCalled()
   // Nothing looks refused, and nothing is half done.
   expect(button('Run it').disabled).toBe(false)
@@ -156,13 +156,13 @@ it('takes a press with no place on the screen at once, and a number key once the
 
 it('holds the choices of a question the same way', () => {
   show([question])
-  press('Live')
-  expect(button('Live').hasAttribute('data-selected')).toBe(false)
+  press('2. Live')
+  expect(button('2. Live').hasAttribute('data-selected')).toBe(false)
   press('Cancel')
   expect(respond).not.toHaveBeenCalled()
   stood()
-  press('Live')
-  expect(button('Live').hasAttribute('data-selected')).toBe(true)
+  press('2. Live')
+  expect(button('2. Live').hasAttribute('data-selected')).toBe(true)
 })
 
 it('leaves what is not an answer free at once', () => {
@@ -172,13 +172,13 @@ it('leaves what is not an answer free at once', () => {
   expect(open).toHaveBeenCalledOnce()
 })
 
-it('starts over when a double press on Deny with a reason… would land on the answer that slid into its place', () => {
+it('starts over when a double press on Decline with a reason… would land on the answer that slid into its place', () => {
   show([command('a', WITH_ALWAYS)])
   stood()
-  press('Deny with a reason…')
+  press('Decline with a reason…')
   wait(150)
   press('Always allow', 2)
-  press('Allow', 2)
+  press('Allow once', 2)
   expect(respond).not.toHaveBeenCalled()
   stood()
   press('Always allow')
@@ -202,10 +202,10 @@ it.each([false, true])('keeps a quick second pick, though the first one turned S
   show([asked], {}, <Attached />)
   stood()
   expect(button('Send').disabled).toBe(true)
-  press('Staging')
+  press('1. Staging')
   wait(150)
-  press('Live')
-  expect(button('Live').hasAttribute('data-selected')).toBe(true)
+  press('2. Live')
+  expect(button('2. Live').hasAttribute('data-selected')).toBe(true)
   // Send has only just come on, so it has a moment of its own to stand.
   wait(150)
   press('Send')
@@ -382,7 +382,7 @@ it.each(['answer', 'card'] as const)('keeps a sentence guarded through a press o
   composer.focus()
   key('p', composer)
   show([command('a')])
-  const surface = document.querySelector('[role="dialog"]')!
+  const surface = document.querySelector('[data-slot="approval-card"]')!
   // It is still the composer's keyboard: the sentence has not paused.
   expect(document.activeElement).toBe(composer)
   press(where === 'answer' ? button('Run it') : surface)
@@ -406,4 +406,120 @@ it('stays answerable beside a conversation that is still streaming', () => {
   expect(document.querySelector('p')!.textContent!.length).toBeGreaterThan(100)
   press('Run it')
   expect(respond).toHaveBeenCalledOnce()
+})
+
+it.each(['Send message', 'Edit waiting message', 'End of chat'])('keeps a press on %s from answering a request that takes its place', label => {
+  layout.place = node => ({ x: ['Run it', label].includes(node.getAttribute('aria-label') ?? node.textContent ?? '') ? 200 : 100, y: 0 })
+  const elsewhere = <button>{label}</button>
+  show([], {}, elsewhere)
+  fire(button(label), 'pointerdown')
+  show([command('a')], {}, elsewhere)
+  stood() // A long press can outlast the settling delay.
+  fire(button('Run it'), 'click')
+  expect(respond).not.toHaveBeenCalled()
+})
+
+it('keeps the press on an answer from sending a message when the request goes away', () => {
+  layout.place = node => ({ x: (node.getAttribute('aria-label') ?? node.textContent) === 'Decline' ? 100 : 200, y: 0 })
+  const send = vi.fn()
+  const composer = <div data-slot="conversation-dock"><button onClick={send}>Send message</button></div>
+  show([command('a')], {}, composer)
+  stood()
+  fire(button('Run it'), 'pointerdown')
+  show([], {}, composer)
+  fire(button('Send message'), 'click')
+  expect(send).not.toHaveBeenCalled()
+  press('Send message')
+  expect(send).toHaveBeenCalledOnce()
+})
+
+/*
+ * Where the project ends is asked of the host as the request comes, so the card can say "Outside the project" a moment
+ * after it stands there. A press is for what it said as the finger went down.
+ */
+const outside = async (): Promise<() => Promise<void>> => {
+  let tell: (checkouts: readonly string[]) => void = () => {}
+  const checkoutsOf = () => new Promise<readonly string[]>(resolve => { tell = resolve })
+  const edit = { id: 'edit', sessionId: SESSION, requestedAt: 0, type: 'fileChange', changes: [{ path: '/work/shared/cart.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-a\n+b' }],
+    options: [{ id: 'yes', label: 'Run it', intent: 'approve' }, { id: 'no', label: 'Deny', intent: 'deny' }] } as unknown as Approval
+  const base = emptySnapshot()
+  const snapshot = { ...base, status: 'open', activeRuntime: RUNTIME, runtimes: [info], approvals: [{ key: KEY, approval: edit }],
+    sessions: new Map([[KEY, { id: SESSION, runtime: RUNTIME, cwd: '/work/storefront', turns: [], status: { type: 'active' } }]]),
+    layout: { ...base.layout, focused: 'pane-1' as never },
+    workbench: { ...base.workbench, main: { ...base.workbench.main, focused: 'pane-1' as never }, focus: null } } as unknown as AppSnapshot
+  const store = { subscribe: () => () => {}, getSnapshot: () => snapshot, respondToApproval: respond, checkoutsOf } as unknown as AppStore
+  await act(async () => root.render(<StoreProvider store={store}>
+    <PaneProvider scope={{ paneId: 'pane-1' as never, view: { kind: 'conversation', session: KEY }, sessionKey: KEY }}><Approvals /></PaneProvider>
+  </StoreProvider>))
+  return () => act(async () => { tell(['/work/storefront']) })
+}
+
+it('takes no press that began before the card said what it says now, and begins the short wait again', async () => {
+  const lookUp = await outside()
+  stood()
+  expect(document.body.textContent).not.toContain('Outside the project')
+  fire(button('Run it'), 'pointerdown')
+  await lookUp()
+  expect(document.body.textContent).toContain('Outside the project')
+  fire(button('Run it'), 'click')
+  expect(respond).not.toHaveBeenCalled()
+  // Held for as long as anybody likes, it is still the press from before.
+  fire(button('Run it'), 'pointerdown')
+  wait(2_000)
+  fire(button('Run it'), 'click')
+  expect(respond).not.toHaveBeenCalled()
+  press('Run it')
+  expect(respond).toHaveBeenCalledOnce()
+})
+
+it('takes no key that went down before the card said what it says now', async () => {
+  const lookUp = await outside()
+  stood()
+  const yes = button('Run it')
+  act(() => yes.focus())
+  const down = (key: string) => act(() => { yes.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) })
+  // The space bar presses as it is let go.
+  down(' ')
+  await lookUp()
+  act(() => { yes.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', bubbles: true })) })
+  fire(yes, 'click', 0)
+  expect(respond).not.toHaveBeenCalled()
+  wait(1_000)
+  down(' ')
+  fire(yes, 'click', 0)
+  expect(respond).toHaveBeenCalledOnce()
+})
+
+it('takes no digit that went down before the card said what it says now', async () => {
+  const lookUp = await outside()
+  // With a message box in the window a digit waits to see whether a word follows it.
+  document.body.appendChild(document.createElement('textarea')).dataset['slot'] = 'composer-text'
+  const digit = () => act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true, cancelable: true })) })
+  act(() => document.querySelector<HTMLElement>('[data-slot="approval-card"]')!.focus())
+  wait(1_500)
+  digit()
+  wait(100)
+  await lookUp()
+  wait(1_500)
+  expect(respond).not.toHaveBeenCalled()
+  digit()
+  wait(600)
+  expect(respond).toHaveBeenCalledOnce()
+})
+
+it.each(['conversation', 'docked'] as const)('takes a held space bar only for the request it went down on (%s)', placement => {
+  show([command('a'), command('b')], { placement })
+  stood()
+  const down = () => act(() => { button('Run it').dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })) })
+  act(() => button('Run it').focus())
+  down()
+  // The first is withdrawn while the key is held, and the second stands in its place, on the same button.
+  show([command('b')], { placement })
+  stood()
+  fire(button('Run it'), 'click', 0)
+  expect(respond).not.toHaveBeenCalled()
+  // A press a screen reader makes has no key, and one that goes down now is for this request.
+  down()
+  fire(button('Run it'), 'click', 0)
+  expect(respond).toHaveBeenCalledExactlyOnceWith(KEY, 'b', expect.anything())
 })

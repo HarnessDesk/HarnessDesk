@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile } from 'node:fs/promises'
-import { createServer } from 'node:net'
+import { connect, createServer, type Socket } from 'node:net'
+import { networkInterfaces } from 'node:os'
 import { join } from 'node:path'
 
-import { lanePreferences, type Lane, type LanePreferences } from '@harnessdesk/protocol'
+import { lanePreferences, type Lane, type LanePreferences, type LaneUse } from '@harnessdesk/protocol'
 import { withCanonicalPaths } from '../path-identity.js'
 import { Serial } from './assignments.js'
 import { atomicJson } from './store.js'
@@ -13,6 +14,14 @@ export type { Lane, LanePreferences }
 
 const NO_BLOCK = 'No lane port block is free. Release a retained lane or change Workspaces › Lanes; no Seat was opened.'
 const DEADLINE = 'The lane port scan took five seconds. Release a retained lane or change Workspaces › Lanes; no Seat was opened.'
+const STILL_USED: Record<LaneUse, string> = {
+  seat: 'Release this lane’s active Seat before releasing its ports.',
+  busy: 'Wait for this conversation to finish its turn before releasing its ports.',
+  running: 'Something still runs in this lane’s folder. Stop it before releasing the ports.',
+  chat: 'A chat in this lane’s folder was given its ports. Archive it before releasing them.',
+  listening: 'A port in this lane is still in use. Stop its server before releasing the ports.',
+  unanswered: 'A port in this lane could not be checked in time, so the ports were kept. Try again.',
+}
 
 export function firstBlock(prefs: LanePreferences, leases: readonly Lane[]): Lane['ports'] | null {
   lanePreferences(prefs)
@@ -36,16 +45,25 @@ export function laneEnvironment(lane: Lane): Readonly<Record<string, string>> {
 export interface LanePort {
   list(): readonly Lane[]
   save(lane: Lane): Promise<void>
-  available(ports: Lane['ports'], deadline: number): Promise<boolean>
+  /** Whether nothing listens on the block; it throws where that could not be found out. `taking` chooses a block for a new lane (`availablePorts`). */
+  available(ports: Lane['ports'], deadline: number, taking?: boolean): Promise<boolean>
   /** `base`, when given, is the commit the lane's branch is cut from: a card handed one predecessor's finished work (#1053). */
   create(id: string, goal: string, base?: string): Promise<{ cwd: string; branch: string }>
   locate?(lane: Lane): Promise<{ cwd: string; branch: string } | null>
   active(lane: Lane): boolean
   busy(lane: Lane): boolean
+  /** Something else runs in the lane's folder: a terminal at work, a background task, a message set for later. */
+  runs?(lane: Lane): Promise<boolean>
+  /** A chat in the lane's folder that was given its ports, however idle: it can use them at its next turn. */
+  chat?(lane: Lane): boolean
+  /** Its Team is wrapped, so nothing is left to keep its ports for. */
+  over?(lane: Lane): Promise<boolean>
 }
 
 export class LaneAllocator {
   readonly #serial = new Serial()
+  /** The look at every lane that is under way, which a second asker joins: two side by side would ask every port twice. */
+  #freeing: Promise<ReadonlyMap<string, LaneUse>> | null = null
   constructor(private readonly port: LanePort, private readonly now: () => number = Date.now) {}
   list(): readonly Lane[] { return this.port.list().map((lane) => structuredClone(lane)) }
   listLanes(): readonly Lane[] { return this.list() }
@@ -67,7 +85,7 @@ export class LaneAllocator {
         const reservation: Lane = { id, goal, seat: null, cwd: '', branch: '', ports,
           browserProfile: prefs.browserProfile ? `lane-${randomUUID()}` : null, state: 'reserved', createdAt: this.now(),
           ...(cut.reading ? { reading: true as const } : {}) }
-        const available = await this.port.available(ports, deadline)
+        const available = await this.port.available(ports, deadline, true)
         if (this.now() >= deadline) throw new Error(DEADLINE)
         if (!available) { rejected.push(reservation); continue }
         await this.port.save(reservation)
@@ -110,13 +128,61 @@ export class LaneAllocator {
 
   release(id: string): Promise<Lane> { return this.#serial.run(async () => {
     const lane = this.#read(id); if (lane.state === 'released') return structuredClone(lane)
-    withCanonicalPaths(() => {
-      if (this.port.active(lane)) throw new Error('Release this lane’s active Seat before releasing its ports.')
-      if (this.port.busy(lane)) throw new Error('Wait for this conversation to finish its turn before releasing its ports.')
-    })
-    if (!await this.port.available(lane.ports, this.now() + 5000)) throw new Error('A port in this lane is still in use. Stop its server before releasing the ports.')
-    const released: Lane = { ...lane, state: 'released' }; await this.port.save(released); return structuredClone(released)
+    const use = await this.#use(lane)
+    if (use) throw new Error(STILL_USED[use])
+    const released: Lane = { ...lane, state: 'released', ...(await this.port.over?.(lane) ? { freed: true as const } : {}) }
+    await this.port.save(released); return structuredClone(released)
   }) }
+
+  /**
+   * A new lane, once what nothing uses has given its block back — waited for
+   * only so long: where an address swallows calls each old lane takes its
+   * wait, and a Seat must not stand behind all of them. The look goes on behind
+   * it, and only a range with no block left waits for the rest.
+   */
+  async allocateAfterReap(goal: string, id: string, prefs: LanePreferences,
+    cut: { readonly base?: string; readonly reading?: true } = {}, wait = FREEING_WAIT_MS): Promise<Lane> {
+    const freeing = this.reap()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([freeing, new Promise<void>((resolve) => { timer = setTimeout(resolve, wait) })])
+    clearTimeout(timer)
+    try {
+      return await this.allocate(goal, id, prefs, cut)
+    } catch (error) {
+      if (!(error instanceof Error) || error.message !== NO_BLOCK) throw error
+      await freeing
+      // A look joined part-way may have passed a lane before its Team was wrapped: one from here, before saying there is none.
+      await this.#look()
+      return this.allocate(goal, id, prefs, cut)
+    }
+  }
+
+  /**
+   * Frees what a wrapped Team still holds, where nothing uses it, and answers
+   * what uses the rest. One that cannot be judged is kept.
+   */
+  reap(goal?: string): Promise<ReadonlyMap<string, LaneUse>> {
+    if (goal !== undefined) return this.#look(goal)
+    return this.#freeing ??= this.#look().finally(() => { this.#freeing = null })
+  }
+
+  async #look(goal?: string): Promise<ReadonlyMap<string, LaneUse>> {
+    const used = new Map<string, LaneUse>()
+    for (const listed of this.list()) {
+      if (listed.state === 'released' || listed.state === 'reserved' || goal !== undefined && listed.goal !== goal) continue
+      // One turn of the queue each, so an allocation waits for one look at most.
+      await this.#serial.run(async () => {
+        const lane = this.#read(listed.id)
+        if (lane.state === 'released' || !await this.port.over?.(lane)) return
+        const use = await this.#use(lane)
+        if (!use) { await this.port.save({ ...lane, state: 'released', freed: true }); return }
+        used.set(lane.id, use)
+        // Listed as retained, so a person sees it. A Seat still open there keeps it as it is.
+        if (use !== 'seat' && lane.state === 'active') await this.port.save({ ...lane, state: 'retained' })
+      }).catch(() => { /* It stays, and is looked at again. */ })
+    }
+    return used
+  }
 
   recover(seats: readonly { id: string; board: string | null; closed: unknown; restored?: unknown; checkout: { cwd: string } }[]): Promise<void> {
     return this.#serial.run(async () => {
@@ -131,6 +197,14 @@ export class LaneAllocator {
       }
     })
   }
+  /** What keeps these ports from going. A process that only listens is found by the port it holds. */
+  async #use(lane: Lane): Promise<LaneUse | null> {
+    const held = withCanonicalPaths(() => this.port.active(lane) ? 'seat' : this.port.busy(lane) ? 'busy' : null)
+    if (held) return held
+    if (await this.port.runs?.(lane)) return 'running'
+    if (withCanonicalPaths(() => this.port.chat?.(lane))) return 'chat'
+    return this.port.available(lane.ports, this.now() + 5000).then((free) => free ? null : 'listening', () => 'unanswered')
+  }
   #read(id: string): Lane { const lane = this.port.list().find((one) => one.id === id); if (!lane) throw new Error('This lane was not found. Read the Goal again.'); return lane }
 }
 
@@ -141,7 +215,7 @@ export function laneOf(value: unknown): Lane {
   if (typeof lane.id !== 'string' || !/^[A-Za-z0-9-]{1,100}$/.test(lane.id) || typeof lane.goal !== 'string' || !lane.goal || lane.goal.length > 4096 ||
       !(lane.seat === null || typeof lane.seat === 'string' && lane.seat.length > 0 && lane.seat.length <= 200) || typeof lane.cwd !== 'string' || typeof lane.branch !== 'string' ||
       !['reserved', 'active', 'retained', 'released'].includes(lane.state) || !Number.isSafeInteger(lane.createdAt) || lane.createdAt < 0 ||
-      !(lane.reading === undefined || lane.reading === true) ||
+      !(lane.reading === undefined || lane.reading === true) || !(lane.freed === undefined || lane.freed === true) ||
       !(lane.browserProfile === null || typeof lane.browserProfile === 'string' && /^lane-[a-f0-9-]{36}$/.test(lane.browserProfile)) || !lane.ports) return bad()
   try { lanePreferences({ start: lane.ports.start, width: lane.ports.end - lane.ports.start + 1, browserProfile: true }) } catch { return bad() }
   if (lane.state === 'active' && (!lane.cwd || !lane.branch)) return bad()
@@ -176,19 +250,82 @@ export class LaneStore {
   }) }
 }
 
-export async function availablePorts(ports: Lane['ports'], deadline: number): Promise<boolean> {
+const CALLS_AT_ONCE = 32
+const LOOPBACK: readonly string[] = ['127.0.0.1', '::1']
+const UNANSWERED = 'A port did not answer in time, so whether it is free is not known.'
+/** How long a new lane waits for unused ports to come back before it takes a block beside them. */
+const FREEING_WAIT_MS = 1000
+type Dial = (options: { host: string; port: number }) => Socket
+type Heard = 'taken' | 'nobody' | 'silent'
+/* Windows tries a closed port again for about two seconds before it says it is refused, while a server answers at
+   once: there, silence after the wait is how an empty port sounds. */
+const SILENCE: Heard = process.platform === 'win32' ? 'nobody' : 'silent'
+
+/**
+ * Whether nothing listens on any port of the block. Taking a port on loopback
+ * does not tell: macOS lets a second socket take 127.0.0.1 beside a server
+ * bound to every address, which is how most dev servers bind. So each address
+ * of this machine is also called, and one that answers holds the port. Calling,
+ * unlike binding them, has the desk listen nowhere but on loopback.
+ *
+ * A call nobody answers in time says nothing either way, and this throws rather
+ * than answer — at the first such address, since the ports are then kept
+ * whatever the rest say and each further one is another wait. `taking`, a block
+ * for a new lane, asks every one: a network address that says nothing is passed
+ * over there, since a VPN that swallows the call would otherwise stop every
+ * isolated Seat, and a block loopback says nothing about is not taken.
+ */
+export async function availablePorts(ports: Lane['ports'], deadline: number, taking = false, dial: Dial = connect): Promise<boolean> {
+  const own = Object.values(networkInterfaces()).flatMap((one) => one ?? [])
+    // A link-local address is only an address together with its interface.
+    .filter((one) => !one.internal && !one.address.startsWith('fe80:')).map((one) => one.address)
+  const calls = Array.from({ length: ports.end - ports.start + 1 }, (_, at) => ports.start + at)
+    .flatMap((port) => [...LOOPBACK, ...own].map((host) => ({ host, port })))
+  let unanswered = false
+  // Some at once: an address that says nothing takes its whole wait, and there are only five seconds for all.
+  for (let at = 0; at < calls.length; at += CALLS_AT_ONCE) {
+    if (Date.now() >= deadline) throw new Error(DEADLINE)
+    const heard = await Promise.all(calls.slice(at, at + CALLS_AT_ONCE)
+      .map(async ({ host, port }) => ({ host, said: await ask(host, port, deadline, dial) })))
+    if (heard.some(({ said }) => said === 'taken')) return false
+    // Giving ports back, one silent address already keeps them.
+    if (!taking && heard.some(({ said }) => said === 'silent')) throw new Error(UNANSWERED)
+    if (heard.some(({ host, said }) => said === 'silent' && LOOPBACK.includes(host))) unanswered = true
+  }
+  if (unanswered) return false
   const held: ReturnType<typeof createServer>[] = []
   try {
-    for (let port = ports.start; port <= ports.end; port++) for (const host of ['127.0.0.1', '::1']) {
-      if (Date.now() >= deadline) throw new Error(DEADLINE)
-      const server = createServer(); held.push(server)
-      const free = await new Promise<boolean>((resolve, reject) => {
-        const timer = setTimeout(() => { server.close(); reject(new Error(DEADLINE)) }, Math.max(1, deadline - Date.now()))
-        server.once('error', (error: NodeJS.ErrnoException) => { clearTimeout(timer); if (error.code === 'EADDRINUSE') resolve(false); else if (host === '::1' && ['EAFNOSUPPORT', 'EADDRNOTAVAIL'].includes(error.code ?? '')) resolve(true); else reject(error) })
-        server.listen({ host, port, exclusive: true, ipv6Only: host === '::1' }, () => { clearTimeout(timer); resolve(true) })
-      })
-      if (!free) return false
+    for (let port = ports.start; port <= ports.end; port++) {
+      for (const host of LOOPBACK) {
+        if (Date.now() >= deadline) throw new Error(DEADLINE)
+        const server = createServer(); held.push(server)
+        const free = await new Promise<boolean>((resolve, reject) => {
+          const timer = setTimeout(() => { server.close(); reject(new Error(DEADLINE)) }, Math.max(1, deadline - Date.now()))
+          server.once('error', (error: NodeJS.ErrnoException) => { clearTimeout(timer); if (error.code === 'EADDRINUSE') resolve(false); else if (host === '::1' && ['EAFNOSUPPORT', 'EADDRNOTAVAIL'].includes(error.code ?? '')) resolve(true); else reject(error) })
+          server.listen({ host, port, exclusive: true, ipv6Only: host === '::1' }, () => { clearTimeout(timer); resolve(true) })
+        })
+        if (!free) return false
+      }
     }
     return true
   } finally { await Promise.all(held.map((server) => new Promise<void>((resolve) => server.close(() => resolve())))) }
+}
+
+/** What an address says to a call on this port. */
+function ask(host: string, port: number, deadline: number, dial: Dial, again = 2): Promise<Heard> {
+  return new Promise<Heard>((resolve) => {
+    const socket = dial({ host, port })
+    const done = (heard: Heard): void => { clearTimeout(timer); socket.destroy(); resolve(heard) }
+    // A busy desk can find the wait over before it has read an answer that is already there. One more turn of the
+    // loop reads it first, and only then was there none.
+    const timer = setTimeout(() => setImmediate(() => done(SILENCE)), Math.min(250, Math.max(1, deadline - Date.now())))
+    // Refused, or no such address here: nobody. Anything else, the question was not answered. macOS hands out ports
+    // in order, so a call can be given the very port it calls and be refused as `EINVAL`: it is made again.
+    socket.once('error', (error: NodeJS.ErrnoException) => {
+      if (error.code === 'EINVAL' && again > 0) { clearTimeout(timer); socket.destroy(); resolve(ask(host, port, deadline, dial, again - 1)); return }
+      done(['ECONNREFUSED', 'EADDRNOTAVAIL', 'EAFNOSUPPORT', 'ENETUNREACH', 'EHOSTUNREACH'].includes(error.code ?? '') ? 'nobody' : 'silent')
+    })
+    // A port in the range the system hands out can be answered by the caller's own socket.
+    socket.once('connect', () => done(socket.localPort === port && socket.localAddress === socket.remoteAddress ? 'nobody' : 'taken'))
+  })
 }

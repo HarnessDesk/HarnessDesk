@@ -12,9 +12,16 @@ import { expect, test, type Page } from '@playwright/test'
 const list = (page: Page) => page.locator('[data-catalog-case="sortable-list"]')
 const order = (page: Page) => list(page).locator('[data-slot="sortable-row"] [data-role="navigation"]').allTextContents()
 const said = (page: Page) => page.locator('[data-slot="sortable-announcer"]').first()
+/** The queue is one line until its messages are asked for. */
+const openQueue = async (page: Page, by: 'pointer' | 'keys' = 'pointer') => {
+  await page.goto('/design.html?view=queue')
+  const show = list(page).getByRole('button', { name: 'Show messages', exact: true })
+  await (by === 'keys' ? show.press('Enter') : show.click())
+  await expect(list(page).locator('[data-slot="sortable-row"]')).toHaveCount(3)
+}
 
 test('a drag from the handle moves the row to where it is dropped', async ({ page }) => {
-  await page.goto('/design.html?view=queue')
+  await openQueue(page)
   await expect(list(page)).toBeVisible()
   expect(await order(page)).toEqual(['Run the focused tests again', 'Then write the release note', 'Open a pull request'])
 
@@ -49,7 +56,7 @@ test('a drag from the handle moves the row to where it is dropped', async ({ pag
 })
 
 test('a drag that starts on the text does not move anything', async ({ page }) => {
-  await page.goto('/design.html?view=queue')
+  await openQueue(page)
   const rows = list(page).locator('[data-slot="sortable-row"]')
   const text = await rows.nth(0).locator('[data-role="navigation"]').boundingBox()
   const to = await rows.nth(2).boundingBox()
@@ -62,9 +69,11 @@ test('a drag that starts on the text does not move anything', async ({ page }) =
 })
 
 test('⌥↓ moves the focused row one place, keeps focus on it, and says so', async ({ page }) => {
-  await page.goto('/design.html?view=queue')
+  // A handle shows for the keyboard only to who came with it.
+  await openQueue(page, 'keys')
   const handle = page.getByRole('button', { name: 'Move “Run the focused tests again”' })
-  await handle.focus()
+  await page.keyboard.press('Tab')
+  await expect(handle).toBeFocused()
   await expect(handle).toHaveCSS('opacity', '1')
   await page.keyboard.press('Alt+ArrowDown')
   expect(await order(page)).toEqual(['Then write the release note', 'Run the focused tests again', 'Open a pull request'])
@@ -93,7 +102,7 @@ const dragOver = async (page: Page, from: number, over: number, half: 'upper' | 
 }
 
 test('the line shows where a row will land, dragging down and dragging up', async ({ page }) => {
-  await page.goto('/design.html?view=queue')
+  await openQueue(page)
   // Down: the first row over the second's lower half lands between the second
   // and the third, so the line is above the third — not above the second.
   expect(await dragOver(page, 0, 1, 'lower')).toEqual([null, null, 'before'])
@@ -112,7 +121,7 @@ test('the line shows where a row will land, dragging down and dragging up', asyn
 })
 
 test('Space picks a row up, the arrows carry it, and focus and the words follow it', async ({ page }) => {
-  await page.goto('/design.html?view=queue')
+  await openQueue(page)
   const handle = page.getByRole('button', { name: 'Move “Run the focused tests again”' })
   await handle.focus()
   await page.keyboard.press('Space')
@@ -132,7 +141,7 @@ test('Space picks a row up, the arrows carry it, and focus and the words follow 
  * beside it before it has to guess where it is.
  */
 test('a row’s actions come up with the pointer and with the keyboard’s focus', async ({ page }) => {
-  await page.goto('/design.html?view=queue')
+  await openQueue(page)
   await expect(list(page)).toBeVisible()
   const rows = list(page).locator('[data-slot="sortable-row"]')
   const actions = rows.nth(1).locator('[data-slot="sortable-actions"]')
@@ -150,7 +159,7 @@ test('a row’s actions come up with the pointer and with the keyboard’s focus
 })
 
 test('the queue example starts with sortable text and opens an edit when asked', async ({ page }) => {
-  await page.goto('/design.html?view=queue')
+  await openQueue(page)
   const rows = list(page).locator('[data-slot="sortable-row"]')
   await expect(rows.nth(0).locator('[data-role="navigation"]')).toHaveText('Run the focused tests again')
   await expect(rows.nth(0).getByRole('textbox', { name: 'Edit queued message' })).toHaveCount(0)

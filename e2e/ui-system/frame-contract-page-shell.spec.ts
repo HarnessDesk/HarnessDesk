@@ -46,7 +46,7 @@ for (const theme of WALL_THEMES) {
       await bar.getByRole('button',{name:'More',exact:true}).click()
       const menu = page.getByRole('menu')
       expect(await menu.getByRole('menuitem').allTextContents()).toEqual(['Settings', 'Runtimes', 'Alpha'])
-      const start = page.locator('[data-slot="page-options"]').getByRole('button', { name: 'Start a conversation with this account', exact: true })
+      const start = page.locator('[data-slot="page-options"]:visible').getByRole('button', { name: 'Start a conversation with this account', exact: true })
       await expect(start).toBeVisible()
       expect(await start.evaluate(node => node.closest('[data-slot="top-bar"]'))).toBeNull()
       await menu.getByRole('menuitem',{name:'Settings',exact:true}).click()

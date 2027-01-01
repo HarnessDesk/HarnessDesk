@@ -6,12 +6,12 @@ import { test, type TestContext } from 'node:test'
 import { PushPlaintext, SendPushRequest } from '@harnessdesk/contract'
 import { b64u, fromB64u, generatePushKey, openPushJson, randomBytes } from '@harnessdesk/crypto'
 import type { Device } from '@harnessdesk/phone-link'
-import { PHONE_ALERTS_SAID, phoneAlertsOf, runtimeId, sessionId, turnId, type AgentEvent, type Approval, type FlowExecution, type GoalActivity, type HarnessDeskAccountStatus, type LeadInbox, type LeadInboxItem, type WireNotification } from '@harnessdesk/protocol'
+import { PHONE_ALERTS_SAID, phoneAlertsOf, itemId, runtimeId, sessionId, turnId, type AgentEvent, type Approval, type FlowExecution, type GoalActivity, type HarnessDeskAccountStatus, type LeadInbox, type LeadInboxItem, type WireNotification } from '@harnessdesk/protocol'
 import type { PhonePushStatus, SealedPhonePush } from '../src/harnessdesk-account.js'
 import { Logger } from '../src/log.js'
 import { phoneApprovalId } from '../src/phone-thread.js'
 import { startPhoneLink, type PhoneLinkControl, type PhoneRelayAccount } from '../src/phone-link.js'
-import { phoneReach, PhonePushSender, PUSH_BODY_CHARS, PUSH_TITLE_CHARS, pushBody, pushCollapse } from '../src/phone-push.js'
+import { phoneReach, PhonePushSender, PUSH_BODY_CHARS, PUSH_LOOK_MS, PUSH_TITLE_CHARS, pushBody, pushCollapse } from '../src/phone-push.js'
 import { PhoneDone, type PhoneDoneSession } from '../src/phone-done.js'
 import { sourceDigest } from '../src/flow-execution.js'
 import { agent, goalRig } from './fixtures/flow-goal-rig.js'
@@ -51,12 +51,13 @@ class FakeAccount {
   }
 }
 
-const rig = (devices: Device[], linked: Device[], options: { reachable?: boolean; approvalRisk?: (runtime: string, session: string, approval: Approval) => 'low' | 'high' } = {}) => {
+const rig = (devices: Device[], linked: Device[], options: { reachable?: boolean; leadNeeds?: () => Promise<readonly string[]>; approvalRisk?: (runtime: string, session: string, approval: Approval) => 'low' | 'high' } = {}) => {
   const account = new FakeAccount(signedIn(linked, options.reachable ?? true))
   let inbox = inboxOf()
   const logs: string[] = []
   const sender = new PhonePushSender({
     account, devices: () => devices, inbox: async () => inbox, leadName: async () => 'Dex', log: message => { logs.push(message) }, delayMs: 1,
+    ...(options.leadNeeds ? { leadNeeds: options.leadNeeds } : {}),
     ...(options.approvalRisk ? { approvalRisk: options.approvalRisk } : {}),
   })
   const round = async (next: LeadInbox) => {
@@ -100,6 +101,7 @@ const doneRig = async (t: TestContext) => {
   const helpers = new Map<string, string[]>()
   const sessions = new Map<string, PhoneDoneSession>()
   let activity: GoalActivity = 'ready-to-wrap'
+  let reviewed: { approved: number; by: string[]; since: number; sentBack?: number } | undefined
   let inbox = inboxOf()
   const build = () => new PhonePushSender({
     account, devices: () => [linked], inbox: async () => inbox, leadName: async () => null, delayMs: 1,
@@ -107,7 +109,7 @@ const doneRig = async (t: TestContext) => {
     done: new PhoneDone({
       enabled: () => enabled,
       runs: () => flow.executions.phoneDoneRuns(), take: (id, at) => flow.executions.takePhoneDone(id, at),
-      goal: async id => ({ title: flow.sentences.get(id)!, activity, uncheckedDone: 0, cards: flow.board(id).intents }),
+      goal: async id => ({ title: flow.sentences.get(id)!, activity, uncheckedDone: 0, ...(reviewed ? { reviewed } : {}), cards: flow.board(id).intents }),
       seat: id => flow.seats.get(id)?.session,
       helpers: ({ runtime, sessionId }) => (helpers.get(sessionId) ?? []).map(id => ({ runtime, sessionId: id })),
       session: ({ sessionId }) => sessions.get(sessionId),
@@ -138,6 +140,7 @@ const doneRig = async (t: TestContext) => {
   await round()
   return { flow, linked, account, sessions, helpers, round, start, finish, read,
     enable: (next: boolean) => { enabled = next }, activity: (next: GoalActivity) => { activity = next },
+    reviewed: (next: typeof reviewed) => { reviewed = next },
     advance: async (ms: number) => { t.mock.timers.tick(ms); await sender.settled() },
     restart: async () => { sender.dispose(); await flow.restart(); sender = build(); await round() },
   }
@@ -147,6 +150,20 @@ const quiet = (patch: Partial<PhoneDoneSession> = {}): PhoneDoneSession => ({
   working: false, helpersWorking: false, waiting: false, tasks: [], ...patch,
 })
 const runningTask = { id: 'task', kind: 'command', state: 'running', label: 'private command', command: 'private command', cwd: '/private/work', stoppable: true } as const
+
+for (const [what, reviewed] of [
+  ['work sent back', { approved: 0, by: [], since: 0, sentBack: 1 }],
+  ['work changed since its review', { approved: 0, by: [], since: 1 }],
+] as const) test(`a finished run with ${what} is not called ready to wrap`, async t => {
+  const rig = await doneRig(t)
+  rig.reviewed({ ...reviewed, by: [] })
+  const run = await rig.start()
+  await rig.round()
+  const before = rig.account.sent.length
+  await rig.finish(run)
+  await rig.round()
+  assert.deepEqual((await rig.read()).slice(before).map(one => (one as { body: string }).body), ['The run finished with work left.'])
+})
 
 test('a Team completion waits for a nested helper and its reported background task', async t => {
   const rig = await doneRig(t)
@@ -619,6 +636,26 @@ test('the Lead waiting on several things says how many', async () => {
   assert.deepEqual(await open(linked, account.sent[0]!.push), { v: 1, title: 'Dex', body: 'Waiting for you on 3 things', kind: 'needs-you', deep: 'lead' })
 })
 
+test('a new Lead need pushes under the same Inbox row and a flapping need stays quiet', async () => {
+  const linked = device('Linked phone')
+  let needs: string[] = []
+  const { account, round, sender } = rig([linked], [linked], { leadNeeds: async () => needs })
+  const waits = inboxOf(waiting('lead', 'lead', 'Waiting for you'))
+  try {
+    await round(inboxOf())
+    needs = ['plan:1']
+    await round(waits)
+    needs = ['plan:1', 'plan:2']
+    await round(waits)
+    needs = ['plan:1']
+    await round(waits)
+    await round(inboxOf())
+    await round(waits)
+    assert.deepEqual(await Promise.all(account.sent.map(async ({ push }) => (await open(linked, push)).deep)), ['lead', 'lead'])
+    assert.deepEqual(account.sent.map(({ push }) => push.collapse), [pushCollapse('lead'), pushCollapse('lead')])
+  } finally { sender.dispose() }
+})
+
 test('nothing is pushed while signed out or with Reachable from your phone off', async () => {
   const linked = device('Linked phone')
   const off = rig([linked], [linked], { reachable: false })
@@ -1048,4 +1085,309 @@ test('no push is sealed for a browser: a paired browser the account links is sen
     await running.close()
     await rm(home, { recursive: true, force: true })
   }
+})
+
+const answerRig = (t: TestContext, devices = [device('Phone')], delayMs = 1) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_800_000_000_000 })
+  const account = new FakeAccount(signedIn(devices))
+  let inbox = inboxOf(), source: 'phone' | 'desktop' | null = 'phone'
+  let connected = false, chats = true
+  const logs: { message: string; fields?: Record<string, unknown> }[] = []
+  const sender = new PhonePushSender({
+    account, devices: () => devices, inbox: async () => inbox, leadName: async () => 'Scout', delayMs,
+    log: (message, fields) => logs.push({ message, ...(fields ? { fields } : {}) }), connected: () => connected, chats: () => chats,
+  })
+  t.after(() => sender.dispose())
+  const round = async (next = inbox) => {
+    inbox = next
+    sender.poke()
+    t.mock.timers.tick(1)
+    await sender.settled()
+  }
+  const answer = (id: string, text: string, deep: 'lead' | `chat:${string}` = 'lead', asks = false) => {
+    sender.queueAnswer({
+      id, deep, title: () => deep === 'lead' ? 'Scout' : 'Demo chat', text, source: () => source, asks,
+    })
+  }
+  const read = () => Promise.all(account.sent.map(({ push }) => open(devices.find(one => one.id === push.deviceId)!, push)))
+  /** Time goes by, and what was waiting for it runs. */
+  const pass = async (ms: number) => { t.mock.timers.tick(ms); await sender.settled() }
+  return { answer, round, read, account, logs, sender, pass,
+    source: (next: typeof source) => { source = next },
+    connected: (next: boolean) => { connected = next }, chats: (next: boolean) => { chats = next } }
+}
+
+test('a Lead answer after a phone send reaches each idle reader and a second answer replaces it', async t => {
+  const phone = device('Phone'), another = device('Second phone'), noRead = device('Cannot read', { tiers: ['run'] })
+  const rig = answerRig(t, [phone, another, noRead])
+  await rig.round()
+  rig.answer('reply-1', '# **Ready** — see [the guide](https://example.com/guide)\nPrivate second line')
+  rig.answer('reply-1', 'Repeated event')
+  await rig.round()
+  rig.answer('reply-2', 'What should I check?')
+  await rig.round()
+  assert.deepEqual((await rig.read()).map(({ body, title, kind, deep }) => [title, body, kind, deep]), [
+    ...Array.from({ length: 2 }, () => ['Scout', 'Ready — see the guide', 'message', 'lead']),
+    ...Array.from({ length: 2 }, () => ['Scout', 'What should I check?', 'message', 'lead']),
+  ])
+  assert.deepEqual(rig.account.sent.map(({ push }) => push.deviceId), [phone.id, another.id, phone.id, another.id])
+  assert.deepEqual(new Set(rig.account.sent.map(({ push }) => push.collapse)), new Set([pushCollapse('message\0lead')]))
+  const ids = await Promise.all(rig.account.sent.filter(({ push }) => push.deviceId === phone.id)
+    .map(async ({ push }) => PushPlaintext.parse(await openPushJson(fromB64u(phone.pushKey), push.deviceId, push)).id))
+  assert.equal(new Set(ids).size, 2, 'two distinct answers in the same second')
+})
+
+test('skip logs name the looking phone and a later desktop send without quoting the answer', async t => {
+  const first = device('Looking'), second = device('Locked')
+  const rig = answerRig(t, [first, second])
+  await rig.round()
+  rig.answer('reply-1', 'First answer')
+  rig.sender.inFront(first.id)
+  await rig.round()
+  rig.answer('reply-2', 'Second answer')
+  rig.source('desktop')
+  await rig.round()
+  assert.deepEqual(rig.account.sent.map(({ push }) => push.deviceId), [second.id])
+  assert.ok(rig.logs.some(({ fields }) => fields?.status === 'looking' && fields.kind === 'message'))
+  assert.ok(rig.logs.some(({ fields }) => fields?.status === 'desktop' && fields.kind === 'message'))
+  assert.doesNotMatch(JSON.stringify(rig.logs), /First answer|Second answer/)
+})
+
+test('a formal ask and a chat approval win over the answers beside them', async t => {
+  const rig = answerRig(t)
+  await rig.round()
+  rig.answer('reply-1', 'I need your choice.', 'lead', true)
+  rig.answer('turn-1', 'I need permission.', 'chat:fake:chat')
+  await rig.round(inboxOf(waiting('ask:reply-1', 'ask', 'Which?'), waiting('chat:fake:chat', 'chat', 'Demo chat')))
+  assert.deepEqual((await rig.read()).map(body => body.kind), ['needs-you', 'needs-you'])
+})
+
+test('chat completion uses the final answer or a fixed error and skips stops and seats', async t => {
+  const rig = answerRig(t)
+  await rig.round()
+  const end = (id: string, status: 'completed' | 'failed' | 'interrupted', own = true) => {
+    rig.sender.chatEnded({
+      deep: 'chat:fake:chat', title: () => 'Demo chat', source: () => own ? 'phone' : null,
+      turn: { id: turnId(id), status, items: [
+        { type: 'assistantMessage', phase: 'commentary', id: itemId('part'), text: 'I will look.' },
+        { type: 'assistantMessage', phase: 'final', id: itemId('answer'), text: 'Is this the right one?' },
+      ], error: { message: 'Private failure' } },
+    })
+  }
+  end('complete', 'completed')
+  end('failed', 'failed')
+  end('stopped', 'interrupted')
+  end('seat', 'completed', false)
+  await rig.round()
+  assert.deepEqual((await rig.read()).map(body => [body.title, body.body, body.deep]), [
+    ['Demo chat', 'Is this the right one?', 'chat:fake:chat'],
+    ['Demo chat', 'The turn failed.', 'chat:fake:chat'],
+  ])
+})
+
+test('the answer line scrubs addresses and clips without cutting an emoji', async t => {
+  const rig = answerRig(t)
+  await rig.round()
+  rig.answer('private', 'Ask dev@example.com\nDo not show this')
+  const prefix = 'a '.repeat((PUSH_BODY_CHARS - 2) / 2) + 'b'
+  rig.answer('long', prefix + '😀 more words')
+  rig.answer('joined', prefix.slice(0, -2) + '👩‍💻 more words')
+  await rig.round()
+  assert.deepEqual((await rig.read()).map(body => body.body), ['Ask …', prefix + '…', prefix.slice(0, -2).trimEnd() + '…'])
+})
+
+test('answers obey the per-phone pace and leave the request allowance available', async t => {
+  const rig = answerRig(t)
+  await rig.round()
+  for (let id = 0; id < 25; id++) rig.answer(String(id), 'An answer')
+  await rig.round(inboxOf(waiting('ask:first', 'ask', 'First question')))
+  const first = await rig.read()
+  assert.equal(first[0]?.kind, 'needs-you')
+  assert.equal(first.filter(body => body.kind === 'message').length, 11)
+  await rig.round(inboxOf(waiting('ask:later', 'ask', 'Another question')))
+  assert.equal((await rig.read()).at(-1)?.deep, 'ask:later')
+  assert.equal(new Set(rig.account.sent.map(({ push }) => push.collapse)).size, 3, 'answers replace one another and keep their own slot')
+})
+
+
+test('a burst across many phones still leaves the desk request allowance available', async t => {
+  const rig = answerRig(t, Array.from({ length: 4 }, (_, index) => device(`Phone ${index}`)))
+  await rig.round()
+  for (let id = 0; id < 15; id++) rig.answer(String(id), 'Ready.')
+  await rig.round()
+  const answers = await rig.read()
+  assert.equal(answers.length, 24, 'the service still has room for a full minute of requests and plugin notes')
+  await rig.round(inboxOf(...Array.from({ length: 10 }, (_, index) => waiting(`ask:${index}`, 'ask', 'Which one?'))))
+  assert.equal((await rig.read()).filter(body => body.kind === 'needs-you').length, 30)
+})
+
+test('a failed answer keeps no place in the request allowance or the Inbox deduplication', async t => {
+  const rig = answerRig(t)
+  const failure = waiting('chat:fake:chat', 'chat', 'Demo chat', { detail: 'Its last turn failed', target: 'fake:chat' })
+  await rig.round()
+  rig.sender.chatEnded({ deep: 'chat:fake:chat', title: () => 'Demo chat', source: () => 'phone',
+    turn: { id: turnId('failed'), status: 'failed', items: [] } })
+  await rig.round(inboxOf(failure))
+  await rig.round(inboxOf(failure))
+  assert.deepEqual((await rig.read()).map(body => [body.kind, body.body]), [['message', 'The turn failed.']])
+  await rig.round(inboxOf({ ...failure, detail: 'Waits for your approval' }))
+  assert.deepEqual((await rig.read()).map(body => body.kind), ['message', 'needs-you'])
+})
+
+test('a formal ask made with the first live answer is fresh even before the Inbox baseline', async t => {
+  const rig = answerRig(t)
+  rig.answer('first-reply', 'Which project?', 'lead', true)
+  await rig.round(inboxOf(waiting('ask:old', 'ask', 'Old question'), waiting('ask:first-reply', 'ask', 'Which project?')))
+  assert.deepEqual((await rig.read()).map(body => [body.kind, body.deep]), [['needs-you', 'ask:first-reply']])
+})
+
+test('an answer waits for a connected phone to say it is in front, and goes to one that says nothing', async t => {
+  const front = device('In front'), pocket = device('In a pocket')
+  const rig = answerRig(t, [front, pocket])
+  rig.connected(true)
+  await rig.round()
+  rig.answer('turn-1', 'One check changed.', 'chat:fake:chat')
+  await rig.round()
+  await rig.pass(PUSH_LOOK_MS - 1_000)
+  assert.equal(rig.account.sent.length, 0, 'either may still say it')
+  rig.sender.inFront(front.id)
+  await rig.pass(1_000)
+  assert.deepEqual(rig.account.sent.map(({ push }) => push.deviceId), [pocket.id])
+  assert.deepEqual((await rig.read()).map(body => body.body), ['One check changed.'])
+  await rig.pass(60_000)
+  assert.equal(rig.account.sent.length, 1)
+})
+
+test('a phone that was in front only before the answer came is told of it', async t => {
+  const phone = device('Just locked')
+  const rig = answerRig(t, [phone])
+  rig.connected(true)
+  await rig.round()
+  rig.sender.inFront(phone.id)
+  rig.sender.looked('chat:fake:chat')
+  await rig.pass(1)
+  rig.answer('turn-1', 'One check changed.', 'chat:fake:chat')
+  await rig.round()
+  await rig.pass(PUSH_LOOK_MS)
+  assert.equal(rig.account.sent.length, 1)
+})
+
+test('nobody is told of an answer that is being looked at, on whatever device', async t => {
+  const rig = answerRig(t, [device('Phone'), device('Second phone')])
+  await rig.round()
+  rig.answer('turn-1', 'Seen in a window.', 'chat:fake:chat')
+  rig.answer('turn-2', 'Not seen.', 'chat:fake:other')
+  rig.sender.looked('chat:fake:chat')
+  await rig.round()
+  assert.deepEqual((await rig.read()).map(body => body.body), ['Not seen.', 'Not seen.'])
+  rig.connected(true)
+  rig.answer('turn-3', 'Seen in a browser.', 'chat:fake:other')
+  await rig.round()
+  await rig.pass(3_000)
+  rig.sender.looked('chat:fake:other')
+  await rig.pass(PUSH_LOOK_MS)
+  assert.equal(rig.account.sent.length, 2)
+  assert.doesNotMatch(JSON.stringify(rig.logs), /Seen in|Not seen/)
+})
+
+test('a request that comes while an answer waits takes its place', async t => {
+  const rig = answerRig(t)
+  rig.connected(true)
+  await rig.round()
+  rig.answer('turn-1', 'I would like to go on.', 'chat:fake:chat')
+  await rig.round()
+  await rig.round(inboxOf(waiting('chat:fake:chat', 'chat', 'Demo chat', { target: 'fake:chat' })))
+  await rig.pass(PUSH_LOOK_MS)
+  assert.deepEqual((await rig.read()).map(body => body.kind), ['needs-you'])
+})
+
+test('answers of chats have a switch of their own, read again as each goes out', async t => {
+  const rig = answerRig(t)
+  await rig.round()
+  rig.chats(false)
+  rig.answer('turn-1', 'A chat.', 'chat:fake:chat')
+  rig.answer('reply-1', 'The Lead.')
+  await rig.round()
+  assert.deepEqual((await rig.read()).map(body => body.deep), ['lead'])
+  rig.chats(true)
+  rig.connected(true)
+  rig.answer('turn-2', 'Turned off meanwhile.', 'chat:fake:chat')
+  await rig.round()
+  rig.chats(false)
+  await rig.pass(PUSH_LOOK_MS)
+  assert.equal(rig.account.sent.length, 1)
+})
+
+test('an answer that comes as other changes are about to be read waits its own time, so a window can still say it shows it', async t => {
+  const rig = answerRig(t, [device('Phone')], 1_500)
+  rig.sender.poke()
+  await rig.pass(1_500)
+  rig.sender.poke()
+  await rig.pass(1_490)
+  rig.answer('turn-1', 'Read at the computer.', 'chat:fake:chat')
+  rig.answer('turn-2', 'Nobody is there.', 'chat:fake:other')
+  await rig.pass(10)
+  assert.equal(rig.account.sent.length, 0)
+  rig.sender.looked('chat:fake:chat')
+  await rig.pass(1_490)
+  assert.deepEqual((await rig.read()).map(body => body.body), ['Nobody is there.'])
+})
+
+test('while the device they wrote from is in front, none of their phones is told', async t => {
+  const pad = device('Pad'), phone = device('Phone')
+  const rig = answerRig(t, [pad, phone])
+  await rig.round()
+  rig.sender.wrote('lead', pad.id)
+  rig.sender.wrote('chat:fake:chat', phone.id)
+  await rig.pass(1)
+  rig.answer('reply-1', 'Read on the pad.')
+  rig.answer('turn-1', 'Asked for on the phone.', 'chat:fake:chat')
+  rig.sender.inFront(pad.id)
+  await rig.round()
+  assert.deepEqual(rig.account.sent.map(({ push }) => push.deviceId), [phone.id])
+  assert.deepEqual((await rig.read()).map(body => body.body), ['Asked for on the phone.'])
+})
+
+test('a chat that goes on with another agent keeps which phone they wrote from', async t => {
+  const pad = device('Pad'), phone = device('Phone')
+  const rig = answerRig(t, [pad, phone])
+  await rig.round()
+  rig.sender.wrote('chat:fake:stuck', pad.id)
+  rig.sender.handedOn('chat:fake:stuck', 'chat:other:next')
+  await rig.pass(1)
+  rig.answer('turn-1', 'Read on the pad.', 'chat:other:next')
+  rig.sender.inFront(pad.id)
+  await rig.round()
+  assert.equal(rig.account.sent.length, 0)
+})
+
+test('a window used only before the words were sent from a phone shows their answer to nobody', async t => {
+  const phone = device('Phone')
+  const rig = answerRig(t, [phone])
+  await rig.round()
+  await rig.pass(60_000)
+  rig.sender.wrote('chat:fake:chat', phone.id)
+  await rig.pass(40_000)
+  rig.answer('turn-1', 'Written on the way out.', 'chat:fake:chat')
+  rig.sender.looked('chat:fake:chat', Date.now() - 70_000)
+  await rig.round()
+  assert.deepEqual((await rig.read()).map(body => body.body), ['Written on the way out.'])
+  rig.answer('turn-2', 'Read back at the desk.', 'chat:fake:chat')
+  rig.sender.looked('chat:fake:chat', Date.now() - 20_000)
+  await rig.round()
+  assert.equal(rig.account.sent.length, 1)
+})
+
+test('one answer that cannot be put into an alert takes no other with it', async t => {
+  const rig = answerRig(t)
+  await rig.round()
+  rig.answer('turn-1', 'a'.repeat(400_000), 'chat:fake:chat')
+  rig.sender.queueAnswer({ id: 'turn-2', deep: 'chat:fake:broken', title: () => { throw new Error('gone') }, text: 'No name.', source: () => 'phone' })
+  rig.answer('turn-3', 'An ordinary one.', 'chat:fake:other')
+  rig.answer('reply-1', 'The Lead.')
+  await rig.round()
+  const bodies = (await rig.read()).map(body => body.body)
+  assert.equal(bodies.length, 3)
+  assert.deepEqual(bodies.slice(1), ['An ordinary one.', 'The Lead.'])
+  assert.match(bodies[0]!, /^a+…?$/)
 })

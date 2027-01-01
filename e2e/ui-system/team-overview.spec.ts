@@ -314,10 +314,10 @@ for (const theme of ['light', 'dark'] as const) {
     expect((await waiting.textContent())?.split('Waiting for CI to go green at this revision.')).toHaveLength(2)
     await expect(page.locator('#team-overview-live-waiting-evidence [data-slot="run-flow"]')).toBeVisible()
     await expect(page.locator('#team-overview-live-waiting-evidence [data-slot="run-view"]').first()).toBeVisible()
-    const reason = 'Reviewer answered revise'
+    const reason = 'The Reviewer step answered “revise”, and the Flow has no next step for that answer.'
     const unrouted = page.locator('#team-overview-live-unrouted')
     await expect(unrouted.locator('[data-slot="run-need"]')).toContainText(reason)
-    expect((await unrouted.textContent())?.split('Nothing in Build and review follows “revise”')).toHaveLength(2)
+    expect((await unrouted.textContent())?.split(reason)).toHaveLength(2)
 
   })
 }
@@ -422,8 +422,8 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(overview.locator('[data-unchecked-done]')).toHaveText('141 cards finished without a checkOpen BoardWrap')
     await expect(frame.locator('[data-topbar="state"] [aria-label="Done"]')).toBeVisible()
     await expect(overview.getByRole('region', { name: 'Pending', exact: true })).toHaveCount(0)
-    await expect(frame.locator('[data-team-page="overview"] [data-slot="switcher-count"], [data-team-page="overview"] [data-slot="tabs-count"]')).toHaveCount(0)
-    await expect(frame.locator('[data-team-page="overview"]')).toHaveText('Work')
+    await expect(frame.locator('[data-bar-tab="overview"] [data-slot="switcher-count"], [data-bar-tab="overview"] [data-slot="tabs-count"]')).toHaveCount(0)
+    await expect(frame.locator('[data-bar-tab="overview"]')).toHaveText('Work')
     await expect(overview.getByRole('button',{name:'Wrap',exact:true})).toBeVisible()
     const row = overview.locator('[data-unchecked-done]')
     const textBox = (await row.locator('[data-slot="list-row-title"]').boundingBox())!
@@ -435,7 +435,7 @@ for (const theme of ['light', 'dark'] as const) {
     }
     await frame.screenshot({path:`${process.env.HD_1777_FRAMES ?? 'output/playwright/1777'}/overview-${theme}.png`})
     await overview.getByRole('button',{name:'Open Board',exact:true}).click()
-    await expect(frame.locator('[data-team-page="board"]')).toHaveAttribute('data-active','')
+    await expect(frame.locator('[data-bar-tab="board"]')).toHaveAttribute('data-active','')
   })
 
   test(`Work keeps attention readable without a duplicate navigation count in ${theme}`, async ({page}) => {
@@ -444,19 +444,19 @@ for (const theme of ['light', 'dark'] as const) {
       const frame=page.locator(`#team-overview-live-${scene}`)
       if (scene === 'needs-you') {
         await expect(frame.getByRole('button', { name: 'Open Chat', exact: true })).toBeVisible()
-        await expect(frame.locator('[data-team-page="room"]')).toHaveAttribute('title', '1 pending reply')
+        await expect(frame.locator('[data-bar-tab="room"]')).toHaveAttribute('title', '1 pending reply')
       } else if (scene === 'stalled') {
         await expect(frame.getByRole('region', { name: 'Pending', exact: true }).getByRole('button', { name: 'Open Run', exact: true })).toBeVisible()
       } else if (scene === 'unrouted') {
         await expect(frame.locator('[data-slot="run-need"]')).toBeVisible()
-        await expect(frame.locator('[data-slot="run-need"]')).toContainText('Nothing in Build and review follows “revise”')
+        await expect(frame.locator('[data-slot="run-need"]')).toContainText('The Reviewer step answered “revise”, and the Flow has no next step for that answer.')
       } else {
         const rows=frame.getByRole('region', { name: 'Pending', exact: true }).locator('[data-slot="row"]')
         await expect(rows.first()).toBeVisible()
         expect(await rows.count()).toBeGreaterThan(0)
       }
-      await expect(frame.locator('[data-team-page="overview"]')).toHaveText('Work')
-      await expect(frame.locator('[data-team-page="overview"] [data-slot="tabs-count"]')).toHaveCount(0)
+      await expect(frame.locator('[data-bar-tab="overview"]')).toHaveText('Work')
+      await expect(frame.locator('[data-bar-tab="overview"] [data-slot="tabs-count"]')).toHaveCount(0)
     }
   })
 }

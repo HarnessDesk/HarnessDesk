@@ -23,6 +23,7 @@ import { ACP_REGISTRY_URL, AcpRegistry, storedAgentPaths } from './acp-registry.
 import { applyLoginShellPath } from './installs/shell-path.js'
 import { developerToolsEnvironment, type DeveloperToolsOptions } from './installs/developer-tools.js'
 import { knowledgeOverlay } from './installs/overlay.js'
+import { agentSetup } from './installs/setup.js'
 import { isUnifiedGrokVersion, type KnownAgent } from './installs/known-agents.js'
 import { commandName, InstallService } from './installs/service.js'
 import { AgentDirectory, AgentRegistryStore, packagedPath, templateBrandFor } from './agent-registry.js'
@@ -56,6 +57,9 @@ import { ComputerSettingsStore } from './computer-settings.js'
 import { PhoneScreen } from './phone-screen.js'
 import { ComputerRegistry } from './computer-registry.js'
 import { DeliveryRegistry } from './deliverables.js'
+
+// The adapters clean a reason with the desk's rules, which they may not import.
+import './reason-cleaner.js'
 
 /**
  * The standard wiring: a host with the Codex runtime registered.
@@ -799,6 +803,8 @@ export const createDefaultHost = (
         warn: (message, details) => log.warn(message, details),
       }),
       ...unattendedFor(agent, installs.knowledgeFor(agent)),
+      // The row as it is stored, so one removed and added again under the same name is another set-up.
+      resolveSetup: (cwd) => agentSetup(agentRegistry.entry(agent.id) ?? { ...agent }, installs.knowledgeFor(agent), { env: { ...process.env, ...agent.env } }, cwd),
       // Entries written before templates carried brands have none; the
       // template's is what they would say today. See `templateBrandFor`.
       ...(agent.brand ? {} : templateBrandFor(agent.id) ? { brand: templateBrandFor(agent.id) } : {}),

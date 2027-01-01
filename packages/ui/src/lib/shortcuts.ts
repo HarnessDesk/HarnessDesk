@@ -58,6 +58,9 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { action: 'new-session', label: 'New session', key: 'n', group: 'Sessions' },
   { action: 'open-folder', label: 'Open folder…', key: 'o', group: 'Sessions' },
   { action: 'close-pane', label: 'Close the focused pane', key: 'w', group: 'Sessions' },
+  /* The notice's Undo, from the keyboard and after the notice has left. Text with something to
+     undo keeps the chord, and so does a terminal (`textKeepsUndo`). */
+  { action: 'take-back', label: 'Undo the last archive or removal', key: 'z', group: 'Sessions' },
   /* Walk the sidebar's order from the keyboard (#2352): ⌥⌘↑ and ⌥⌘↓ for the
      conversation before and after, ⌘1–⌘9 for the nth. The arrows carry Option
      because ⌘↑ and ⌘↓ already move a text field's caret to either end of what

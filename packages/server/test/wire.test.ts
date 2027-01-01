@@ -2227,6 +2227,7 @@ const RELATIVE_ROOT_ASKS: {
   'git/commit': { sha: 'deadbeef' },
   'git/fileAtRevision': { sha: 'a'.repeat(40), path: 'answer.md' },
   'git/commitDiff': { sha: 'deadbeef', path: 'a.txt' },
+  'git/commitPatches': { shas: ['deadbeef'] },
   'git/createBranch': { name: 'made-relative', at: 'deadbeef' },
   'git/commitAll': { message: 'made relative' },
   'git/stage': { paths: ['a.txt'] },
@@ -2305,8 +2306,8 @@ test('git RPCs refuse a relative root, even one that leads into an open reposito
 
 /**
  * What each worktree verb is handed in the test below, spelled relative: the
- * open repository for the two that take a folder of it, and a worktree
- * HarnessDesk made of it for the three that take a worktree.
+ * open repository for the ones that take a folder of it, and a worktree
+ * HarnessDesk made of it for the ones that take a worktree.
  *
  * Keyed by every `worktree/*` verb on the wire, so a verb added without a line
  * here fails the build rather than going untested. Against a host that admits
@@ -2321,6 +2322,8 @@ const RELATIVE_WORKTREE_ASKS: {
   }
 } = {
   'worktree/list': { names: 'repository', ask: (root) => ({ root }) },
+  'worktree/draftState': { names: 'worktree', ask: (path) => ({ path, branch: 'harnessdesk/side', head: '0'.repeat(40) }) },
+  'worktree/draftDrop': { names: 'worktree', ask: (path) => ({ path, root: path, branch: 'harnessdesk/side', head: '0'.repeat(40) }) },
   'worktree/create': { names: 'repository', ask: (root) => ({ root, name: 'made-relative', base: 'not-a-commit' }) },
   'worktree/startingPoint': { names: 'repository', ask: (root) => ({ root }) },
   'worktree/changes': { names: 'worktree', ask: (path) => ({ path }) },
@@ -2328,6 +2331,9 @@ const RELATIVE_WORKTREE_ASKS: {
   'worktree/bringHome': { names: 'worktree', ask: (path) => ({ path }) },
   'worktree/mergeState': { names: 'worktree', ask: (path) => ({ path }) },
   'worktree/mergeBack': { names: 'worktree', ask: (path) => ({ path }) },
+  'worktree/mergeCallOff': { names: 'worktree', ask: (path) => ({ path, runtime: runtimeId('fake'), sessionId: sessionId('nobody') }) },
+  'worktree/mergeAskAgain': { names: 'worktree', ask: (path) => ({ path, runtime: runtimeId('fake'), sessionId: sessionId('nobody') }) },
+  'worktree/mergeAnswered': { names: 'worktree', ask: (path) => ({ path, runtime: runtimeId('fake'), sessionId: sessionId('nobody') }) },
   'worktree/sessionBranches': { names: 'repository', ask: (root) => ({ root }) },
   'worktree/deleteSessionBranches': { names: 'repository', ask: (root) => ({ root, branches: [{ name: 'harnessdesk/not-a-session-branch', tip: '0'.repeat(40) }] }) },
 }

@@ -9,7 +9,7 @@ import { StoreProvider } from '../state/context'
 import { AppStore } from '../state/store'
 import { draftsOf, newSessionDraftKey } from '../state/drafts'
 import { focusedPane } from '../state/layout'
-import { askedPair, FrontDoor } from './FrontDoor'
+import { FrontDoor } from './FrontDoor'
 import { CONTEST_START_POLICY } from '../lib/contest-start-fixture'
 import { canvasDOM } from '../test/flow-canvas-dom'
 
@@ -318,7 +318,7 @@ it('names the first of several dry-run refusals and counts the others', async ()
 // #2316: the dry run asks once whether to treat an unreadable reviewer as independent;
 // the answer goes with every later dry run of this door, and another shape asks again.
 it('asks once whether to treat a reviewer as independent and starts only after the answer', async () => {
-  const question = 'Does the agent on the reviewer step run a model from a different company than the agent on the fixer step? The reviewer step catches what the fixer step missed, and a model from the same company tends to miss the same things. The agent on the fixer step can run another company’s model, so which one can’t be read here. If you know they differ, say so; if not, choose a different agent for the reviewer step. The Team starts once you answer.'
+  const question = 'Does the agent on the reviewer step use a different company’s model from the agent on the fixer step here?'
   const store = new AppStore('ws://localhost:0/')
   const asked: (readonly string[] | undefined)[] = []
   requestSpy(store, {
@@ -328,7 +328,7 @@ it('asks once whether to treat a reviewer as independent and starts only after t
       asked.push(independent)
       return independent?.includes('reviewer')
         ? previewOf(emptyFlow('token'))
-        : previewOf({ ...emptyFlow(null), problems: [{ level: 'error', at: 'roles.reviewer', text: question, confirm: { kind: 'independent', role: 'reviewer' } }] })
+        : previewOf({ ...emptyFlow(null), problems: [{ level: 'error', at: 'roles.reviewer', text: question, confirm: { kind: 'independent', role: 'reviewer', id: 'reviewer' } }] })
     },
   })
   render(store)
@@ -339,9 +339,9 @@ it('asks once whether to treat a reviewer as independent and starts only after t
   // Both answers belong to the question named in the footer.
   expect(document.getElementById('team-start-reason')?.textContent).toBe('Answer “One question before it starts” first.')
   const refusal = [...document.querySelectorAll('[data-slot="alert"]')].find(one => one.textContent?.startsWith('One question before it starts'))!
-  expect(refusal.contains(button('Yes, a different kind'))).toBe(true)
-  expect(refusal.contains(button('No, the same kind'))).toBe(true)
-  await act(async () => button('Yes, a different kind').click())
+  expect(refusal.contains(button('Yes'))).toBe(true)
+  expect(refusal.contains(button('No'))).toBe(true)
+  await act(async () => button('Yes').click())
   await settle()
   expect(asked.at(-1)).toEqual(['reviewer'])
   expect(document.body.textContent).not.toContain(question)
@@ -363,19 +363,44 @@ it('takes an answered question away at once and holds Start until the check that
     'flow/catalog': () => [ENTRY('review', 'Review')], 'agent/list': () => [], 'flow/source': () => 'source',
     'authoring/start/preview': params => (params as { independent?: readonly string[] }).independent?.includes('reviewer')
       ? new Promise(resolve => { release = () => resolve(previewOf(emptyFlow('token'))) })
-      : previewOf({ ...emptyFlow(null), problems: [{ level: 'error', at: 'roles.reviewer', text: question, confirm: { kind: 'independent', role: 'reviewer' } }] }),
+      : previewOf({ ...emptyFlow(null), problems: [{ level: 'error', at: 'roles.reviewer', text: question, confirm: { kind: 'independent', role: 'reviewer', id: 'reviewer' } }] }),
   })
   render(store)
   await settle()
   await act(async () => rowFor('Review').click())
   await settle()
   expect(document.body.textContent).toContain(question)
-  await act(async () => button('Yes, a different kind').click())
+  await act(async () => button('Yes').click())
   expect(document.body.textContent).not.toContain(question)
   expect(button('Start Team').disabled).toBe(true)
   expect(document.getElementById('team-start-reason')?.textContent).toBe('Checking the agents and inputs…')
   await act(async () => release())
   await settle()
+  expect(button('Start Team').disabled).toBe(false)
+})
+
+// 2026-12-30: the answer is about two agents, so the desk keeps it and no later Team of theirs is asked.
+it('keeps an answer about two agents on the desk, so the next New Team is not asked', async () => {
+  const question = 'Does Claude use a different company’s model from Codex here?'
+  let preferences: Record<string, unknown> = { independentAgents: { '["alpha","gamma"]': { different: false, setup: 'then' } } }
+  const store = new AppStore('ws://localhost:0/')
+  requestSpy(store, {
+    'flow/catalog': () => [ENTRY('review', 'Review')], 'agent/list': () => [], 'flow/source': () => 'source',
+    'app/state/get': () => preferences,
+    'app/state/set': params => { preferences = { ...preferences, ...(params as { patch: Record<string, unknown> }).patch }; return preferences },
+    'authoring/start/preview': () => (preferences['independentAgents'] as Record<string, unknown>)['["alpha","beta"]']
+      ? previewOf(emptyFlow('token'))
+      : previewOf({ ...emptyFlow(null), problems: [{ level: 'error', at: 'roles.reviewer', text: question, confirm: { kind: 'independent', role: 'reviewer', id: 'reviewer', pair: ['beta', 'alpha'], setup: 'now' } }] }),
+  })
+  render(store)
+  await settle()
+  await act(async () => rowFor('Review').click())
+  await settle()
+  expect(document.body.textContent).toContain(question)
+  await act(async () => button('Yes').click())
+  await settle()
+  expect(preferences['independentAgents']).toEqual({ '["alpha","gamma"]': { different: false, setup: 'then' }, '["alpha","beta"]': { different: true, setup: 'now' } })
+  expect(document.body.textContent).not.toContain(question)
   expect(button('Start Team').disabled).toBe(false)
 })
 
@@ -394,7 +419,7 @@ it('keeps the answer through an edit that leaves the asked pair of agents as the
       asked.push(input.independent)
       const base = emptyFlow(input.independent?.includes('reviewer') ? 'token' : null)
       const flow = { ...base, compiled: { ...base.compiled, document: { format: 'agents' as const, flow: JSON.parse(input.source) } },
-        problems: input.independent?.includes('reviewer') ? [] : [{ level: 'error' as const, at: 'roles.reviewer', text: question, confirm: { kind: 'independent' as const, role: 'reviewer' } }] }
+        problems: input.independent?.includes('reviewer') ? [] : [{ level: 'error' as const, at: 'roles.reviewer', text: question, confirm: { kind: 'independent' as const, role: 'reviewer', id: 'reviewer' } }] }
       return previewOf(flow, { source: input.source })
     },
   })
@@ -403,7 +428,7 @@ it('keeps the answer through an edit that leaves the asked pair of agents as the
   await act(async () => rowFor('Write and review').click())
   await settle()
   expect(document.body.textContent).toContain(question)
-  await act(async () => button('Yes, a different kind').click())
+  await act(async () => button('Yes').click())
   await settle()
   expect(document.body.textContent).not.toContain(question)
   // An edit on the same agents — here the review rounds — keeps the answer.
@@ -418,34 +443,106 @@ it('keeps the answer through an edit that leaves the asked pair of agents as the
   expect(store.getSnapshot().frontDoor?.preview?.flow.token).toBe('token')
 })
 
-it('reads the asked pair by each side\'s agent, never its model or effort', async () => {
+// The desk asks another question once what the yes was about changes (one agent on both steps, another model on one of
+// them): the old yes goes along and no longer answers it, so the form asks.
+it('asks again when an edit makes the question another one, and the earlier yes does not hide it', async () => {
   const { TEAM_START_POLICIES } = await import('../preview/team-start-fixture')
-  const policy = TEAM_START_POLICIES['fix-and-review'] as import('@harnessdesk/protocol').FlowPolicy
-  const seat = (id: string, seats: readonly { runtime: string; model?: string; effort?: string }[]) => ({
-    ...policy, roles: policy.roles.map(role => role.id === id && role.kind === 'agent' ? { ...role, seats } : role) })
-  // The step the reviewer answers about, read from the shipped Flow rather than named here.
-  const reviewer = policy.roles.find(role => role.id === 'reviewer')
-  const other = reviewer?.kind === 'agent' ? reviewer.independentOf[0]! : ''
-  expect(other).not.toBe('')
-  const writer = seat(other, [{ runtime: 'alpha' }])
-  expect(askedPair(seat(other, [{ runtime: 'alpha', model: 'large', effort: 'high' }]), 'reviewer')).toBe(askedPair(writer, 'reviewer'))
-  expect(askedPair(seat(other, [{ runtime: 'beta' }]), 'reviewer')).not.toBe(askedPair(writer, 'reviewer'))
-  expect(askedPair({ ...writer, roles: writer.roles.map(role => role.id === 'reviewer' && role.kind === 'agent' ? { ...role, seats: [{ runtime: 'gamma' }] } : role) }, 'reviewer'))
-    .not.toBe(askedPair(writer, 'reviewer'))
+  const policy = TEAM_START_POLICIES['fix-and-review']
+  const question = 'Does the agent that reviews use a different company’s model from the agent that writes here?'
+  const store = new AppStore('ws://localhost:0/')
+  let id = 'reviewer[0]:one'
+  requestSpy(store, {
+    'flow/catalog': () => [ENTRY('fix-and-review', 'Write and review')], 'agent/list': () => [], 'flow/source': () => JSON.stringify(policy),
+    'authoring/shape/render': params => ({ source: JSON.stringify((params as { policy: unknown }).policy), issues: [] }),
+    'authoring/start/preview': params => {
+      const input = params as { source: string; independent?: readonly string[] }
+      const said = input.independent?.includes(id)
+      const base = emptyFlow(said ? 'token' : null)
+      return previewOf({ ...base, compiled: { ...base.compiled, document: { format: 'agents' as const, flow: JSON.parse(input.source) } },
+        problems: said ? [] : [{ level: 'error' as const, at: 'roles.reviewer', text: question, confirm: { kind: 'independent' as const, role: 'reviewer', id } }] }, { source: input.source })
+    },
+  })
+  render(store)
+  await settle()
+  await act(async () => rowFor('Write and review').click())
+  await settle()
+  await act(async () => button('Yes').click())
+  await settle()
+  expect(document.body.textContent).not.toContain(question)
+  id = 'reviewer[0]:two'
+  await act(async () => button('Details').click())
+  await act(async () => [...document.body.querySelectorAll<HTMLElement>('[role="radio"]')].find(one => one.textContent === '2')!.click())
+  await settle()
+  await settle()
+  expect(document.body.textContent).toContain(question)
+  expect(button('Start Team').disabled).toBe(true)
+  await act(async () => button('Yes').click())
+  await settle()
+  expect(document.body.textContent).not.toContain(question)
+  expect(store.getSnapshot().frontDoor?.preview?.flow.token).toBe('token')
 })
 
-it('reads an automatic seat as the agent the dry run chose, so choosing its model keeps the answer', () => {
-  const policy = {
-    roles: [{ id: 'writer', kind: 'agent', seats: [], independentOf: [] }, { id: 'reviewer', kind: 'agent', seats: [{ runtime: 'beta' }], independentOf: ['writer'] }],
-  } as unknown as import('@harnessdesk/protocol').FlowPolicy
-  const chosen = (runtime: string) => ({ role: 'writer', index: 0, plan: { candidates: [{ seat: { runtime }, label: runtime, reason: null, state: 'taken' }], winner: 0 } }) as never
-  const answered = askedPair(policy, 'reviewer', [chosen('alpha')])
-  // The person picks a model for the writer on the agent it already had: the pair is the same.
-  const modelled = { ...policy, roles: policy.roles.map(role => role.id === 'writer' ? { ...role, seats: [{ runtime: 'alpha', model: 'large' }] } : role) } as typeof policy
-  expect(askedPair(modelled, 'reviewer', [chosen('alpha')])).toBe(answered)
-  // Another agent for the writer is another pair.
-  const moved = { ...policy, roles: policy.roles.map(role => role.id === 'writer' ? { ...role, seats: [{ runtime: 'gamma' }] } : role) } as typeof policy
-  expect(askedPair(moved, 'reviewer', [chosen('alpha')])).not.toBe(answered)
+// Yes, then the dialog closed while the answer was on its way: its check came back into the next New Team and put the
+// first one's plan under it.
+it('a New Team closed while an answer is being saved leaves the next one alone', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  let save!: () => void
+  const asked: string[] = []
+  requestSpy(store, {
+    'flow/catalog': () => [ENTRY('review', 'Review'), ENTRY('other', 'Other')], 'agent/list': () => [],
+    'flow/source': params => (params as { flow?: string; id?: string }).flow ?? (params as { id?: string }).id ?? 'source',
+    'app/state/get': () => ({}),
+    'app/state/set': () => new Promise(resolve => { save = () => resolve({}) }),
+    'authoring/start/preview': params => {
+      const { source } = params as { source: string }
+      asked.push(source)
+      return previewOf(source === 'other' ? emptyFlow('other-token') : { ...emptyFlow(null), problems: [{ level: 'error', at: 'roles.reviewer', text: 'Does Claude use it?',
+        confirm: { kind: 'independent', role: 'reviewer', id: 'reviewer[0]:one', pair: ['beta', 'alpha'], setup: 'now' } }] }, { source })
+    },
+  })
+  render(store)
+  await settle()
+  await act(async () => rowFor('Review').click())
+  await settle()
+  await act(async () => button('Yes').click())
+  act(() => root.render(null))
+  render(store)
+  await settle()
+  await act(async () => rowFor('Other').click())
+  await settle()
+  const plan = store.getSnapshot().frontDoor?.preview
+  expect(plan?.flow.token).toBe('other-token')
+  const before = asked.length
+  await act(async () => save())
+  await settle()
+  expect(asked).toHaveLength(before)
+  expect(store.getSnapshot().frontDoor?.preview).toBe(plan)
+})
+
+// The same save landing after another Flow was chosen in this very form: that Flow's own reading goes on undisturbed.
+it('an answer saved while another Flow is being read does not stop that reading', async () => {
+  const store = new AppStore('ws://localhost:0/')
+  let save!: () => void, read!: () => void
+  requestSpy(store, {
+    'flow/catalog': () => [ENTRY('review', 'Review'), ENTRY('other', 'Other')], 'agent/list': () => [],
+    'flow/source': params => JSON.stringify(params).includes('other') ? new Promise(resolve => { read = () => resolve('other') }) : 'review',
+    'app/state/get': () => ({}),
+    'app/state/set': () => new Promise(resolve => { save = () => resolve({}) }),
+    'authoring/start/preview': params => previewOf((params as { source: string }).source === 'other' ? emptyFlow('other-token') : { ...emptyFlow(null), problems: [{ level: 'error', at: 'roles.reviewer', text: 'Does Claude use it?',
+      confirm: { kind: 'independent', role: 'reviewer', id: 'reviewer[0]:one', pair: ['beta', 'alpha'], setup: 'now' } }] }, { source: (params as { source: string }).source }),
+  })
+  render(store)
+  await settle()
+  await act(async () => rowFor('Review').click())
+  await settle()
+  await act(async () => button('Yes').click())
+  await act(async () => button('Change').click())
+  await act(async () => rowFor('Other').click())
+  await act(async () => save())
+  await settle()
+  await act(async () => read())
+  await settle()
+  expect(store.getSnapshot().frontDoor?.preview?.flow.token).toBe('other-token')
 })
 
 it('reports a selected Flow as reading until delayed source resolves to its actual graph', async () => {
@@ -1321,20 +1418,9 @@ it('Just a Team uses the runtime and model chosen for a checked role', async () 
   vi.spyOn(store, 'modelsFor').mockResolvedValue([{ id: 'small', displayName: 'Small model', hidden: false, supportsImages: false, reasoningLevels: [] }])
   vi.spyOn(store, 'startModelFor').mockResolvedValue(null)
   await act(async () => teamChoice('Reviewer')!.click())
-  const open = async (name: string) => {
-    const button = document.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)
-    expect(button).not.toBeNull()
-    await act(async () => button!.click())
-  }
-  const pick = async (label: string) => {
-    const option = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(one => one.textContent === label)!
-    await act(async () => option.click())
-  }
-  await open('Configure Reviewer')
-  await open('Runtime for Reviewer')
-  await pick('Alternate runtime')
-  await open('Model for Reviewer')
-  await pick('Small model')
+  await act(async () => trigger().click())
+  await act(async () => choiceIn('Runtime for Reviewer', 'Alternate runtime').click())
+  await act(async () => choiceIn('Model for Reviewer', 'Small model').click())
   await act(async () => button('Start Team').click())
   expect(seat).toHaveBeenCalledWith({ goal: 'team', agent: 'reviewer', expected: expectedAgent(reviewer),
     seats: [{ runtime: 'alternate', model: 'small' }] })
@@ -1351,10 +1437,9 @@ it('Just a Team names no model for an agent picked without one, and offers none 
   await act(async () => teamChoice('Reviewer')!.click())
   const click = async (selector: string) => act(async () => document.querySelector<HTMLButtonElement>(selector)!.click())
   await click('button[aria-label="Configure Reviewer"]')
-  await click('button[aria-label="Runtime for Reviewer"]')
-  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(one => one.textContent === 'Alternate runtime')!.click())
+  await act(async () => choiceIn('Runtime for Reviewer', 'Alternate runtime').click())
   // The agent cannot say what it starts with and lists no model, so none is named.
-  expect(document.querySelector('[aria-label="Configure Reviewer"]')?.textContent).toBe('Alternate runtime')
+  expect(document.querySelector('[aria-label="Configure Reviewer"]')?.textContent).toBe('Alternate runtime · model not known')
   await act(async () => button('Start Team').click())
   expect(seat).toHaveBeenCalledWith({ goal: 'team', agent: 'reviewer', expected: expectedAgent(reviewer), seats: [{ runtime: 'alternate' }] })
 })
@@ -2395,7 +2480,7 @@ it.each([['alpha', 'beta', false], ['beta', 'beta', false], ['alpha', 'beta', tr
   expect(document.querySelector('[aria-label="Configure Attempt A"]')?.textContent).toContain(`Agent ${first}`)
   expect(document.querySelector('[aria-label="Configure Attempt B"]')?.textContent).toContain(`Agent ${second}`)
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Configure Attempt A"]')!.click())
-  expect(document.querySelector<HTMLButtonElement>('[aria-label="Model for Attempt A"]')?.disabled).toBe(false)
+  expect(document.querySelector<HTMLButtonElement>('[aria-label="Model for Attempt A"] [role="menuitemradio"]')?.disabled).toBe(false)
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Configure Attempt A"]')!.click())
   expect(button('Start Team').disabled).toBe(false)
   expect(spy.mock.calls.filter(call => call[0] === 'authoring/start/preview').at(-1)?.[1]).toMatchObject({ vars: { task: 'Fix the cart total' } })
@@ -2494,8 +2579,8 @@ it('keeps placeholder rows visible until the chosen form has loaded and explains
 })
 
 it.each([
-  ['fallback task', 'x'.repeat(2001), '', 'Keep the task to 2,000 characters.'],
-  ['explicit Done when', 'Inspect the cart', 'x'.repeat(2001), 'Keep Done when to 2,000 characters.'],
+  ['fallback task', 'x'.repeat(2001), '', 'The task is 1 character over the 2,000 limit.'],
+  ['explicit Done when', 'Inspect the cart', 'x'.repeat(2001), 'Done when is 1 character over the 2,000 limit.'],
 ] as const)('points a plain Team’s over-limit %s to the field that needs correction', async (_case, initialTask, initialDone, message) => {
   const store = new AppStore('ws://localhost:0/')
   requestSpy(store, { 'flow/catalog': () => [], 'agent/list': () => [], 'worktree/list': () => [] })
@@ -2511,10 +2596,9 @@ it.each([
   expect(invalid.getAttribute('aria-invalid')).toBe('true')
   expect(other.getAttribute('aria-invalid')).toBeNull()
   const field = invalid.closest('[data-slot="form-field"]')!
-  const mark = field.querySelector('[data-slot="issue-mark"]')!
-  expect(mark?.getAttribute('title')).toBe(message)
+  const mark = field.querySelector('[role="alert"]')!
+  expect(mark.textContent).toBe('1 character over the 2,000 limit.')
   expect(mark.closest('[hidden]')).toBeNull()
-  expect(document.querySelectorAll('[data-slot="issue-mark"]')).toHaveLength(1)
   if (initialDone) {
     act(() => button('Completion and dry run').click())
     expect(document.getElementById('team-start-reason')?.textContent).toBe(message)
@@ -2527,7 +2611,7 @@ it.each([
     invalid.dispatchEvent(new Event('input', { bubbles: true }))
   })
   expect(button('Start Team').disabled).toBe(false)
-  expect(document.querySelector('[data-slot="issue-mark"]')).toBeNull()
+  expect(field.querySelector('[role="alert"]')).toBeNull()
 })
 
 it('allows a long task when a plain Team has a valid explicit Done when', async () => {
@@ -2538,7 +2622,7 @@ it('allows a long task when a plain Team has a valid explicit Done when', async 
   await settle()
   expect(button('Start Team').disabled).toBe(false)
   expect(document.querySelector('[aria-invalid="true"]')).toBeNull()
-  expect(document.querySelector('[data-slot="issue-mark"]')).toBeNull()
+  expect(document.body.textContent).not.toContain('over the 2,000 limit')
 })
 
 
@@ -2554,7 +2638,7 @@ it('confirms every unreadable role separately and keeps those answers on a start
       asked.push(independent)
       const pending = roles.filter(role => !independent.includes(role))
       return previewOf({ ...emptyFlow(pending.length ? null : `token-${++tokens}`), problems: pending.map(role => ({
-        level: 'error', at: `roles.${role}`, text: `Treat ${role} as independent?`, confirm: { kind: 'independent', role },
+        level: 'error', at: `roles.${role}`, text: `Treat ${role} as independent?`, confirm: { kind: 'independent', role, id: role },
       })) })
     },
     'flow/start-goal': () => { if (++starts === 1) throw new Error('Try this start again.'); return EXECUTION },
@@ -2563,9 +2647,9 @@ it('confirms every unreadable role separately and keeps those answers on a start
   await settle()
   await act(async () => rowFor('Review').click())
   await settle()
-  const answers = () => [...document.querySelectorAll<HTMLButtonElement>('button')].filter(one => one.title.startsWith('Vouch that '))
+  const answers = () => [...document.querySelectorAll<HTMLButtonElement>('button')].filter(one => one.textContent?.endsWith(': Yes') || one.textContent === 'Yes')
   expect(answers()).toHaveLength(2)
-  await act(async () => answers().find(one => one.textContent === 'Reviewer uses another company’s model')!.click())
+  await act(async () => answers().find(one => one.textContent === 'Reviewer: Yes')!.click())
   await settle()
   expect(asked.at(-1)).toEqual(['reviewer'])
   expect(button('Start Team').disabled).toBe(true)
@@ -2685,4 +2769,130 @@ it('holds the check command still while the Team is starting', async () => {
   await act(async () => button('Start Team').click())
   expect(button('Starting…').disabled).toBe(true)
   expect(command().disabled).toBe(true)
+})
+
+/* --- Just a Team: choosing who sits --------------------------------------- */
+
+const takenPlan = (agent: AgentEntry, over: Partial<import('@harnessdesk/protocol').SeatPlan> = {}): import('@harnessdesk/protocol').SeatPlan => ({
+  id: agent.id, identity: { path: agent.path, origin: agent.origin, digest: agent.digest! }, from: 'prefer', winner: 0, blocked: null, ceiling: null,
+  candidates: [{ seat: { runtime: 'alternate', model: 'small' }, label: 'Alternate runtime · Small model', runtimeName: 'Alternate runtime', state: 'taken', reason: null, fix: null }],
+  ...over,
+})
+
+const seating = async (plans: () => unknown, agent: { models?: readonly unknown[]; start?: Promise<null> } = {}) => {
+  const reviewer = teamAgent('reviewer', 'Reviewer', 'one')
+  const store = new AppStore('ws://localhost:0/')
+  requestSpy(store, { 'flow/catalog': () => [], 'agent/list': () => [reviewer], 'agent/seat/dry': plans, 'worktree/list': () => [] })
+  vi.spyOn(store, 'loadAgents').mockResolvedValue(undefined)
+  Object.assign(store.getSnapshot(), { runtimes: [{ id: 'alternate', presentation: { name: 'Alternate runtime' }, capabilities: {} }] })
+  vi.spyOn(store, 'modelsFor').mockResolvedValue((agent.models ?? [{ id: 'small', displayName: 'Small model', hidden: false, supportsImages: false,
+    reasoningLevels: [{ id: 'high', label: 'High' }] }]) as never)
+  vi.spyOn(store, 'startModelFor').mockImplementation(() => agent.start ?? Promise.resolve(null))
+  const start = vi.spyOn(store, 'startTeam').mockResolvedValue({ goal: { id: 'team' }, members: [] } as unknown as import('@harnessdesk/protocol').GoalView)
+  vi.spyOn(store, 'teamAdd').mockResolvedValue({ id: 1 } as never)
+  const seat = vi.spyOn(store, 'seatGoal').mockResolvedValue({} as never)
+  vi.spyOn(store, 'openGoal').mockImplementation(() => {})
+  render(store, { kind: 'project', root: '/repo' }, undefined, 'Review the project')
+  await settle()
+  await act(async () => rowFor('Just a Team').click())
+  return { reviewer, seat, start }
+}
+
+const trigger = () => document.querySelector<HTMLButtonElement>('[aria-label="Configure Reviewer"]')!
+const choiceIn = (group: string, label: string) => [...document.querySelectorAll<HTMLButtonElement>(`[role="group"][aria-label="${group}"] [role="menuitemradio"]`)]
+  .find(one => one.querySelector('[data-menu-label]')?.textContent === label)!
+
+it('Just a Team names what Automatic will take before anyone chooses', async () => {
+  await seating(() => [takenPlan(teamAgent('reviewer', 'Reviewer', 'one'))])
+  await act(async () => teamChoice('Reviewer')!.click())
+  expect(trigger().textContent).toBe('Automatic: Alternate runtime · Small model')
+})
+
+it('Just a Team says Automatic is still being checked, not just “Automatic”', async () => {
+  await seating(() => new Promise(() => {}))
+  await act(async () => teamChoice('Reviewer')!.click())
+  expect(trigger().textContent).toBe('Automatic: checking…')
+})
+
+it('Just a Team says why Automatic can take nothing', async () => {
+  const plan = takenPlan(teamAgent('reviewer', 'Reviewer', 'one'), { winner: null,
+    candidates: [{ seat: { runtime: 'alternate' }, label: 'Alternate runtime', runtimeName: 'Alternate runtime', state: 'passed', reason: { kind: 'signedOut' }, fix: null }] })
+  await seating(() => [plan])
+  await act(async () => teamChoice('Reviewer')!.click())
+  expect(trigger().textContent).toBe('Automatic: nothing can run')
+  expect(document.querySelector('[aria-label="Seat setup for Reviewer"]')?.textContent).toContain('Alternate runtime is signed out')
+})
+
+it('Just a Team says why Automatic is unknown when the check fails', async () => {
+  await seating(() => { throw new Error('The desk did not answer.') })
+  await act(async () => teamChoice('Reviewer')!.click())
+  expect(trigger().textContent).toBe('Automatic: not known')
+  expect(document.querySelector('[aria-label="Seat setup for Reviewer"]')?.textContent).toContain('The desk did not answer.')
+})
+
+it('one press opens agent, model and effort together, and each takes one more', async () => {
+  const { reviewer, seat } = await seating(() => [takenPlan(teamAgent('reviewer', 'Reviewer', 'one'))])
+  await act(async () => teamChoice('Reviewer')!.click())
+  await act(async () => trigger().click())
+  // No second box to open: the three lists are there, and Automatic in them says what it takes.
+  expect(choiceIn('Runtime for Reviewer', 'Automatic: Alternate runtime · Small model')).toBeDefined()
+  await act(async () => choiceIn('Runtime for Reviewer', 'Alternate runtime').click())
+  await act(async () => choiceIn('Model for Reviewer', 'Small model').click())
+  await act(async () => choiceIn('Effort for Reviewer', 'High').click())
+  await act(async () => button('Start Team').click())
+  expect(seat).toHaveBeenCalledWith({ goal: 'team', agent: 'reviewer', expected: expectedAgent(reviewer),
+    seats: [{ runtime: 'alternate', model: 'small', effort: 'high' }] })
+})
+
+it('Just a Team ticks an agent from anywhere on its row, once', async () => {
+  await seating(() => [])
+  const name = () => [...document.querySelectorAll<HTMLElement>('[data-slot="row-title"]')].find(one => one.textContent === 'Reviewer')!
+  await act(async () => name().click())
+  expect(teamChoice('Reviewer')!.getAttribute('aria-checked')).toBe('true')
+  await act(async () => name().closest<HTMLElement>('[data-slot="row"]')!.click())
+  expect(teamChoice('Reviewer')!.getAttribute('aria-checked')).toBe('false')
+  // The box itself still ticks once, not twice.
+  await act(async () => teamChoice('Reviewer')!.click())
+  expect(teamChoice('Reviewer')!.getAttribute('aria-checked')).toBe('true')
+})
+
+it('Just a Team says how far over the task is, as it is typed', async () => {
+  await seating(() => [])
+  const field = () => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="What should they do?"]')!
+  const type = async (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field(), value)
+    field().dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const said = () => document.querySelector('#team-start-reason')?.textContent
+  const under = () => field().closest('[data-slot="form-field"]')!.querySelector('[role="alert"]')?.textContent
+  await type('x'.repeat(2001))
+  expect(under()).toBe('1 character over the 2,000 limit.')
+  expect(said()).toBe('The task is 1 character over the 2,000 limit.')
+  await type('x'.repeat(3250))
+  expect(under()).toBe('1,250 characters over the 2,000 limit.')
+  expect(said()).toBe('The task is 1,250 characters over the 2,000 limit.')
+  await type('x'.repeat(2000))
+  expect(under()).toBeUndefined()
+})
+
+it('says the model is not known where the agent cannot say which it starts with', async () => {
+  const unnamed = takenPlan(teamAgent('reviewer', 'Reviewer', 'one'), {
+    candidates: [{ seat: { runtime: 'alternate' }, label: 'Alternate runtime', runtimeName: 'Alternate runtime', state: 'taken', reason: null, fix: null }] })
+  await seating(() => [unnamed], { models: [] })
+  await act(async () => teamChoice('Reviewer')!.click())
+  expect(trigger().textContent).toBe('Automatic: Alternate runtime · model not known')
+  await act(async () => trigger().click())
+  expect(choiceIn('Runtime for Reviewer', 'Automatic: Alternate runtime · model not known')).toBeDefined()
+  // Picked by name, it cannot say either, and Automatic still says the same of itself.
+  await act(async () => choiceIn('Runtime for Reviewer', 'Alternate runtime').click())
+  expect(trigger().textContent).toBe('Alternate runtime · model not known')
+  expect(choiceIn('Runtime for Reviewer', 'Automatic: Alternate runtime · model not known')).toBeDefined()
+})
+
+it('does not call a model unknown while the agent is still being asked', async () => {
+  const unnamed = takenPlan(teamAgent('reviewer', 'Reviewer', 'one'), {
+    candidates: [{ seat: { runtime: 'alternate' }, label: 'Alternate runtime', runtimeName: 'Alternate runtime', state: 'taken', reason: null, fix: null }] })
+  await seating(() => [unnamed], { models: [], start: new Promise(() => {}) })
+  await act(async () => teamChoice('Reviewer')!.click())
+  expect(trigger().textContent).toBe('Automatic: Alternate runtime')
 })

@@ -1,3 +1,4 @@
+import { openBox } from './composer-box'
 import { closeFloatingTeamRail } from './team-frame-actions'
 import { openWallDestination } from './frame-wall-actions'
 import { expect, test } from '@playwright/test'
@@ -52,7 +53,10 @@ for (const theme of WALL_THEMES) for (const width of [1440, 1100, 720]) for (con
   test(`C8 production ${source} info adapter at ${width} in ${theme}`, async ({ page }) => {
     const query = source === 'context' ? 'frame-wall=conversation' : `frame-wall=conversation&popup=${source}-info`
     await openFrame(page, query, theme, width)
-    if (source === 'context') await closeFloatingTeamRail(page.locator('body'))
+    if (source === 'context') {
+      await closeFloatingTeamRail(page.locator('body'))
+      await openBox(page)
+    }
     const trigger = source === 'budget' ? page.getByRole('button', { name: 'Run budget', exact: true }) : page.locator(`[data-info-source="${source}"]`).first()
     await trigger.hover()
     await expectInfoGeometry(page.locator('[data-popup-kind="info-card"]:visible').last())

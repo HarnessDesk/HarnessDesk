@@ -38,7 +38,11 @@ import { ContributionStore } from './store.js'
  */
 export interface CapabilityLease {
   readonly root?: string
+  /** Why the call has no folder. It is set in place of `root`, and never read as the open one. */
+  readonly noPlace?: string
   readonly enterCheckout: boolean
+  /** The call is over, and this is what it left running: it keeps the folder, and nothing that takes a live call. */
+  readonly ended?: true
   /** Set for a command and a job it started: the folder that was open when the command started (null for none), which every call keeps. */
   readonly folder?: string | null
   /** The own folder of the job the call belongs to, when it belongs to one (`files.ts`). */
@@ -281,6 +285,7 @@ export class PluginCapabilityHost {
   }
 
   #in<T>(lease: CapabilityLease | undefined, run: () => T): T {
+    if (lease?.noPlace !== undefined) return this.#runtime.withPlace({ noPlace: lease.noPlace }, run)
     return lease?.folder !== undefined
       ? this.#runtime.withFolder(lease.folder, run)
       : this.#runtime.withContextWorkspace(lease?.root, run, lease?.enterCheckout ?? false)
@@ -301,7 +306,7 @@ export class PluginCapabilityHost {
     }
     // A device acts for a conversation, so it is reached only while one of
     // the plugin's calls runs: never from startup, a timer or an ended call.
-    if (request.kind === 'android' && !lease) {
+    if (request.kind === 'android' && (!lease || lease.ended)) {
       return Promise.reject(new Error('Refused: a plugin reaches Android devices only while one of its calls runs, not in the background.'))
     }
     const root = lease?.root

@@ -1,3 +1,4 @@
+import { phoneJson } from './phone-json.js'
 import { CloseCode, HEARTBEAT_PING, HEARTBEAT_PONG, RelayHeaders, RelayLimits, RelayToDesk, decodeDeskFrame, encodeDeskFrame } from '@harnessdesk/contract'
 import WebSocket from 'ws'
 import type { EndpointTransport } from './endpoint.js'
@@ -549,7 +550,7 @@ class Live {
   closePhone(conn: number, code: number, reason: string): void {
     if (this.socket.readyState !== WebSocket.OPEN) return
     const bounded = code >= 4000 && code <= 4999 ? code : CloseCode.PEER_DROPPED
-    this.sendControl(JSON.stringify({ t: 'close', conn, code: bounded, reason: reason.slice(0, 120) }))
+    this.sendControl(phoneJson({ t: 'close', conn, code: bounded, reason: reason.slice(0, 120) }))
     this.#phoneBudget.delete(conn)
   }
 

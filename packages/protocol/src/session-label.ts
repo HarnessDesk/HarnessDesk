@@ -1,7 +1,7 @@
 import { CHAT_NAME_WIDTH, chatNameOf } from './chat-name.js'
 import { isAgentMessageSource, isHandoffSource, openingOf, openingOfContent, opensEnvelope, splitContextContent } from './context-envelope.js'
 import type { UserContent } from './items.js'
-import type { Session } from './session.js'
+import type { Session, SessionSummary } from './session.js'
 
 /**
  * A message that is only a command — `/compact`, `/pence-check`, `/review:pr` — says what to run, not what the
@@ -41,15 +41,28 @@ const lineOf = (raw: string | null | undefined): string => {
   return candidate.split('\n').find((line) => line.trim() !== '')?.trim() ?? ''
 }
 
+/** What a chat is called by: its title, the line kept of its first message, and whether somebody gave it that title. */
+export type Titled = Pick<SessionSummary, 'title' | 'preview' | 'named'>
+
+/** A row with another's title. Whether somebody gave that title goes with it, and never stays behind from the one it had. */
+export const titledAs = <T extends object>(row: T, { title, named }: Pick<Titled, 'title' | 'named'>): T & Pick<Titled, 'title' | 'named'> => {
+  const { named: _had, ...rest } = row as T & { readonly named?: true }
+  return { ...rest, title, ...(named ? { named } : {}) } as T & Pick<Titled, 'title' | 'named'>
+}
+
+/** The mark an agent or the desk puts on a line it cut. */
+const CUT = /\s*(?:…|\.\.\.)$/
+
 /**
  * The name somebody gave a chat. An agent that has none lists some chats by the person's own message again, whole or cut:
  * that is what was typed, not a name, so it gives way to the short one made of the kept line. A short title that is only
- * the message's first words may be a name somebody chose, and stands.
+ * the message's first words may be a name somebody chose, and stands. A longer one cannot be told from the message by its
+ * words, so where somebody did give it, the row says so (`named`).
  */
-const givenName = (title: string | null | undefined, preview: string | null | undefined): string => {
+const givenName = ({ title, preview, named }: Titled): string => {
   const titled = lineOf(title), said = lineOf(preview)
-  if (!titled || !said) return titled
-  const end = /\s*(?:…|\.\.\.)$/, one = titled.toLocaleLowerCase(), two = said.toLocaleLowerCase().replace(end, ''), begun = one.replace(end, '')
+  if (!titled || !said || named) return titled
+  const one = titled.toLocaleLowerCase(), two = said.toLocaleLowerCase().replace(CUT, ''), begun = one.replace(CUT, '')
   if (begun === two || begun !== one && begun !== '' && two.startsWith(begun)) return ''
   return titled.length > CHAT_NAME_WIDTH && (one.startsWith(two) || two.startsWith(one)) ? '' : titled
 }
@@ -71,14 +84,10 @@ const nameFrom = (line: string): string => {
  * it is. Otherwise the desk makes a short one from the person's first words (`chatNameOf`); the words themselves are
  * `sessionOpening`, for the row's hover and for a search.
  */
-export const sessionLabel = (
-  title: string | null | undefined,
-  preview: string | null | undefined,
-  fallback = 'Untitled session',
-): string => {
-  const titled = givenName(title, preview)
+export const sessionLabel = (row: Titled, fallback = 'Untitled session'): string => {
+  const titled = givenName(row)
   if (titled) return titled
-  const line = lineOf(preview)
+  const line = lineOf(row.preview)
   return line ? nameFrom(line) : fallback
 }
 
@@ -86,25 +95,40 @@ export const sessionLabel = (
  * Whether somebody named the chat, the person or its agent. A title that is only the kept line again, or the short name
  * the desk makes of it, is nobody's.
  */
-export const isNamed = (title: string | null | undefined, preview: string | null | undefined): boolean => {
-  const titled = givenName(title, preview), line = lineOf(preview)
-  return titled !== '' && titled !== line && titled !== nameFrom(line)
+export const isNamed = (row: Titled): boolean => {
+  const titled = givenName(row), line = lineOf(row.preview)
+  return titled !== '' && (row.named === true || titled !== line && titled !== nameFrom(line))
+}
+
+/**
+ * Whether a title that is kept apart from the messages, in the desk's file of names or by an agent that has one, is a
+ * name for all its length. It is, where it goes on past the first message's line. One that is only the beginning of that
+ * line may have been written there by a desk: it names a task it was handed by the task's first line, and it named an
+ * agent's chat by its opening. So may one that goes on past a line that was itself cut, and nothing is known of one
+ * beside a message nobody has seen yet.
+ */
+export const isNamedApart = ({ title, preview }: Titled): boolean => {
+  const titled = lineOf(title).toLocaleLowerCase().replace(CUT, ''), kept = lineOf(preview), line = kept.toLocaleLowerCase()
+  if (!titled || !line || line.startsWith(titled) || titled === nameFrom(kept).toLocaleLowerCase()) return false
+  // As it was kept: a cut that fell among spaces leaves fewer letters.
+  const cut = CUT.test(line) || (preview ?? '').length >= KEPT_LINE - 1
+  return !(cut && titled.startsWith(line.replace(CUT, '')))
 }
 
 /** What a chat's short name was made from: the whole line, as its person typed it. Null where somebody named the chat. */
-export const sessionOpening = (title: string | null | undefined, preview: string | null | undefined): string | null => {
-  const titled = givenName(title, preview), line = lineOf(preview)
+export const sessionOpening = (row: Titled): string | null => {
+  const titled = givenName(row), line = lineOf(row.preview)
   // The desk writes its short name into an agent's own list where that list would show something else.
-  return line && (!titled || titled === nameFrom(line)) ? line : null
+  return line && (!titled || !row.named && titled === nameFrom(line)) ? line : null
 }
 
 /** The lines a search by name looks through: the name a chat shows, and the whole line its person began it with. */
-export const labelLines = (title: string | null | undefined, preview: string | null | undefined): readonly string[] =>
-  [...new Set([sessionLabel(title, preview, ''), lineOf(preview)])].filter(Boolean)
+export const labelLines = (row: Titled): readonly string[] =>
+  [...new Set([sessionLabel(row, ''), lineOf(row.preview)])].filter(Boolean)
 
 /** Whether the words are in a chat's name or in its first line: a short name hides nothing from a search. */
-export const labelMatches = (title: string | null | undefined, preview: string | null | undefined, needle: string): boolean =>
-  labelLines(title, preview).some((line) => line.toLocaleLowerCase().includes(needle.trim().toLocaleLowerCase()))
+export const labelMatches = (row: Titled, needle: string): boolean =>
+  labelLines(row).some((line) => line.toLocaleLowerCase().includes(needle.trim().toLocaleLowerCase()))
 
 /**
  * How the opening message is called, for a row with no name yet, by the rule

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-import type { CeilingLevel, SeatRecord } from '@harnessdesk/protocol'
+import { seatRunsWords, seatWorkedMs, type CeilingLevel, type SeatRecord } from '@harnessdesk/protocol'
 
 import { KeyValue, KeyValueRow, SummaryList, SummaryItem, ToolSection, ToolFold, ToolProse, Chip, InlineParts } from '../design'
 import { ceilingWords, originWords, passedReason, seatCeilingWords } from '../lib/agents'
@@ -9,6 +9,8 @@ import { shortSha } from '../lib/evidence'
 import { shortPath } from '../lib/paths'
 import { folderName } from '../lib/projects'
 import { namedById, usePlaceName } from '../lib/session-branches'
+import { formatDuration } from '../lib/duration'
+import { sanitizeText } from '../lib/sanitize'
 import { fullWhen, shortWhen } from '../lib/when'
 import { useActiveSession, useSnapshot, useStore } from '../state/context'
 import { SeatAttachments } from './SeatAttachments'
@@ -24,6 +26,9 @@ export const SeatRecordBlock = ({ besideConversation = false }: { readonly besid
   const runtime = session?.runtime ?? null
   const id = session?.id ?? null
   const key = JSON.stringify([runtime, id])
+  // Its model and time are read from its turns, so the record is read again as one begins or ends.
+  const last = session?.turns.at(-1)
+  const turn = last ? `${last.id}:${last.status}` : ''
   const [read, setRead] = useState<
     | { readonly key: string; readonly seat: SeatRecord | null }
     | { readonly key: string; readonly problem: string }
@@ -45,7 +50,7 @@ export const SeatRecordBlock = ({ besideConversation = false }: { readonly besid
     return () => {
       live = false
     }
-  }, [store, runtime, id])
+  }, [store, runtime, id, turn])
 
   if (!read || read.key !== key) return null
   if ('problem' in read) {
@@ -79,6 +84,11 @@ export const SeatRecordView = ({ seat, presentation = 'rail', besideConversation
   const when = (at: number) => <span title={fullWhen(at)}>{shortWhen(at, now)}</span>
   const project = seat.checkout.project.split('/').filter(Boolean).at(-1) ?? null
   const room = seat.board ? (snapshot.teams.get(seat.board)?.name ?? 'a room this desk no longer has') : null
+  // What its turns ran on, as the desk kept them; where it kept none, what it was seated on, said as that.
+  const ran = Boolean(seat.ran?.on.length)
+  const ranLabel = !ran ? 'Seated on' : seat.closed ? 'Ran on' : 'Runs on'
+  const ranWords = sanitizeText(ran ? seatRunsWords(seat) : seat.seatLabel)
+  const worked = seatWorkedMs(seat.ran, Date.now())
   const details = <>
     <KeyValue variant="panel" inset="row" aria-label="Seat facts">
       {presentation === 'content' && <KeyValueRow label="Status">{seat.restored ? 'From a backup' : seat.closed ? 'Closed' : 'Open'}</KeyValueRow>}
@@ -87,7 +97,8 @@ export const SeatRecordView = ({ seat, presentation = 'rail', besideConversation
           ? `${seat.agent.name} · ${originWords(seat.agent.origin, project)}`
           : `No Agent — a flow's ${seat.role ?? 'role'} seat`}
       </KeyValueRow>
-      {presentation === 'content' && <KeyValueRow label="Runs on">{seat.seatLabel}</KeyValueRow>}
+      {presentation === 'content' && <KeyValueRow label={ranLabel}>{ranWords}</KeyValueRow>}
+      {presentation === 'content' && worked !== null && <KeyValueRow label="Time worked">{formatDuration(worked)}</KeyValueRow>}
       {presentation === 'content' && seat.role && <KeyValueRow label="Role">{seat.role}</KeyValueRow>}
       {/* Each candidate passed over is named, with its reason beneath when there is one —
           never a count here and the same names again as loose lines below. */}
@@ -120,7 +131,8 @@ export const SeatRecordView = ({ seat, presentation = 'rail', besideConversation
       <SummaryList surface="panel" aria-label="Seat summary">
         {/* A seat label ("Claude · Opus 5.5 · Extra high") is said whole and wraps. */}
         {seat.agent && !besideConversation && <SummaryItem label="Agent">{seat.agent.name}</SummaryItem>}
-        <SummaryItem label="Runs on">{seat.seatLabel}</SummaryItem>
+        <SummaryItem label={ranLabel}>{ranWords}</SummaryItem>
+        {worked !== null && <SummaryItem label="Time worked">{formatDuration(worked)}</SummaryItem>}
         {seat.role && <SummaryItem label="Role">{seat.role}</SummaryItem>}
         {!besideConversation && <SummaryItem label="Ceiling">{seat.ceiling ? <InlineParts>
           <Chip size="sm" tone="neutral" title={ceilingTitle(seat.ceiling)}>{ceilingWords(seat.ceiling.level)}</Chip>

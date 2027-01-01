@@ -397,11 +397,13 @@ export class ProvenancePlane {
       state.observer!.request(enqueue)
       this.#publish(state)
     }
+    // What each Seat ran on, as the desk's own book has it now: a turn moves nothing that has this capture read again.
+    const seats = state.seats.map((seat) => this.#port.evidence.seats?.byId(seat.id) ?? seat)
     const commits: CommitProvenance[] = requested.map((sha) => {
       const link = latest.get(sha) ?? historical.get(sha)
       const imported = !latest.has(sha) && historical.has(sha)
       const pending = state.pending.has(sha) && state.health.enabled && !state.fatal
-      const joined = link ? relatedEvidence(link, state.seats, state.facts) : null
+      const joined = link ? relatedEvidence(link, seats, state.facts) : null
       const reason: ProvenanceReason | null = imported ? 'restored-history'
         : link ? link.reason && reasons.has(link.reason as ProvenanceReason) ? link.reason as ProvenanceReason :
           link.coverage === 'none' ? 'no-seat-evidence' : null
