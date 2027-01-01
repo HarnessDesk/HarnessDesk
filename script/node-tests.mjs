@@ -73,7 +73,8 @@ export const GROUPS = [
     // The old chats' three and the one that works in two projects at once are the same,
     // and longer: 98 to 239s measured on a two-core Linux machine. So is the merge asked for ahead of a
     // turn's end, which that machine cut at 120s with its last cases still to come, and the review a
-    // Team asks for, 117s alone on a Mac.
+    // Team asks for, 117s alone on a Mac. The last starts a host in the background and pairs a phone
+    // from a terminal, one case after another: 91s on a good day, and cut at 120s on a slow one.
     patterns: [
       'packages/server/dist/test/flow-host-evidence-*.test.js',
       'packages/server/dist/test/flow-host-hand-back.test.js',
@@ -91,6 +92,7 @@ export const GROUPS = [
       'packages/server/dist/test/chat-own-folder.test.js',
       'packages/server/dist/test/merge-when-done.test.js',
       'packages/server/dist/test/team-review-ask-host.test.js',
+      'packages/server/dist/test/managed-phone.test.js',
     ],
     timeout: 600_000, node: 22,
   },
