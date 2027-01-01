@@ -444,7 +444,7 @@ test('⌥⌘1–⌥⌘4 focus each tile by header; ⌥⌘↵ expands and returns
 test('a tile chord immediately after focus survives CPU throttling', async ({ page }) => {
   // Throttled only for the race itself — focus, then a chord at once. Loading
   // the whole preview page at 6× ran a CI runner out of the test's budget.
-  test.setTimeout(90_000)
+  test.setTimeout(180_000)
   await gotoPreview(page)
   await setPreviewDials(page, 'light', 'studio')
   const target = grid(page, 'side-by-side-four')

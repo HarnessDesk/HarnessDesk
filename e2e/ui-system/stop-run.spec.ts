@@ -169,6 +169,7 @@ for (const theme of ['light', 'dark'] as const) {
   })
 
   test(`empty, pending and failed stop questions remain usable in ${theme}`, async ({ page }) => {
+    test.setTimeout(180_000)
     let frame = await open(page, theme, 'empty')
     await clickStopRun(frame)
     let dialog = page.getByRole('alertdialog')

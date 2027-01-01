@@ -4,6 +4,7 @@ const send = message => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0',
 const updates = JSON.parse(process.env.TOOL_UPDATES ?? '[]')
 const permissions = new Map()
 let promptCount = 0
+let opened = 0
 const turns = process.env.TOOL_TURNS ? JSON.parse(process.env.TOOL_TURNS) : null
 const reasons = process.env.TOOL_STOP_REASONS ? JSON.parse(process.env.TOOL_STOP_REASONS) : null
 const replay = async (sessionId, batch = updates) => {
@@ -32,7 +33,10 @@ createInterface({ input: process.stdin }).on('line', async line => {
   if (method === 'initialize') {
     send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { list: {}, close: {} } }, authMethods: [] } })
   } else if (method === 'session/new') {
-    send({ id, result: { sessionId: 'tool-items' } })
+    // Each conversation has an id of its own, as any agent's has: the desk opens one beside the test's, to read the
+    // options. With one id for both, that one took the other's reply when it was entered last.
+    const ours = params.cwd === process.env.TOOL_CWD
+    send({ id, result: { sessionId: ours ? 'tool-items' : `tool-items-beside-${++opened}` } })
   } else if (method === 'session/prompt') {
     const index = promptCount++
     const reason = reasons?.[index] ?? process.env.TOOL_STOP_REASON ?? 'end_turn'

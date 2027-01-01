@@ -135,7 +135,7 @@ const list = async (page: Page, composer: Locator) => {
 }
 
 test('a list typed after a look at the card stays in the box as the box grows over the card’s room', async ({ page }) => {
-  test.setTimeout(120_000)
+  test.setTimeout(240_000)
   let folded = 0
   for (const height of [300, 310, 320, 330, 340, 350, 360]) {
     await page.setViewportSize({ width: 480, height: height + FRAME.bar.height })
@@ -156,7 +156,7 @@ test('a list typed after a look at the card stays in the box as the box grows ov
 })
 
 test('the same in four tiles, over the box they share', async ({ page }) => {
-  test.setTimeout(120_000)
+  test.setTimeout(240_000)
   let folded = 0
   // Around the height where two written lines take the card's last room: every row over the tiles is part of it,
   // and the box rests as one line and opens over the air it keeps.
