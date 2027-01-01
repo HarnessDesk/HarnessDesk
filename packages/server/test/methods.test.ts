@@ -706,9 +706,10 @@ for (const added of ['notes.txt', 'notes.local', 'draft.txt', '.env', 'staged dr
     writeFileSync(output, 'output\n')
     writeFileSync(join(path, 'draft.txt'), 'working draft\n')
     const staged = added === 'staged draft'
-    const git = (...args: string[]) => execFileSync('git', ['-C', path, ...args], { input: 'updated stage\n' })
-    const nextBlob = staged ? git('hash-object', '-w', '--stdin').toString().trim() : ''
-    if (staged) git('add', 'draft.txt')
+    const git = (args: string[], options = {}) => execFileSync('git', ['-C', path, ...args], options)
+    // Only the command that reads an input gets one: another can be done before it is written, and that write fails.
+    const nextBlob = staged ? git(['hash-object', '-w', '--stdin'], { input: 'updated stage\n' }).toString().trim() : ''
+    if (staged) git(['add', 'draft.txt'])
     if (added === '.env') writeFileSync(join(path, added), 'value=1\n')
     if (staged) writeFileSync(join(path, 'draft.txt'), 'edited draft\n')
     const preview = await review()
@@ -719,7 +720,7 @@ for (const added of ['notes.txt', 'notes.local', 'draft.txt', '.env', 'staged dr
     t.mock.method(fsPromises, 'lstat', (async (...args: Parameters<typeof lstat>) => {
       if (args[0] === output && !wrote) {
         wrote = true
-        if (staged) git('update-index', '--cacheinfo', `100644,${nextBlob},draft.txt`)
+        if (staged) git(['update-index', '--cacheinfo', `100644,${nextBlob},draft.txt`])
         else await fsPromises.writeFile(saved, contents)
       }
       return lstat(...args)
@@ -735,7 +736,7 @@ for (const added of ['notes.txt', 'notes.local', 'draft.txt', '.env', 'staged dr
     assert.ok(wrote)
     assert.ok(existsSync(saved), 'removal deleted the document saved during the walk')
     assert.equal(readFileSync(saved, 'utf8'), contents)
-    if (staged) assert.equal(git('show', ':draft.txt').toString(), 'updated stage\n')
+    if (staged) assert.equal(git(['show', ':draft.txt']).toString(), 'updated stage\n')
     else if (added !== 'draft.txt') assert.equal(readFileSync(join(path, 'draft.txt'), 'utf8'), 'working draft\n')
     assert.equal((outcome as { wireCode?: string }).wireCode, 'worktreeChanged')
   })

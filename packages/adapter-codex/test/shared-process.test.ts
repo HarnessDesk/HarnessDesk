@@ -386,7 +386,8 @@ test('a conversation that has to open afresh waits for Codex to close the thread
   await reopening
   const helpers = await d.helpers()
   assert.equal(helpers.length, 2, 'the thread was loaded a second time')
-  assert.ok(!running(own!.pid), 'and nothing of the first is left')
+  // Codex says the thread is closed once it has told its helpers to end; on a busy machine they are still ending.
+  await until(() => !running(own!.pid), 'and nothing of the first is left')
   // Once is enough: after that a reopen in the window joins the loaded thread as it always has.
   await writeFile(join(d.dir, 'unload.gate'), '')
   await reopened!.close()
