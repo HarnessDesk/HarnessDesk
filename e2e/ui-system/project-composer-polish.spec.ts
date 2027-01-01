@@ -2,8 +2,6 @@ import { expect, test, type Page } from '@playwright/test'
 import { openBox } from './composer-box'
 import { openFrame } from './frame-contract-helpers'
 
-test.setTimeout(15_000)
-
 const capture = async (page: Page, name: string) => {
   if (process.env.POLISH_FRAME_DIR) await page.screenshot({ path: `${process.env.POLISH_FRAME_DIR}/${name}.png` })
 }

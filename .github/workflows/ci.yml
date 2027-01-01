@@ -749,7 +749,7 @@ jobs:
       UI_SYSTEM_SPECS: ${{ needs.changes.outputs.browser_specs }}
     # The complete PR and recording plans budget at most 25 minutes per
     # shard, leaving room for runtime variation and runner setup. The
-    # 90-second per-test timeout catches a hung test; this limit only stops
+    # 180-second per-test timeout catches a hung test; this limit only stops
     # a runaway. A slow runner has taken 38 minutes for a shard that was well.
     timeout-minutes: 55
 

@@ -110,8 +110,9 @@ export default defineConfig({
   // The defaults (30s a test, 5s an assertion) are sized for a browser that has
   // the machine to itself. Beside another, and the dev server, a test that takes
   // twenty seconds alone takes longer; the limit is for a test that is stuck,
-  // not for one that is slow because its neighbour is busy.
-  ...(workers > 1 ? { timeout: 90_000, expect: { timeout: 10_000 } } : {}),
+  // not for one that is slow because its neighbour is busy. CI's slowest machines
+  // took 100 seconds for tests that were well; a stuck one ends on its assertion.
+  ...(workers > 1 ? { timeout: 180_000, expect: { timeout: 10_000 } } : {}),
   reporter: [['list'], ['html', { outputFolder: `${reportRoot}/report`, open: 'never' }]],
   use: {
     baseURL: origin,
