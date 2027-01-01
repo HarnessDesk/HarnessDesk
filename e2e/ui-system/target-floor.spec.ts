@@ -124,6 +124,7 @@ test('empty-conversation links keep the sentence layout and respond across the e
       await expect(link).toHaveAttribute('data-clicks', '3')
       await link.evaluate(button => { button.removeAttribute('disabled') })
     }
+    if (theme === 'dark') break
     // Reload for the next theme so each button has only one event observer.
     await page.reload()
     await page.evaluate(async () => { await document.fonts.ready })
